@@ -1,0 +1,85 @@
+# Instalador Windows do Airhand (Português - Brasil)
+
+Esta edição do instalador foi otimizada **exclusivamente para Windows (x64)** com todas as telas, configurações e o aplicativo em **Português (Brasil)**, apontando por padrão para o servidor de retransmissão **`10.172.2.181:4433`** (QUIC / UDP).
+
+## Principais melhorias incluídas
+
+- **Idioma Português (Brasil) completo**:
+  - Telas do instalador e desinstalador NSIS em PT-BR (`PortugueseBR`).
+  - Aplicativo desktop, menu da bandeja do sistema, descrição do Serviço do Windows e comentários do arquivo `config.toml` em Português (Brasil).
+  - Troca de idioma disponível em **Configurações → Geral → Idioma** (`Português`, `English`, `简体中文`).
+- **Servidor pré-configurado**:
+  - Compilado com padrão **`10.172.2.181:4433`** e impressão digital TLS SHA-256 fixada (`98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2`) em `client/src-tauri/src/config.rs` e no script de build.
+  - Pode ser alterado depois em **Configurações → Servidor** ou passado por parâmetro na instalação.
+- **Regras automáticas no Firewall do Windows**:
+  - Na instalação para **todos os usuários**, cria automaticamente regras UDP de entrada e saída no Windows Defender Firewall para o `airhand.exe` (removidas automaticamente na desinstalação).
+- **Suporte completo a implantação silenciosa e personalizada**:
+  - Parâmetros de linha de comando para configurar servidor, impressão digital SHA-256, inicialização automática, bloqueio de tela, terminal remoto, driver de monitor virtual (MttVDD) e driver `usbip-win2`.
+
+---
+
+## Como compilar o instalador no Windows
+
+### Pré-requisitos
+
+1. **Node.js 20+**: `winget install OpenJS.NodeJS.LTS`
+2. **Rust (toolchain MSVC)**: `winget install Rustlang.Rustup` e `rustup toolchain install stable-x86_64-pc-windows-msvc`
+3. **CMake**: `winget install Kitware.CMake`
+4. **Visual Studio 2022 Build Tools (C++)**:
+   ```powershell
+   winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+   ```
+5. *(Opcional)* **NASM** para otimização assembly do OpenH264.
+
+### Compilando
+
+Na pasta raiz do repositório (`airhand`), execute:
+
+```powershell
+.\build-windows.ps1
+```
+
+Para fixar também a impressão digital SHA-256 do certificado do servidor `10.172.2.181`:
+
+```powershell
+.\build-windows.ps1 -Server "10.172.2.181:4433" -Fingerprint "<64-digitos-hex-do-log-do-servidor>"
+```
+
+O instalador final será gerado em:
+
+```text
+client\src-tauri\target\release\bundle\nsis\Airhand_<versão>_x64-setup.exe
+```
+
+---
+
+## Parâmetros de linha de comando do instalador
+
+| Parâmetro | Descrição |
+|---|---|
+| `/AllUsers` | Instala para todos os usuários como Serviço do Windows (recomendado; requer administrador). |
+| `/CurrentUser` | Instala apenas para o usuário atual (sem serviço do sistema). |
+| `/S` | Instalação silenciosa (sem janelas). |
+| `/SERVER=host:porta` | Sobrescreve o servidor padrão (`10.172.2.181:4433`). |
+| `/SERVER_FP=<sha256>` | Define a impressão digital SHA-256 fixa do certificado do servidor. |
+| `/LANG=pt\|en\|zh` | Define o idioma inicial do aplicativo (padrão na instalação nova: `pt`). |
+| `/AUTOSTART` / `/NOAUTOSTART` | Ativa ou desativa a inicialização automática com o Windows. |
+| `/NOLOCKONEND` | Desativa o bloqueio automático de tela ao encerrar o controle remoto. |
+| `/NOTERMINAL` | Desativa o terminal remoto neste computador. |
+| `/VDD` / `/NOVDD` | Instala ou ignora o driver de monitor virtual (MttVDD) sem perguntar. |
+| `/USBIP` / `/NOUSBIP` | Instala ou ignora o driver `usbip-win2` (controles e microfone) sem perguntar. |
+| `/NOFIREWALL` | Não cria regras automáticas no Firewall do Windows. |
+
+### Exemplos de implantação
+
+Instalação silenciosa padrão corporativa (todos os usuários, servidor `10.172.2.181:4433`, firewall automático, com monitor virtual e sem `usbip-win2`):
+
+```powershell
+.\Airhand_0.4.2_x64-setup.exe /S /AllUsers /VDD /NOUSBIP
+```
+
+Instalação silenciosa apontando para outro endereço ou fixando certificado:
+
+```powershell
+.\Airhand_0.4.2_x64-setup.exe /S /AllUsers /SERVER=10.172.2.181:4433 /SERVER_FP=<sha256> /NOVDD /NOUSBIP
+```

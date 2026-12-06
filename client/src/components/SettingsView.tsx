@@ -219,7 +219,7 @@ function GeneralPage() {
         </div>
       </Group>
       <Group title={t("settings.language")}>
-        <Row title="Language / 语言">
+        <Row title="Idioma / Language / 语言">
           <LangSwitch />
         </Row>
       </Group>
@@ -278,8 +278,9 @@ function ThemePicker() {
 
 /** 每个选项都用它自己的语言书写，看不懂当前语言的人也能找到 */
 const LANGS: { id: Lang; label: string }[] = [
-  { id: "zh", label: "简体中文" },
+  { id: "pt", label: "Português" },
   { id: "en", label: "English" },
+  { id: "zh", label: "简体中文" },
 ];
 
 export function LangSwitch() {
@@ -290,7 +291,7 @@ export function LangSwitch() {
     void api.setLanguage(l);
   };
   return (
-    <div className="segmented" role="group" aria-label="Language / 语言">
+    <div className="segmented" role="group" aria-label="Idioma / Language / 语言">
       {LANGS.map((l) => (
         <button key={l.id} className={lang === l.id ? "active" : ""} aria-pressed={lang === l.id} onClick={() => choose(l.id)}>
           {l.label}

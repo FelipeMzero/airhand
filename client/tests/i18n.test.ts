@@ -4,11 +4,14 @@ import { test } from "node:test";
 import { getLang, langFromTag, setLang, t, type MsgKey } from "../src/lib/i18n.ts";
 import zh from "../src/locales/zh.ts";
 
-test("语言标签：中文用中文，其它一律英文", () => {
+test("语言标签：支持中文、葡萄牙语，其它一律英文", () => {
   for (const tag of ["zh", "zh-CN", "zh-Hans-CN", "zh-TW", "zh_CN.UTF-8", "ZH-cn", " zh-SG "]) {
     assert.equal(langFromTag(tag), "zh", tag);
   }
-  for (const tag of ["en", "en-US", "fr-FR", "ja", "zhx", "", undefined, null]) {
+  for (const tag of ["pt", "pt-BR", "pt-PT", "pt_BR.UTF-8", "PT-br", " pt "]) {
+    assert.equal(langFromTag(tag), "pt", tag);
+  }
+  for (const tag of ["en", "en-US", "fr-FR", "ja", "zhx", "ptx", "", undefined, null]) {
     assert.equal(langFromTag(tag), "en", String(tag));
   }
 });
@@ -27,7 +30,7 @@ test("中英文词条的参数一致", async () => {
       const zhRaw = t(key);
       const names = params(zhRaw);
       const args = Object.fromEntries(names.map((n) => [n, `<${n}>`]));
-      for (const lang of ["zh", "en"] as const) {
+      for (const lang of ["zh", "en", "pt"] as const) {
         setLang(lang);
         // 函数形式的词条（处理单复数）没有原文可比，只检查输出
         const out = t(key, { ...args, n: 2 });
@@ -54,6 +57,11 @@ test("参数替换与单复数", () => {
     setLang("zh");
     assert.equal(t("session.display", { n: 2 }), "显示器 2");
     assert.equal(t("session.typed", { n: 5 }), "已键入 5 个字符");
+    setLang("pt");
+    assert.equal(t("session.display", { n: 2 }), "Monitor 2");
+    assert.equal(t("session.typed", { n: 1 }), "1 caractere digitado");
+    assert.equal(t("session.typed", { n: 5 }), "5 caracteres digitados");
+    assert.equal(t("grid.summary", { n: 1 }), "1 dispositivo · Clique em uma tela para assumir o controle");
   } finally {
     setLang(before);
   }
@@ -89,7 +97,7 @@ test("Rust 的 Problem / NoticeView 在两种语言里都有词条", async () =>
   ]);
   const before = getLang();
   try {
-    for (const lang of ["zh", "en"] as const) {
+    for (const lang of ["zh", "en", "pt"] as const) {
       setLang(lang);
       // xxxRecovered 只用来撤下对应的 xxxFailed，本身不显示（见 messages.ts 的 RECOVERS），不需要词条
       const shown = notices.filter((k) => !k.endsWith("Recovered"));
@@ -109,7 +117,7 @@ test("Rust 的 UpdateProblem 在两种语言里都有词条", async () => {
   assert.deepEqual(kinds, ["network", "corrupted", "declined", "noPermission", "install"]);
   const before = getLang();
   try {
-    for (const lang of ["zh", "en"] as const) {
+    for (const lang of ["zh", "en", "pt"] as const) {
       setLang(lang);
       for (const k of kinds) {
         const key = `update.problem.${k}` as MsgKey;
@@ -139,7 +147,7 @@ test("Rust 的 SystemAction 在两种语言里都有词条", async () => {
   assert.ok(actions.includes("back") && actions.includes("quickSettings") && actions.length >= 10, `解析结果不对: ${actions}`);
   const before = getLang();
   try {
-    for (const lang of ["zh", "en"] as const) {
+    for (const lang of ["zh", "en", "pt"] as const) {
       setLang(lang);
       for (const a of actions) {
         const key = `action.${a}` as MsgKey;
@@ -170,13 +178,18 @@ test("问题文字：版本不兼容按版本号提示更新哪一方，技术�
 test("对方 Mac 缺少权限：按缺少的是哪一项说明", () => {
   const before = getLang();
   try {
-    for (const lang of ["zh", "en"] as const) {
+    for (const lang of ["zh", "en", "pt"] as const) {
       setLang(lang);
       const both = t("notice.missingPermissions", { screen: true, input: true });
       const screen = t("notice.missingPermissions", { screen: true, input: false });
       const input = t("notice.missingPermissions", { screen: false, input: true });
       assert.equal(new Set([both, screen, input]).size, 3, `${lang}: 三种情况应各不相同`);
-      const [rec, acc, reopen] = lang === "zh" ? ["屏幕与系统录音", "辅助功能", "重新打开"] : ["Screen & System Audio Recording", "Accessibility", "reopen"];
+      const [rec, acc, reopen] =
+        lang === "zh"
+          ? ["屏幕与系统录音", "辅助功能", "重新打开"]
+          : lang === "pt"
+            ? ["Gravação de Tela e Áudio do Sistema", "Acessibilidade", "reabrir"]
+            : ["Screen & System Audio Recording", "Accessibility", "reopen"];
       assert.ok(both.includes(rec) && both.includes(acc) && both.includes(reopen), both);
       assert.ok(screen.includes(rec) && !screen.includes(acc) && screen.includes(reopen), screen);
       // 辅助功能授权后立即生效，不需要重新打开

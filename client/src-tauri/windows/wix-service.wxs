@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="AirhandMsiServiceMarker" Guid="*">
+        <RegistryValue
+          Root="HKLM"
+          Key="Software\Airhand\MSI"
+          Name="ServiceConfigured"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <ComponentGroup Id="AirhandServiceSetup">
+      <ComponentRef Id="AirhandMsiServiceMarker" />
+    </ComponentGroup>
+
+    <!-- Stop running Airhand service/tray before upgrading or uninstalling -->
+    <CustomAction
+      Id="AirhandStopBeforeRemove"
+      Directory="INSTALLDIR"
+      ExeCommand="&quot;[INSTALLDIR]airhand.exe&quot; --stop"
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+
+    <!-- Uninstall Airhand Windows service and autostart on full removal -->
+    <CustomAction
+      Id="AirhandUninstallService"
+      Directory="INSTALLDIR"
+      ExeCommand="&quot;[INSTALLDIR]airhand.exe&quot; --uninstall"
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+
+    <!-- Remove Windows Defender Firewall rules on full removal -->
+    <CustomAction
+      Id="AirhandFirewallRemove"
+      Directory="INSTALLDIR"
+      ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall delete rule name=all program=&quot;[INSTALLDIR]airhand.exe&quot;"
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+
+    <!-- Register and start Airhand Windows service in PT-BR after files are installed -->
+    <CustomAction
+      Id="AirhandInstallService"
+      Directory="INSTALLDIR"
+      ExeCommand="&quot;[INSTALLDIR]airhand.exe&quot; --install --lang pt"
+      Execute="deferred"
+      Impersonate="no"
+      Return="check" />
+
+    <!-- Refresh Windows Defender Firewall UDP rules for airhand.exe -->
+    <CustomAction
+      Id="AirhandFirewallCleanBeforeAdd"
+      Directory="INSTALLDIR"
+      ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall delete rule name=all program=&quot;[INSTALLDIR]airhand.exe&quot;"
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+
+    <CustomAction
+      Id="AirhandFirewallAddIn"
+      Directory="INSTALLDIR"
+      ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall add rule name=&quot;Airhand (UDP Entrada)&quot; dir=in action=allow protocol=UDP program=&quot;[INSTALLDIR]airhand.exe&quot; enable=yes"
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+
+    <CustomAction
+      Id="AirhandFirewallAddOut"
+      Directory="INSTALLDIR"
+      ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall add rule name=&quot;Airhand (UDP Saida)&quot; dir=out action=allow protocol=UDP program=&quot;[INSTALLDIR]airhand.exe&quot; enable=yes"
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="AirhandFirewallRemove" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="AirhandUninstallService" Before="AirhandFirewallRemove">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="AirhandStopBeforeRemove" Before="AirhandUninstallService">Installed</Custom>
+
+      <Custom Action="AirhandInstallService" After="InstallFiles">NOT REMOVE</Custom>
+      <Custom Action="AirhandFirewallCleanBeforeAdd" After="AirhandInstallService">NOT REMOVE</Custom>
+      <Custom Action="AirhandFirewallAddIn" After="AirhandFirewallCleanBeforeAdd">NOT REMOVE</Custom>
+      <Custom Action="AirhandFirewallAddOut" After="AirhandFirewallAddIn">NOT REMOVE</Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

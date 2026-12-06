@@ -1,8 +1,8 @@
-//! 界面语言：简体中文 / 英文。
+//! 界面语言：简体中文 / 英文 / 葡萄牙语（巴西）。
 //!
 //! * 托盘菜单和控制台都可以切换，选的语言记在 config.toml 的 `language` 里（见 [`crate::config`]，
 //!   Windows 安装版由服务里的被控端写），下次启动接着用；
-//! * 没选过就跟随系统界面语言：系统是中文就用中文，其它语言（或识别不出来）一律用英文；
+//! * 没选过就跟随系统界面语言：系统是中文用中文，葡萄牙语用葡萄牙语，其它语言（或识别不出来）一律用英文；
 //! * 托盘和窗口标题按当前语言生成（用 [`tr!`]）；控制台的文字在前端（`src/lib/i18n.ts`）；
 //! * 发给界面的问题与提示都是类型（见 [`crate::problem`]），显示时才按语言变成文字；日志始终是英文。
 
@@ -16,26 +16,30 @@ use serde::{Deserialize, Serialize};
 pub enum Lang {
     Zh = 1,
     En = 2,
+    Pt = 3,
 }
 
 impl Lang {
-    /// 由语言标签判断（`zh-CN`、`zh_TW.UTF-8`、`en-US`、`C`…）：只认中文，其它都是英文。
+    /// 由语言标签判断（`zh-CN`、`pt-BR`、`en-US`、`C`…）：支持中文、葡萄牙语，其它都是英文。
     /// Windows 直接用语言 ID 判断，用不到它。
     #[cfg(any(not(windows), test))]
     pub fn from_tag(tag: &str) -> Lang {
         let primary = tag.trim().split(['-', '_', '.', '@']).next().unwrap_or("");
         if primary.eq_ignore_ascii_case("zh") {
             Lang::Zh
+        } else if primary.eq_ignore_ascii_case("pt") {
+            Lang::Pt
         } else {
             Lang::En
         }
     }
 
-    /// 前端和配置文件使用的代码（`"zh"` / `"en"`）
+    /// 前端和配置文件使用的代码（`"zh"` / `"en"` / `"pt"`）
     pub fn code(self) -> &'static str {
         match self {
             Lang::Zh => "zh",
             Lang::En => "en",
+            Lang::Pt => "pt",
         }
     }
 
@@ -44,6 +48,7 @@ impl Lang {
         match code.trim() {
             "zh" => Some(Lang::Zh),
             "en" => Some(Lang::En),
+            "pt" => Some(Lang::Pt),
             _ => None,
         }
     }
@@ -56,6 +61,7 @@ fn decode(v: u8) -> Option<Lang> {
     match v {
         1 => Some(Lang::Zh),
         2 => Some(Lang::En),
+        3 => Some(Lang::Pt),
         _ => None,
     }
 }
@@ -77,20 +83,22 @@ pub fn set(lang: Lang) -> bool {
     CURRENT.swap(lang as u8, Ordering::Relaxed) != lang as u8
 }
 
+#[allow(dead_code)]
 pub fn is_zh() -> bool {
     current() == Lang::Zh
 }
 
-/// 系统界面语言。只看首选语言：不是中文就用英文。
+/// 系统界面语言。支持中文、葡萄牙语，其它用英文。
 #[cfg(windows)]
 pub fn system() -> Lang {
-    // 用户的"显示语言"（不是"区域格式"）；主语言 ID 0x04 = LANG_CHINESE（简体、繁体都算中文）
+    // 用户的"显示语言"（不是"区域格式"）；主语言 ID：0x04 = LANG_CHINESE，0x16 = LANG_PORTUGUESE
     const LANG_CHINESE: u16 = 0x04;
+    const LANG_PORTUGUESE: u16 = 0x16;
     let id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
-    if id & 0x3ff == LANG_CHINESE {
-        Lang::Zh
-    } else {
-        Lang::En
+    match id & 0x3ff {
+        LANG_CHINESE => Lang::Zh,
+        LANG_PORTUGUESE => Lang::Pt,
+        _ => Lang::En,
     }
 }
 
@@ -128,8 +136,16 @@ fn posix_lang(var: impl Fn(&str) -> Option<String>) -> Lang {
     tag.map_or(Lang::En, Lang::from_tag)
 }
 
-/// 按当前界面语言二选一并格式化，写法同 `format!`：`tr!("显示器 {n}", "Display {n}")`。
+/// 按当前界面语言选择并格式化，写法同 `format!`：
+/// `tr!("显示器 {n}", "Display {n}", "Monitor {n}")`（两参数写法时葡萄牙语回退到英文）。
 macro_rules! tr {
+    ($zh:literal, $en:literal, $pt:literal $(, $($args:tt)*)?) => {
+        match $crate::i18n::current() {
+            $crate::i18n::Lang::Zh => format!($zh $(, $($args)*)?),
+            $crate::i18n::Lang::En => format!($en $(, $($args)*)?),
+            $crate::i18n::Lang::Pt => format!($pt $(, $($args)*)?),
+        }
+    };
     ($zh:literal, $en:literal $(, $($args:tt)*)?) => {
         if $crate::i18n::is_zh() { format!($zh $(, $($args)*)?) } else { format!($en $(, $($args)*)?) }
     };
@@ -151,6 +167,9 @@ mod tests {
         ] {
             assert_eq!(Lang::from_tag(t), Lang::Zh, "{t}");
         }
+        for t in ["pt", "pt-BR", "pt_BR.UTF-8", "PT-pt", "pt@euro"] {
+            assert_eq!(Lang::from_tag(t), Lang::Pt, "{t}");
+        }
         for t in [
             "en",
             "en-US",
@@ -162,6 +181,7 @@ mod tests {
             "C.UTF-8",
             "",
             "zhx",
+            "ptx",
         ] {
             assert_eq!(Lang::from_tag(t), Lang::En, "{t}");
         }
@@ -211,13 +231,13 @@ mod tests {
         );
     }
 
-    /// 配置文件里的 `language` 只认这两个代码
+    /// 配置文件里的 `language` 认这三个代码
     #[test]
     fn codes() {
-        for l in [Lang::Zh, Lang::En] {
+        for l in [Lang::Zh, Lang::En, Lang::Pt] {
             assert_eq!(Lang::from_code(l.code()), Some(l));
         }
-        for c in ["", "zh-CN", "EN", "system"] {
+        for c in ["", "zh-CN", "EN", "pt-BR", "system"] {
             assert_eq!(Lang::from_code(c), None, "{c}");
         }
     }
@@ -226,9 +246,14 @@ mod tests {
     fn switch() {
         let before = current();
         set(Lang::En);
-        assert_eq!(tr!("中文 {}", "English {}", 1), "English 1");
+        assert_eq!(tr!("中文 {}", "English {}", "Português {}", 1), "English 1");
         let n = 2;
         assert!(!set(Lang::En));
+        assert!(set(Lang::Pt));
+        assert_eq!(
+            tr!("中文 {n}", "English {n}", "Português {n}"),
+            "Português 2"
+        );
         assert!(set(Lang::Zh));
         assert_eq!(tr!("中文 {n}", "English {n}"), "中文 2");
         set(before);

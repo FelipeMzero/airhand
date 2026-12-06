@@ -61,9 +61,9 @@ fn recorded() -> Result<Option<std::path::PathBuf>> {
 
 /// `--install-user`：记下安装位置，按 config.toml 设置登录时自动启动。安装包在复制完文件后调用
 /// （选了"仅为我安装"的管理员运行安装程序时是提升了权限的，HKCU 仍是这个用户的）
-pub(super) fn install() -> Result<()> {
+pub(super) fn install(opts: &crate::config::InstallOptions) -> Result<()> {
     let exe = std::env::current_exe()?;
-    crate::config::ensure_file().context("can't create config.toml")?;
+    crate::config::apply_install_options(opts).context("can't write config.toml")?;
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
         .create_subkey(KEY)
         .context("can't create the registry key")?;
@@ -157,7 +157,8 @@ pub fn step_aside() {
     }
     let text = HSTRING::from(tr!(
         "这台电脑已经为所有用户安装了 Airhand（作为系统服务运行）。仅为你安装的这一份不再运行，以免两个被控端同时运行，登录时也不再自动启动。\n\n要现在卸载仅为你安装的这一份吗？",
-        "Airhand is also installed for all users on this computer (as a system service). The copy installed just for you no longer runs, so that two hosts don't run at the same time, and no longer starts when you sign in.\n\nUninstall the copy installed just for you now?"
+        "Airhand is also installed for all users on this computer (as a system service). The copy installed just for you no longer runs, so that two hosts don't run at the same time, and no longer starts when you sign in.\n\nUninstall the copy installed just for you now?",
+        "O Airhand também está instalado para todos os usuários neste computador (como serviço do Windows). A cópia instalada apenas para você foi desativada para evitar conflito entre dois hosts e não iniciará mais no login.\n\nDeseja desinstalar agora a cópia instalada apenas para você?"
     ));
     let answer = unsafe { MessageBoxW(None, &text, w!("Airhand"), MB_YESNO | MB_ICONINFORMATION) };
     if answer != IDYES {

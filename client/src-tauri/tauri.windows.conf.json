@@ -4,12 +4,35 @@
     "beforeBundleCommand": "node scripts/fetch-usbip-win2.mjs"
   },
   "bundle": {
+    "targets": ["msi", "nsis"],
+    "shortDescription": "Área de trabalho remota de alto desempenho e baixa latência via QUIC",
+    "longDescription": "Airhand é uma solução de área de trabalho remota de alto desempenho e baixa latência baseada em QUIC, pré-configurada em Português (Brasil) para o servidor 10.172.2.181:4433.",
     "resources": {
       "windows/vdd/MttVDD.inf": "vdd/MttVDD.inf",
       "windows/vdd/mttvdd.cat": "vdd/mttvdd.cat",
       "windows/vdd/MttVDD.dll": "vdd/MttVDD.dll",
       "windows/vdd/LICENSE.txt": "vdd/LICENSE.txt",
       "windows/usbip/LICENSE.txt": "usbip/LICENSE.txt"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "wix": {
+        "language": "pt-BR",
+        "fragmentPaths": ["./windows/wix-service.wxs"],
+        "componentGroupRefs": ["AirhandServiceSetup"]
+      },
+      "nsis": {
+        "installMode": "both",
+        "languages": ["PortugueseBR"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "compression": "lzma",
+        "installerHooks": "./windows/hooks.nsh"
+      }
     }
   }
 }

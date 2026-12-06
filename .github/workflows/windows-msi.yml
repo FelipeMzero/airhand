@@ -1,0 +1,104 @@
+name: Build Windows MSI (PT-BR)
+
+on:
+  push:
+    branches:
+      - windows-msi-ptbr
+  workflow_dispatch:
+    inputs:
+      server:
+        description: "Airhand relay server (host:port)"
+        required: false
+        default: "10.172.2.181:4433"
+      fingerprint:
+        description: "Relay TLS certificate SHA-256 fingerprint (64 hex digits)"
+        required: false
+        default: "98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-msi-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows-msi:
+    name: Build Windows x64 MSI & NSIS
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      AIRHAND_SERVER: ${{ inputs.server || '10.172.2.181:4433' }}
+      AIRHAND_SERVER_FP: ${{ inputs.fingerprint || '98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2' }}
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client/src-tauri
+
+      - name: Install NASM (optional)
+        shell: bash
+        run: |
+          if choco install nasm -y --no-progress; then
+            echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          else
+            echo "::warning::NASM unavailable, continuing without x86 asm"
+          fi
+
+      - name: Install frontend dependencies and run tests
+        working-directory: client
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
+      - name: Build Windows MSI and NSIS installers
+        working-directory: client
+        shell: bash
+        run: |
+          npx tauri build --bundles msi,nsis
+
+      - name: Collect installers and checksums
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp client/src-tauri/target/release/bundle/msi/*.msi dist/
+          cp client/src-tauri/target/release/bundle/nsis/*-setup.exe dist/
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: airhand-windows-x64-msi
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release with direct download links
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="windows-msi-ptbr"
+          NOTES="Build automático do Airhand Windows (PT-BR) pré-configurado para \`${AIRHAND_SERVER}\` (SHA-256: \`${AIRHAND_SERVER_FP}\`)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" dist/* \
+              --title "Airhand Windows MSI (PT-BR) - ${AIRHAND_SERVER}" \
+              --notes "$NOTES" \
+              --prerelease
+          fi

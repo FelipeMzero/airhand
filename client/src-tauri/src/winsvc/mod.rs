@@ -135,11 +135,11 @@ pub fn cli() -> Option<i32> {
         }
         "--install" => {
             init_console_logging();
-            install()
+            parse_install_options(&args[1..]).and_then(|opts| install(&opts))
         }
         "--install-user" => {
             init_console_logging();
-            user::install()
+            parse_install_options(&args[1..]).and_then(|opts| user::install(&opts))
         }
         "--stop" => {
             init_console_logging();
@@ -481,14 +481,69 @@ fn set_run_key(on: bool) -> Result<()> {
     Ok(())
 }
 
+/// Faz o parse das opções opcionais passadas pelo instalador Windows para `--install` / `--install-user`.
+fn parse_install_options(args: &[String]) -> Result<crate::config::InstallOptions> {
+    let mut opts = crate::config::InstallOptions::default();
+    let mut i = 0;
+    while i < args.len() {
+        let next_val = |i: &mut usize, flag: &str| -> Result<String> {
+            *i += 1;
+            args.get(*i)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("missing value for {flag}"))
+        };
+        match args[i].as_str() {
+            "--server" => {
+                let v = next_val(&mut i, "--server")?;
+                if !v.trim().is_empty() {
+                    opts.server = Some(v);
+                }
+            }
+            "--server-fp" => {
+                opts.server_fp = Some(next_val(&mut i, "--server-fp")?);
+            }
+            "--autostart" => {
+                opts.autostart = Some(parse_bool_flag(&next_val(&mut i, "--autostart")?)?);
+            }
+            "--lock-on-end" => {
+                opts.lock_on_end = Some(parse_bool_flag(&next_val(&mut i, "--lock-on-end")?)?);
+            }
+            "--remote-terminal" => {
+                opts.remote_terminal =
+                    Some(parse_bool_flag(&next_val(&mut i, "--remote-terminal")?)?);
+            }
+            "--lang" => {
+                let v = next_val(&mut i, "--lang")?;
+                opts.language = Some(
+                    crate::i18n::Lang::from_code(&v.to_ascii_lowercase())
+                        .ok_or_else(|| anyhow::anyhow!("unsupported language {v:?}"))?,
+                );
+            }
+            other => {
+                warn!("ignoring unknown installer flag {other:?}");
+            }
+        }
+        i += 1;
+    }
+    Ok(opts)
+}
+
+fn parse_bool_flag(value: &str) -> Result<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => anyhow::bail!("expected boolean value, got {value:?}"),
+    }
+}
+
 // ───────────────────────────── 安装 / 卸载 ─────────────────────────────
 
 /// `--install`：注册（或更新）服务，按 config.toml 设置开机自动启动，然后启动服务。安装包在复制完文件后调用
-fn install() -> Result<()> {
+fn install(opts: &crate::config::InstallOptions) -> Result<()> {
     let exe = std::env::current_exe()?;
     let bin = HSTRING::from(format!("\"{}\" --service", exe.display()));
     let display = HSTRING::from("Airhand");
-    crate::config::ensure_file().context("can't create config.toml")?;
+    crate::config::apply_install_options(opts).context("can't write config.toml")?;
     let autostart = crate::config::settings().autostart;
     let start_type: SERVICE_START_TYPE = if autostart {
         SERVICE_AUTO_START
@@ -540,10 +595,14 @@ fn install() -> Result<()> {
     };
 
     unsafe {
-        let mut desc: Vec<u16> = "Airhand remote desktop host: lets this computer be controlled remotely, including the sign-in screen and UAC prompts."
-            .encode_utf16()
-            .chain([0])
-            .collect();
+        let mut desc: Vec<u16> = tr!(
+            "Airhand 远程桌面被控端：允许远程控制这台电脑，包括登录界面和 UAC 确认框。",
+            "Airhand remote desktop host: lets this computer be controlled remotely, including the sign-in screen and UAC prompts.",
+            "Host de área de trabalho remota Airhand: permite controlar este computador remotamente, incluindo a tela de login e avisos de UAC."
+        )
+        .encode_utf16()
+        .chain([0])
+        .collect();
         let d = SERVICE_DESCRIPTIONW {
             lpDescription: PWSTR(desc.as_mut_ptr()),
         };
@@ -779,7 +838,8 @@ pub fn show_not_installed() {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
     let text = HSTRING::from(tr!(
         "Airhand 需要安装后才能使用：请运行 Airhand 安装程序。\n\n为所有用户安装时，Airhand 作为系统服务运行，锁屏、登录界面和 UAC 确认框也能被远程控制（需要管理员权限）。没有管理员权限也可以仅为自己安装，只是这些不能控制。",
-        "Airhand needs to be installed: please run the Airhand installer.\n\nInstalled for all users, Airhand runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled remotely too (needs administrator rights). Without administrator rights you can install it just for yourself, only those can't be controlled."
+        "Airhand needs to be installed: please run the Airhand installer.\n\nInstalled for all users, Airhand runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled remotely too (needs administrator rights). Without administrator rights you can install it just for yourself, only those can't be controlled.",
+        "O Airhand precisa ser instalado antes de usar: execute o instalador do Airhand.\n\nInstalado para todos os usuários, o Airhand roda como serviço do Windows, permitindo controlar a tela de bloqueio, tela de login e avisos de UAC (requer permissão de administrador). Sem permissão de administrador, você pode instalar apenas para o seu usuário, sem controle dessas telas."
     ));
     unsafe {
         MessageBoxW(None, &text, w!("Airhand"), MB_OK | MB_ICONINFORMATION);
@@ -788,6 +848,8 @@ pub fn show_not_installed() {
 
 #[cfg(test)]
 mod tests {
+    use crate::i18n::Lang;
+
     #[test]
     fn command_exe() {
         assert_eq!(
@@ -802,5 +864,33 @@ mod tests {
             super::command_exe(r"C:\Airhand\airhand.exe"),
             r"C:\Airhand\airhand.exe"
         );
+    }
+
+    #[test]
+    fn parse_installer_flags() {
+        let args: Vec<String> = [
+            "--server",
+            "10.172.2.181:4433",
+            "--server-fp",
+            "",
+            "--autostart",
+            "false",
+            "--lock-on-end",
+            "true",
+            "--remote-terminal",
+            "0",
+            "--lang",
+            "pt",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let opts = super::parse_install_options(&args).unwrap();
+        assert_eq!(opts.server.as_deref(), Some("10.172.2.181:4433"));
+        assert_eq!(opts.server_fp.as_deref(), Some(""));
+        assert_eq!(opts.autostart, Some(false));
+        assert_eq!(opts.lock_on_end, Some(true));
+        assert_eq!(opts.remote_terminal, Some(false));
+        assert_eq!(opts.language, Some(Lang::Pt));
     }
 }

@@ -46,7 +46,7 @@ use crate::i18n::Lang;
 /// 编译进程序的中转服务器地址 `host:port`（UDP），`config.toml` 里没有设置时使用。
 pub const DEFAULT_SERVER: &str = match option_env!("AIRHAND_SERVER") {
     Some(v) => v,
-    None => "127.0.0.1:4433",
+    None => "10.172.2.181:4433",
 };
 
 /// 编译进程序的服务器证书 SHA-256 指纹（64 位十六进制，允许用 `:` 或空白分隔），`config.toml` 里没有设置时使用。
@@ -55,7 +55,7 @@ pub const DEFAULT_SERVER: &str = match option_env!("AIRHAND_SERVER") {
 /// * 为空：第一次连上服务器时记下它的指纹（`[server_trust]`），之后只认它。
 pub const DEFAULT_SERVER_FP: &str = match option_env!("AIRHAND_SERVER_FP") {
     Some(v) => v,
-    None => "",
+    None => "98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2",
 };
 
 // 指纹写错了在编译时就报错，而不是等到运行时连不上服务器（规则与 airhand_link::net::parse_fingerprint 相同）
@@ -563,7 +563,8 @@ fn put_server(doc: &mut DocumentMut, c: &ServerChoice) {
 fn server_note() -> String {
     tr!(
         "# 中转服务器地址 host:port（UDP），在主窗口的设置 → 服务器里修改时记下。删掉这一项就用编译进程序的地址\n",
-        "# Relay server address host:port (UDP), saved when you change it in the main window's Settings → Server. Delete this line to use the address built into the program\n"
+        "# Relay server address host:port (UDP), saved when you change it in the main window's Settings → Server. Delete this line to use the address built into the program\n",
+        "# Endereço do servidor de retransmissão host:porta (UDP), salvo ao alterar em Configurações → Servidor. Apague esta linha para usar o endereço padrão compilado no programa\n"
     )
 }
 
@@ -571,7 +572,8 @@ fn server_note() -> String {
 fn server_fp_note() -> String {
     tr!(
         "# 中转服务器证书的 SHA-256 指纹，在主窗口的设置 → 服务器里修改时记下。\"\" 表示不固定：第一次连接时记住服务器的证书。删掉这一项就用编译进程序的指纹\n",
-        "# SHA-256 fingerprint of the relay server certificate, saved when you change it in the main window's Settings → Server. \"\" means no fixed fingerprint: the server's certificate is remembered on the first connection. Delete this line to use the built-in fingerprint\n"
+        "# SHA-256 fingerprint of the relay server certificate, saved when you change it in the main window's Settings → Server. \"\" means no fixed fingerprint: the server's certificate is remembered on the first connection. Delete this line to use the built-in fingerprint\n",
+        "# Impressão digital SHA-256 do certificado do servidor, salva ao alterar em Configurações → Servidor. \"\" significa sem fixação: o certificado do servidor é memorizado na primeira conexão. Apague esta linha para usar o padrão compilado\n"
     )
 }
 
@@ -635,7 +637,8 @@ fn put_trust(doc: &mut DocumentMut, server: &str, fp: &[u8; 32]) {
 fn trust_comment() -> String {
     tr!(
         "# 第一次连上中转服务器时记下的证书指纹（没有设置 server_fp 时使用）：之后服务器的证书变了就拒绝连接，防止有人冒充服务器。\n# 服务器确实换了证书时，删掉这一段（或者写上新的 server_fp），然后重新启动 Airhand\n",
-        "# Certificate fingerprint remembered on the first connection to the relay server (used when server_fp isn't set): if the server's certificate changes later, Airhand refuses to connect, so nobody can impersonate the server.\n# If the server really got a new certificate, delete this section (or set the new server_fp) and restart Airhand\n"
+        "# Certificate fingerprint remembered on the first connection to the relay server (used when server_fp isn't set): if the server's certificate changes later, Airhand refuses to connect, so nobody can impersonate the server.\n# If the server really got a new certificate, delete this section (or set the new server_fp) and restart Airhand\n",
+        "# Impressão digital do certificado memorizada na primeira conexão ao servidor (usada quando server_fp está vazio): se o certificado mudar depois, o Airhand recusa a conexão.\n# Se o servidor realmente trocou de certificado, apague esta seção (ou defina o novo server_fp) e reinicie o Airhand\n"
     )
 }
 
@@ -646,7 +649,8 @@ fn template() -> String {
     let fp = if DEFAULT_SERVER_FP.is_empty() {
         tr!(
             "（未设置，第一次连接时记住服务器的证书）",
-            "(none, the server's certificate is remembered on the first connection)"
+            "(none, the server's certificate is remembered on the first connection)",
+            "(nenhuma, o certificado do servidor é memorizado na primeira conexão)"
         )
     } else {
         DEFAULT_SERVER_FP.to_string()
@@ -707,6 +711,27 @@ autostart = true
 # "Change control code" on the main window's home page gets a new one; delete code and secret to get a new one at the next start.
 # secret proves to the server that this computer owns the code. It's encrypted with Windows DPAPI, only Airhand on this computer can read it
 [code]
+"#,
+        r#"# Airhand — configuração. Reinicie o Airhand após editar este arquivo (no ícone da bandeja clique em "Sair do Airhand" e abra novamente).
+# Este arquivo é mantido pelo Airhand (salva o código de controle, inicialização automática, idioma e "Meus dispositivos"); suas edições e comentários são preservados.
+# Se for apagado por engano, o Airhand recria o arquivo com os padrões mantendo o código de controle e seus dispositivos.
+
+# Endereço do servidor de retransmissão host:porta (UDP). Se não definido, usa o padrão compilado no programa: {server}
+# O endereço e a impressão digital do certificado também podem ser alterados em Configurações → Servidor, com efeito imediato
+# server = "relay.example.com:4433"
+
+# Impressão digital SHA-256 do certificado do servidor (64 dígitos hexadecimais exibidos no log do servidor; `:` e espaços são permitidos).
+# "" significa sem fixação: o certificado do servidor é memorizado na primeira conexão ([server_trust] abaixo) e um certificado diferente será recusado depois. Padrão compilado: {fp}
+# server_fp = ""
+
+# Iniciar com o Windows. Instalado para todos os usuários: o serviço inicia junto com o sistema (permite controle antes do login)
+# e o ícone da bandeja aparece após entrar na conta. Instalado apenas para o usuário atual: inicia na bandeja ao fazer login. Também pode ser alterado em Configurações → Este dispositivo
+autostart = true
+
+# Código de controle: atribuído pelo servidor na primeira conexão e mantido igual (em reinicializações, quedas e atualizações).
+# "Alterar código de controle" na tela inicial gera um novo; apagar code e secret obtém um novo na próxima inicialização.
+# secret comprova ao servidor que este computador é dono do código. É criptografado com Windows DPAPI e só pode ser lido pelo Airhand neste computador
+[code]
 "#
     )
 }
@@ -717,10 +742,15 @@ fn template_user(server: &str, fp: &str) -> String {
     let quit = if cfg!(target_os = "macos") {
         tr!(
             "菜单栏图标的菜单里选\"退出 Airhand\"",
-            "\"Quit Airhand\" in the menu bar icon's menu"
+            "\"Quit Airhand\" in the menu bar icon's menu",
+            "\"Sair do Airhand\" no menu da barra de menus"
         )
     } else {
-        tr!("托盘菜单\"退出 Airhand\"", "tray menu \"Quit Airhand\"")
+        tr!(
+            "托盘菜单\"退出 Airhand\"",
+            "tray menu \"Quit Airhand\"",
+            "menu da bandeja \"Sair do Airhand\""
+        )
     };
     tr!(
         r#"# Airhand 配置文件。修改后要重新启动 Airhand 才生效（{quit}，然后再打开 Airhand）。
@@ -758,6 +788,24 @@ fn template_user(server: &str, fp: &str) -> String {
 # "Change control code" on the main window's home page gets a new one; delete code and secret to get a new one at the next start.
 # secret proves to the server that this computer owns the code
 [code]
+"#,
+        r#"# Airhand — configuração. Reinicie o Airhand após editar ({quit} e abra o Airhand novamente).
+# Este arquivo é mantido pelo Airhand (salva código de controle, idioma e "Meus dispositivos"); suas edições e comentários são preservados.
+# Se for apagado por engano, o Airhand recria o arquivo com os padrões mantendo o código de controle e seus dispositivos.
+# Os códigos aqui permitem controlar computadores; apenas sua conta pode ler e gravar este arquivo (permissão 600). Não compartilhe.
+
+# Endereço do servidor de retransmissão host:porta (UDP). Se não definido, usa o padrão compilado: {server}
+# O endereço e a impressão digital também podem ser alterados em Configurações → Servidor, com efeito imediato
+# server = "relay.example.com:4433"
+
+# Impressão digital SHA-256 do certificado do servidor (64 dígitos hexadecimais do log do servidor; `:` e espaços são permitidos).
+# "" significa sem fixação: o certificado é memorizado na primeira conexão ([server_trust] abaixo). Padrão compilado: {fp}
+# server_fp = ""
+
+# Código de controle deste computador: atribuído pelo servidor na primeira vez e mantido igual.
+# "Alterar código de controle" na tela inicial gera um novo; apagar code e secret obtém um novo na próxima inicialização.
+# secret comprova ao servidor que este computador é dono do código
+[code]
 "#
     )
 }
@@ -767,16 +815,19 @@ fn devices_comment() -> String {
     #[cfg(windows)]
     let how = tr!(
         "code 用你的 Windows 账户加密过，别的账户、别的电脑解不开；手动添加时直接写 6 位数字。",
-        "code is encrypted with your Windows account; other accounts and computers can't read it. To add one by hand, just write the 6 digits."
+        "code is encrypted with your Windows account; other accounts and computers can't read it. To add one by hand, just write the 6 digits.",
+        "code é criptografado com sua conta do Windows; outras contas ou computadores não conseguem lê-lo. Para adicionar manualmente, informe os 6 dígitos."
     );
     #[cfg(not(windows))]
     let how = tr!(
         "code 是对方的控制码，有了它就能控制那台电脑。",
-        "code is the remote computer's control code: anyone who has it can control that computer."
+        "code is the remote computer's control code: anyone who has it can control that computer.",
+        "code é o código de controle do computador remoto: quem tiver este código pode controlá-lo."
     );
     tr!(
         "# 我的设备：主窗口连接过的电脑，连上时自动保存（主页上的\"我的设备\"，最多 50 台）。\n# {how}\n",
-        "# My devices: computers the main window has connected to, saved automatically (\"My devices\" on the home page, up to 50).\n# {how}\n"
+        "# My devices: computers the main window has connected to, saved automatically (\"My devices\" on the home page, up to 50).\n# {how}\n",
+        "# Meus dispositivos: computadores aos quais você se conectou, salvos automaticamente (\"Meus dispositivos\" na tela inicial, até 50).\n# {how}\n"
     )
 }
 
@@ -1135,7 +1186,8 @@ fn put_theme(doc: &mut DocumentMut, theme: crate::theme::Theme) {
 fn theme_note() -> String {
     tr!(
         "# 主窗口的外观：\"system\"（跟随系统，默认）、\"light\"（浅色）或 \"dark\"（深色），在主窗口的设置里切换时记下\n",
-        "# The main window's appearance: \"system\" (follow the system, the default), \"light\" or \"dark\", saved when you switch it in the main window's settings\n"
+        "# The main window's appearance: \"system\" (follow the system, the default), \"light\" or \"dark\", saved when you switch it in the main window's settings\n",
+        "# Aparência da janela principal: \"system\" (seguir o sistema, padrão), \"light\" (claro) ou \"dark\" (escuro), salva ao alterar nas configurações\n"
     )
 }
 
@@ -1156,7 +1208,8 @@ fn put_lock_on_end(doc: &mut DocumentMut, on: bool) {
 fn lock_on_end_note() -> String {
     tr!(
         "# 远程控制结束后锁屏（控制端断开；断线的话等它重连 30 秒），防窥模式也随之退出。在主窗口的设置 → 本机里切换时记下\n",
-        "# Lock the screen when the remote control ends (the controller disconnects; if it dropped, after 30 seconds for it to reconnect), which also ends privacy mode. Saved when you switch it in the main window's Settings → This device\n"
+        "# Lock the screen when the remote control ends (the controller disconnects; if it dropped, after 30 seconds for it to reconnect), which also ends privacy mode. Saved when you switch it in the main window's Settings → This device\n",
+        "# Bloquear a tela ao encerrar o controle remoto (quando o controlador desconectar; em caso de queda, após 30 segundos aguardando reconexão), encerrando também o modo privacidade. Salvo em Configurações → Este dispositivo\n"
     )
 }
 
@@ -1182,7 +1235,8 @@ fn put_remote_terminal(doc: &mut DocumentMut, on: bool) {
 fn remote_terminal_note() -> String {
     tr!(
         "# 允许远程终端：配对过的控制端不看画面，以登录的用户的身份在这台电脑上开命令行终端。在主窗口的设置 → 本机里切换时记下。\n# 终端里跑什么 shell 可以用 terminal_shell 改（Windows 是一整条命令行，macOS / Linux 是 shell 的路径），重新启动后生效\n",
-        "# Allow remote terminal: paired controllers can open a command-line terminal on this computer as the signed-in user, without the screen. Saved when you switch it in the main window's Settings → This device.\n# Change the shell with terminal_shell (a whole command line on Windows, the shell's path on macOS / Linux); takes effect after a restart\n"
+        "# Allow remote terminal: paired controllers can open a command-line terminal on this computer as the signed-in user, without the screen. Saved when you switch it in the main window's Settings → This device.\n# Change the shell with terminal_shell (a whole command line on Windows, the shell's path on macOS / Linux); takes effect after a restart\n",
+        "# Permitir terminal remoto: dispositivos pareados podem abrir um terminal de linha de comando neste computador como o usuário conectado, sem a tela. Salvo em Configurações → Este dispositivo.\n# Para alterar o shell, use terminal_shell (linha de comando completa no Windows); tem efeito após reiniciar\n"
     )
 }
 
@@ -1208,7 +1262,8 @@ fn put_prevent_sleep(doc: &mut DocumentMut, on: bool) {
 fn prevent_sleep_note() -> String {
     tr!(
         "# 不自动睡眠（macOS）：Airhand 作为被控端运行、接着外接电源时，电脑不因为空闲而睡眠，一直能被连接（显示器照常熄灭）。在主窗口的设置 → 本机里切换时记下\n",
-        "# Prevent automatic sleeping (macOS): while Airhand runs as a host on a power adapter, the computer doesn't sleep when idle, so it can always be reached (the display still turns off). Saved when you switch it in the main window's Settings → This device\n"
+        "# Prevent automatic sleeping (macOS): while Airhand runs as a host on a power adapter, the computer doesn't sleep when idle, so it can always be reached (the display still turns off). Saved when you switch it in the main window's Settings → This device\n",
+        "# Impedir suspensão automática (macOS): enquanto o Airhand atua como host na tomada, o computador não suspende por inatividade (o monitor continua desligando normalmente). Salvo em Configurações → Este dispositivo\n"
     )
 }
 
@@ -1230,7 +1285,8 @@ fn put_pause_awdl(doc: &mut DocumentMut, on: bool) {
 fn pause_awdl_note() -> String {
     tr!(
         "# 远程控制时暂停隔空投送（macOS）：用 Wi-Fi 联网、被远程控制或者控制别的电脑时暂停 AWDL（隔空投送、隔空播放、随航、通用控制等用的 Wi-Fi 直连），远程控制不再周期性地卡顿，结束后恢复。要装一个小组件，在主窗口的设置 → 本机里打开、关掉时记下\n",
-        "# Pause AirDrop during remote control (macOS): while on Wi-Fi and being controlled or controlling another computer, pause AWDL (the Wi-Fi peer-to-peer link of AirDrop, AirPlay, Sidecar, Universal Control and the like) so remote control doesn't stutter now and then; it resumes afterwards. Needs a small helper; saved when you switch it in the main window's Settings → This device\n"
+        "# Pause AirDrop during remote control (macOS): while on Wi-Fi and being controlled or controlling another computer, pause AWDL (the Wi-Fi peer-to-peer link of AirDrop, AirPlay, Sidecar, Universal Control and the like) so remote control doesn't stutter now and then; it resumes afterwards. Needs a small helper; saved when you switch it in the main window's Settings → This device\n",
+        "# Pausar AirDrop durante o controle remoto (macOS): no Wi-Fi, pausa o AWDL durante sessões remotas para evitar engasgos periódicos e retoma depois. Salvo em Configurações → Este dispositivo\n"
     )
 }
 
@@ -1267,7 +1323,8 @@ fn put_check_updates(doc: &mut DocumentMut, on: bool) {
 fn update_channel_note() -> String {
     tr!(
         "# 更新通道：\"stable\"（正式版，默认）或 \"prerelease\"（预发布版：也升级到正在测试的 -rc 版本，新功能来得早，可能不稳定）。在主窗口的设置 → 更新里切换时记下。只往新版本升级：换回正式版不会降级\n",
-        "# Update channel: \"stable\" (releases, the default) or \"prerelease\" (also the -rc versions being tested: new features sooner, possibly unstable). Saved when you switch it in the main window's Settings → Updates. Updates only go forward: switching back to stable doesn't downgrade\n"
+        "# Update channel: \"stable\" (releases, the default) or \"prerelease\" (also the -rc versions being tested: new features sooner, possibly unstable). Saved when you switch it in the main window's Settings → Updates. Updates only go forward: switching back to stable doesn't downgrade\n",
+        "# Canal de atualização: \"stable\" (versões estáveis, padrão) ou \"prerelease\" (inclui versões de teste -rc). Salvo em Configurações → Atualizações. As atualizações só avançam de versão\n"
     )
 }
 
@@ -1275,15 +1332,17 @@ fn update_channel_note() -> String {
 fn check_updates_note() -> String {
     tr!(
         "# 自动检查更新（启动后和每 6 小时问一次 GitHub）。发现新版本只提示，点了\"更新\"才下载安装。在主窗口的设置 → 更新里切换时记下\n",
-        "# Check for updates automatically (asks GitHub after starting and every 6 hours). A new version is only announced; it's downloaded and installed when you click \"Update\". Saved when you switch it in the main window's Settings → Updates\n"
+        "# Check for updates automatically (asks GitHub after starting and every 6 hours). A new version is only announced; it's downloaded and installed when you click \"Update\". Saved when you switch it in the main window's Settings → Updates\n",
+        "# Verificar atualizações automaticamente (ao iniciar e a cada 6 horas no GitHub). Novas versões são apenas avisadas e só baixadas quando você clica em \"Atualizar\". Salvo em Configurações → Atualizações\n"
     )
 }
 
 /// `language` 前面的说明
 fn language_note() -> String {
     tr!(
-        "# 界面语言：\"zh\"（简体中文）或 \"en\"（English），在主窗口的设置里切换时记下。删掉这一项就跟随系统语言\n",
-        "# UI language: \"zh\" (Simplified Chinese) or \"en\" (English), saved when you switch it in the main window's settings. Delete this line to follow the system language\n"
+        "# 界面语言：\"pt\"（Português）、\"zh\"（简体中文）或 \"en\"（English），在主窗口的设置里切换时记下。删掉这一项就跟随系统语言\n",
+        "# UI language: \"pt\" (Portuguese), \"zh\" (Simplified Chinese) or \"en\" (English), saved when you switch it in the main window's settings. Delete this line to follow the system language\n",
+        "# Idioma da interface: \"pt\" (Português), \"en\" (English) ou \"zh\" (简体中文), salvo ao alterar nas configurações. Apague esta linha para seguir o idioma do sistema\n"
     )
 }
 
@@ -1398,8 +1457,77 @@ fn remove_setting(doc: &mut DocumentMut, key: &str) {
 fn autostart_note() -> String {
     tr!(
         "# 登录时自动启动（\"系统设置 → 通用 → 登录项\"里的\"登录时打开\"）。第一次从\"应用程序\"文件夹运行时默认打开。\n# 以系统设置为准：在菜单栏图标的菜单里切换、或者在系统设置里改，这里都会跟着更新；只改这一项不起作用\n",
-        "# Open at login (\"Open at Login\" in System Settings → General → Login Items). Turned on the first time Airhand runs from the Applications folder.\n# System Settings is what counts: switch it in the menu bar icon's menu or in System Settings and this line follows; editing only this line has no effect\n"
+        "# Open at login (\"Open at Login\" in System Settings → General → Login Items). Turned on the first time Airhand runs from the Applications folder.\n# System Settings is what counts: switch it in the menu bar icon's menu or in System Settings and this line follows; editing only this line has no effect\n",
+        "# Iniciar ao fazer login. Também pode ser alterado em Configurações → Este dispositivo\n"
     )
+}
+
+/// Opções passadas pelo instalador Windows (`--install` / `--install-user`) para gravar em `config.toml`.
+#[cfg(any(windows, test))]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct InstallOptions {
+    pub server: Option<String>,
+    pub server_fp: Option<String>,
+    pub autostart: Option<bool>,
+    pub language: Option<Lang>,
+    pub lock_on_end: Option<bool>,
+    pub remote_terminal: Option<bool>,
+}
+
+#[cfg(any(windows, test))]
+impl InstallOptions {
+    pub fn is_empty(&self) -> bool {
+        self.server.is_none()
+            && self.server_fp.is_none()
+            && self.autostart.is_none()
+            && self.language.is_none()
+            && self.lock_on_end.is_none()
+            && self.remote_terminal.is_none()
+    }
+}
+
+/// Garante a existência do `config.toml` e aplica as opções informadas pelo instalador Windows.
+/// Deve ser chamada antes de [`settings`] para que os novos valores já sejam carregados.
+#[cfg(any(windows, test))]
+pub fn apply_install_options(opts: &InstallOptions) -> Result<()> {
+    if let Some(lang) = opts.language {
+        crate::i18n::set(lang);
+    }
+    ensure_file()?;
+    if opts.is_empty() {
+        return Ok(());
+    }
+    edit(|doc| {
+        if opts.server.is_some() || opts.server_fp.is_some() {
+            let cur_server = doc
+                .get("server")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .unwrap_or(DEFAULT_SERVER);
+            let cur_fp = doc
+                .get("server_fp")
+                .and_then(|v| v.as_str())
+                .unwrap_or(DEFAULT_SERVER_FP);
+            let server = opts.server.as_deref().unwrap_or(cur_server);
+            let fp = opts.server_fp.as_deref().unwrap_or(cur_fp);
+            let choice = ServerChoice::new(server, fp)?;
+            put_server(doc, &choice);
+        }
+        if let Some(on) = opts.autostart {
+            put_autostart(doc, on);
+        }
+        if let Some(lang) = opts.language {
+            put_language(doc, lang);
+        }
+        if let Some(on) = opts.lock_on_end {
+            put_lock_on_end(doc, on);
+        }
+        if let Some(on) = opts.remote_terminal {
+            put_remote_terminal(doc, on);
+        }
+        Ok(())
+    })
 }
 
 /// 保存控制台的"我的设备"：整个列表换成 `list`（[`crate::devices::for_file`] 整理过的，`code` 已经加密）
@@ -1446,7 +1574,8 @@ pub struct HostSecurity {
 fn host_comment() -> String {
     tr!(
         "# 本机作为被控端的端到端加密身份（key）和配对码（pairing），由 Airhand 维护，都是加密保存的。\n# 删掉 key 会生成新的身份：连过本机的控制端会提示本机的身份变了\n",
-        "# This computer's end-to-end encryption identity as a host (key) and its pairing code (pairing). Maintained by Airhand, stored encrypted.\n# Deleting key creates a new identity: controllers that connected before will warn that this computer's identity changed\n"
+        "# This computer's end-to-end encryption identity as a host (key) and its pairing code (pairing). Maintained by Airhand, stored encrypted.\n# Deleting key creates a new identity: controllers that connected before will warn that this computer's identity changed\n",
+        "# Identidade de criptografia ponta a ponta deste computador como host (key) e código de pareamento (pairing), mantidos pelo Airhand e salvos de forma criptografada.\n# Apagar key cria uma nova identidade: dispositivos já pareados avisarão que a identidade mudou\n"
     )
 }
 
@@ -1454,7 +1583,8 @@ fn host_comment() -> String {
 fn paired_comment() -> String {
     tr!(
         "# 配对过的控制端（它们的公钥）：不用配对码就能连本机。删掉一项就是忘掉那个控制端\n",
-        "# Paired controllers (their public keys): they can connect without the pairing code. Delete an entry to forget that controller\n"
+        "# Paired controllers (their public keys): they can connect without the pairing code. Delete an entry to forget that controller\n",
+        "# Controladores pareados (chaves públicas): podem se conectar sem código de pareamento. Apague um item para esquecer esse dispositivo\n"
     )
 }
 
@@ -1640,7 +1770,8 @@ pub fn save_controller_key(sealed: &str) -> Result<()> {
 fn controller_comment() -> String {
     tr!(
         "# 控制台的端到端加密身份（加密保存，Windows 上每个账户一把）。配对过的电脑靠它认出这个控制台；删掉了就要重新配对\n",
-        "# The console's end-to-end encryption identity (stored encrypted, one per account on Windows). Paired computers recognize this console by it; delete it and you'll have to pair again\n"
+        "# The console's end-to-end encryption identity (stored encrypted, one per account on Windows). Paired computers recognize this console by it; delete it and you'll have to pair again\n",
+        "# Identidade de criptografia ponta a ponta do console (criptografada, uma por conta no Windows). Computadores pareados reconhecem este console por ela; se apagada, será necessário parear novamente\n"
     )
 }
 
@@ -2126,6 +2257,7 @@ mod tests {
     fn language_is_saved() {
         assert_eq!(parse("").unwrap().language, None);
         assert_eq!(parse("language = \"en\"").unwrap().language, Some(Lang::En));
+        assert_eq!(parse("language = \"pt\"").unwrap().language, Some(Lang::Pt));
         assert_eq!(
             parse("language = \" zh \"").unwrap().language,
             Some(Lang::Zh)

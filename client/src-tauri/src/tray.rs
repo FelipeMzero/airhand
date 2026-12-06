@@ -143,24 +143,45 @@ fn host_known(st: &AppStatus) -> bool {
 fn headline(st: &AppStatus) -> String {
     if !host_known(st) {
         return match st.service {
-            Some(s) if !s.running => tr!("被控端服务未运行", "Host service isn't running"),
+            Some(s) if !s.running => tr!(
+                "被控端服务未运行",
+                "Host service isn't running",
+                "Serviço do host não está em execução"
+            ),
             Some(s) if s.elsewhere => tr!(
                 "被控端在屏幕前的另一个用户那里运行",
-                "The host runs for the other user at the screen"
+                "The host runs for the other user at the screen",
+                "O host está rodando para outro usuário na tela"
             ),
-            _ => tr!("被控端服务正在启动…", "Host service is starting…"),
+            _ => tr!(
+                "被控端服务正在启动…",
+                "Host service is starting…",
+                "Iniciando serviço do host…"
+            ),
         };
     }
     match (&st.host.server, st.host.code) {
         (ServerState::Connected, Some(code)) => {
             let code = airhand_proto::format_code(code);
-            tr!("控制码  {code}", "Control code  {code}")
+            tr!(
+                "控制码  {code}",
+                "Control code  {code}",
+                "Código de controle  {code}"
+            )
         }
         (ServerState::Connected, None) | (ServerState::Connecting, _) => {
-            tr!("正在连接服务器…", "Connecting to the server…")
+            tr!(
+                "正在连接服务器…",
+                "Connecting to the server…",
+                "Conectando ao servidor…"
+            )
         }
         (ServerState::Disconnected { .. }, _) => {
-            tr!("未连接服务器", "Not connected to the server")
+            tr!(
+                "未连接服务器",
+                "Not connected to the server",
+                "Sem conexão com o servidor"
+            )
         }
     }
 }
@@ -202,19 +223,36 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
             "attention",
             tr!(
                 "⚠ 有需要处理的问题，打开 Airhand 查看",
-                "⚠ Something needs your attention, open Airhand"
+                "⚠ Something needs your attention, open Airhand",
+                "⚠ Há um aviso pendente, abra o Airhand"
             ),
         )?)?;
     }
-    menu.append(&item(app, "open", tr!("打开 Airhand", "Open Airhand"))?)?;
+    menu.append(&item(
+        app,
+        "open",
+        tr!("打开 Airhand", "Open Airhand", "Abrir Airhand"),
+    )?)?;
     if host_known(st) && st.host.server == ServerState::Connected && st.host.code.is_some() {
-        menu.append(&item(app, "copy_code", tr!("复制控制码", "Copy control code"))?)?;
+        menu.append(&item(
+            app,
+            "copy_code",
+            tr!(
+                "复制控制码",
+                "Copy control code",
+                "Copiar código de controle"
+            ),
+        )?)?;
     }
     if controllers > 0 {
         menu.append(&item(
             app,
             "kick_all",
-            tr!("断开所有控制端", "Disconnect all controllers"),
+            tr!(
+                "断开所有控制端",
+                "Disconnect all controllers",
+                "Desconectar todos os controladores"
+            ),
         )?)?;
     }
     // macOS：对方复制了文件、本机要粘贴时选个地方存（见 clipfiles::macos）。只在有文件可接收、正在接收时出现
@@ -228,7 +266,11 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
     update_item(app, &menu, &st.update)?;
 
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&item(app, "quit", tr!("退出 Airhand", "Quit Airhand"))?)?;
+    menu.append(&item(
+        app,
+        "quit",
+        tr!("退出 Airhand", "Quit Airhand", "Sair do Airhand"),
+    )?)?;
     Ok(menu)
 }
 
@@ -242,11 +284,12 @@ fn update_item(app: &AppHandle, menu: &Menu<Wry>, u: &UpdateStatus) -> tauri::Re
         UpdateState::Available { release } => {
             let v = &release.version;
             let text = if u.can_install {
-                tr!("⬆ 更新到 v{v}", "⬆ Update to v{v}")
+                tr!("⬆ 更新到 v{v}", "⬆ Update to v{v}", "⬆ Atualizar para v{v}")
             } else {
                 tr!(
                     "⬆ 有新版本 v{v}（打开下载页面）",
-                    "⬆ v{v} is available (open the download page)"
+                    "⬆ v{v} is available (open the download page)",
+                    "⬆ Nova versão v{v} disponível (abrir página de download)"
                 )
             };
             menu.append(&item(app, "update_install", text)?)?;
@@ -260,14 +303,18 @@ fn update_item(app: &AppHandle, menu: &Menu<Wry>, u: &UpdateStatus) -> tauri::Re
             let pct = (received * 100).checked_div(*total).unwrap_or(0).min(100);
             menu.append(&label(
                 app,
-                tr!("正在下载 v{v}… {pct}%", "Downloading v{v}… {pct}%"),
+                tr!(
+                    "正在下载 v{v}… {pct}%",
+                    "Downloading v{v}… {pct}%",
+                    "Baixando v{v}… {pct}%"
+                ),
             )?)?;
         }
         UpdateState::Installing { release } => {
             let v = &release.version;
             menu.append(&label(
                 app,
-                tr!("正在安装 v{v}…", "Installing v{v}…"),
+                tr!("正在安装 v{v}…", "Installing v{v}…", "Instalando v{v}…"),
             )?)?;
         }
         UpdateState::Failed {
@@ -279,12 +326,14 @@ fn update_item(app: &AppHandle, menu: &Menu<Wry>, u: &UpdateStatus) -> tauri::Re
             let text = if !u.can_install || *problem == UpdateProblem::NoPermission {
                 tr!(
                     "⚠ 没能更新到 v{v}（打开下载页面）",
-                    "⚠ Couldn't update to v{v} (open the download page)"
+                    "⚠ Couldn't update to v{v} (open the download page)",
+                    "⚠ Falha ao atualizar para v{v} (abrir página de download)"
                 )
             } else {
                 tr!(
                     "⚠ 没能更新到 v{v}（重试）",
-                    "⚠ Couldn't update to v{v} (retry)"
+                    "⚠ Couldn't update to v{v} (retry)",
+                    "⚠ Falha ao atualizar para v{v} (tentar novamente)"
                 )
             };
             menu.append(&item(app, "update_install", text)?)?;
@@ -296,10 +345,15 @@ fn update_item(app: &AppHandle, menu: &Menu<Wry>, u: &UpdateStatus) -> tauri::Re
 
 fn controlled_by(n: usize) -> String {
     match n {
-        1 => tr!("正在被 1 个控制端控制", "Being controlled by 1 controller"),
+        1 => tr!(
+            "正在被 1 个控制端控制",
+            "Being controlled by 1 controller",
+            "Sendo controlado por 1 dispositivo"
+        ),
         _ => tr!(
             "正在被 {n} 个控制端控制",
-            "Being controlled by {n} controllers"
+            "Being controlled by {n} controllers",
+            "Sendo controlado por {n} dispositivos"
         ),
     }
 }
@@ -327,7 +381,14 @@ pub fn refresh(app: &AppHandle, st: &AppStatus) {
         && st.update.enabled
     {
         let v = &release.version;
-        tip = format!("{tip}\n{}", tr!("有新版本 v{v}", "Update available: v{v}"));
+        tip = format!(
+            "{tip}\n{}",
+            tr!(
+                "有新版本 v{v}",
+                "Update available: v{v}",
+                "Atualização disponível: v{v}"
+            )
+        );
     }
     let _ = tray.set_tooltip(Some(tip));
 }

@@ -1,154 +1,124 @@
-﻿; Airhand 安装包的附加步骤：Tauri NSIS 模板的钩子（tauri.conf.json → bundle.windows.nsis.installerHooks）。
+﻿; Ganchos do instalador Windows (NSIS) do Airhand — Tauri v2 (bundle.windows.nsis.installerHooks).
 ;
-; 两种安装方式（tauri.conf.json 的 installMode 是 both，用 NSIS 的 MultiUser.nsh，结果在 $MultiUser.InstallMode）：
-; * 为所有用户安装（AllUsers）：需要管理员权限，只能装在 Program Files 里（.onVerifyInstDir）。被控端作为系统服务运行，
-;   锁屏、登录界面和 UAC 确认框也能控制（src/winsvc/mod.rs）；
-; * 仅为我安装（CurrentUser）：不需要管理员权限，默认装到 %LOCALAPPDATA%\Programs，不能装在 Program Files、Windows 里。
-;   没有系统服务，被控端在托盘进程里运行（src/winsvc/user.rs）。
+; Idioma: Português (Brasil) — LCID 1046 (correspondente a "PortugueseBR" em tauri.windows.conf.json).
+; Servidor padrão compilado no cliente: 10.172.2.181:4433 (UDP / QUIC).
 ;
-; 选择安装方式（AirhandChooseMode）：
-; * 已经装过：按原来的方式升级，不再询问（要换安装方式先卸载）。为所有用户装过、这次却没有管理员权限时，
-;   说明一下，以管理员身份重新运行安装程序（普通账户要输入管理员密码）；
-; * 没装过：管理员账户（MultiUser 让安装程序一启动就提升了权限）在安装方式页面上选，默认为所有用户安装；
-;   普通账户看不到那个页面（MultiUser 直接按仅为我安装），先问一句：要为所有用户安装就以管理员身份重新运行。
-; 卸载程序按自己所在的位置找出属于哪一份安装（un.AirhandBindUninstall），不信 MultiUser 按注册表猜的
-; （普通账户卸载为所有用户安装的那份时它会猜成仅为我安装）；为所有用户安装的那份需要管理员权限，没有就以管理员身份重新运行。
+; Modos de instalação (installMode = both, MultiUser.nsh):
+; * Para todos os usuários (AllUsers): requer permissão de administrador e instala em Arquivos de Programas
+;   (.onVerifyInstDir). O host roda como serviço do Windows (LocalSystem), permitindo controlar tela de bloqueio,
+;   tela de login e avisos de UAC, além de adicionar automaticamente as regras no Firewall do Windows.
+; * Apenas para o usuário atual (CurrentUser): não requer administrador e instala em %LOCALAPPDATA%\Programs.
+;   Não há serviço do sistema; o host roda junto ao ícone da bandeja do usuário.
 ;
-; airhand.exe 的命令行（src/winsvc/mod.rs）：
-; * 安装：复制完文件后运行 `--install`（注册并启动系统服务，按 config.toml 设置开机自动启动）或 `--install-user`
-;   （记下安装位置，按 config.toml 设置登录时自动启动）；config.toml 不存在时新建；
-; * 升级：复制文件之前运行旧版本的 `--stop`：停下这一份 Airhand（它的服务、托盘），否则 airhand.exe 正在使用，无法覆盖。
-;   升级前本会话里开着托盘的话（它等着的命名事件 Local\Airhand.Quit 在），装好后以登录的用户的身份重新打开：
-;   远程帮别人升级时，连接随之恢复；
-; * 卸载：运行 `--uninstall`：删除这一份注册的服务、启动项、安装位置记录，让它的托盘退出。
-; 卸载（不是升级）时还删除安装目录里程序运行时生成的文件（config.toml）、安装程序和 Tauri 记下的注册表项和应用数据目录
-; （不管有没有勾选"删除应用程序数据"）、防火墙里为 airhand.exe 添加的规则、任务管理器"启动应用"里对它的启用 / 禁用记录
-; （删掉 Run 项时系统不删它，留着的话重新安装后 Run 项还被"已禁用"挡着，见 src/winsvc/mod.rs 的 STARTUP_APPROVED_KEY）。
-; 第一次安装（不是升级）时也删一次这条记录：以前的版本卸载时没删。升级时保留，那是用户在任务管理器里的选择。
+; Parâmetros de linha de comando suportados pelo instalador Windows (úteis para implantação silenciosa com /S):
+;   /AllUsers | /CurrentUser   Define o modo de instalação sem perguntar
+;   /SERVER=host:porta         Define o servidor de retransmissão (padrão: 10.172.2.181:4433)
+;   /SERVER_FP=<sha256>        Define a impressão digital SHA-256 do certificado do servidor (opcional)
+;   /LANG=pt|en|zh             Define o idioma inicial do aplicativo (padrão na instalação nova: pt)
+;   /AUTOSTART | /NOAUTOSTART  Ativa ou desativa a inicialização automática com o Windows
+;   /NOLOCKONEND               Desativa o bloqueio de tela ao encerrar o controle remoto
+;   /NOTERMINAL                Desativa o terminal remoto neste computador
+;   /VDD | /NOVDD              Instala ou ignora o driver de monitor virtual (MttVDD) sem perguntar
+;   /USBIP | /NOUSBIP          Instala ou ignora o driver de controles e microfone (usbip-win2) sem perguntar
+;   /NOFIREWALL                Não cria regras automáticas no Firewall do Windows (modo AllUsers)
+;   /S                         Instalação silenciosa (sem interface gráfica)
+;   /P                         Instalação passiva (usada pelo atualizador automático)
 ;
-; 升级时如果选择"先卸载旧版本"，旧版本的卸载程序由新的安装程序启动：安装程序启动时设置环境变量 AIRHAND_UPGRADE，
-; 卸载程序继承了它，就保留 config.toml（控制码、服务器设置、控制台的"我的设备"）。直接卸载时没有这个变量，配置文件一起删除。
-; 重新运行同一个版本的安装程序、在里面选"卸载 Airhand"是真的卸载：安装程序还把自己的版本放进 AIRHAND_INSTALLER_VERSION，
-; 卸载程序看到和自己的版本一样，就照样全部删除。被动安装（/P）遇到同一个版本时会自动先卸载再装，那是重装，不传版本、保留配置。
-; 这两个变量只给旧版本的卸载程序用（"已安装旧版本"页面上，复制文件之前），开始复制文件时（PREINSTALL）就清掉：
-; 没有提升权限时 RunAsUser 直接 ShellExecute，之后由安装程序打开的 Airhand 会继承它们，它再启动卸载程序的话
-; （仅为我安装的那份给为所有用户安装的那份让开时，见 src/winsvc/user.rs 的 step_aside），卸载就被当成了升级。
-; airhand.exe 启动时也会去掉它们（src/winsvc/mod.rs 的 forget_installer_env）。
-; 删除配置文件时服务已经停了（PREUNINSTALL），服务里"配置文件被删掉就重新生成"的检查不会再把它写回来。
-;
-; 虚拟显示器驱动（MttVDD，随包带在安装目录的 vdd\ 里，见 windows/vdd/README.md 和 src/host/virtual_display/）：
-; 显示器关了电源也能远程控制、防窥模式都靠它。只在为所有用户安装时有用（被控端是 SYSTEM，才能启用、停用它）：
-; * 安装：Airhand 装过它（注册表里有记录）就升级；没装过、也没问过就问一次（不管答什么都记下问过了，升级时不再问）。
-;   静默、被动安装不问、不装。装的时候 Windows 可能弹出"要安装这个设备软件吗"（驱动不是微软签名的），
-;   所以用 ExecWait 在前台运行 `--install-vdd`（nsExec 会把窗口藏起来），在启动服务之前；
-; * 卸载：确认页之前多一页（un.AirhandVddPage），勾选"同时删除虚拟显示器驱动"（默认不勾）。
-;   Airhand 装的才问；静默、被动卸载和升级（AIRHAND_UPGRADE）时不问、留着。不管删不删，`--uninstall` 都先把它停用、
-;   防窥撤下的显示器放回去。模板自己的确认页上加不了勾选框（它的 un.ConfirmShow 画了"删除应用程序数据"），
-;   这个文件又在模板声明页面之前引入，所以这一页排在确认页前面。
-;
-; 手柄和麦克风的驱动 usbip-win2（它自己的安装程序，打包前由 scripts/fetch-usbip-win2.mjs 下载到 windows/usbip/，见那里的 README.md）：
-; 控制端的手柄、麦克风插到这台电脑上要用它（src/host/gamepad.rs、src/host/mic/usb.rs）。两种安装方式都能用（装好之后不要管理员权限）：
-; * 这台电脑没装、是 x64 的 Windows 10 1903 以上：交互安装时问一次（不记住答案：当时没装的话，重新运行安装程序还会问，
-;   这就是以后再装的办法）。静默、被动安装（自动更新）不问不装，命令行里有 /USBIP 就不问直接装；
-; * 装的时候解压到临时目录，很安静地运行它（只装驱动和命令行工具，不重启）。它要管理员权限：安装程序没有提升权限时
-;   （普通账户仅为我安装）它自己弹出 UAC 确认。在启动服务、托盘之前装，被控端一开始就看得到；
-; * 已经装了（不管是谁装的、哪个版本）不动它；卸载 Airhand 时也不动：它是单独的程序，在“设置 → 应用”里卸载；
-; * 打包时没有它的安装程序（本机构建时下载不了）：安装包不带它，也不问。
-;
-; 这个文件在模板的大部分定义之前引入：模板的 ${UNINSTKEY} 这些还没定义、语言还没加载，$MultiUser.InstallMode 也还没声明。
-; 所以这里的函数用不了它们（插在安装、卸载步骤里的 NSIS_HOOK_* 宏展开得晚，可以用），LangString 直接用语言 ID
-; （2052 简体中文、1033 英语，和 tauri.conf.json 的 languages 对应）。
+; Observação: este arquivo é incluído antes de o template do Tauri declarar páginas, ${UNINSTKEY}, idiomas e
+; $MultiUser.InstallMode. Por isso as funções definidas no topo usam as constantes AIRHAND_* e o ID 1046
+; diretamente; já os macros NSIS_HOOK_* são expandidos dentro das seções finais, onde tudo está disponível.
 
-; 和模板的 UNINSTKEY 一样（${PRODUCTNAME} 是 Airhand）
+!define AIRHAND_DEFAULT_SERVER "10.172.2.181:4433"
 !define AIRHAND_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Airhand"
 !define AIRHAND_RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
-; 和 src/winsvc/user.rs 一样：仅为当前用户安装时记下安装位置的地方。不分大小写的话它也是模板的 ${MANUKEY}，只删自己的值
 !define AIRHAND_USERKEY "Software\Airhand"
-; 和 src/winsvc/mod.rs 的 STARTUP_APPROVED_KEY 一样：任务管理器"启动应用"里对 Run 项的启用 / 禁用记录，值名和 Run 里的一样。
-; HKLM 的 Run 项记在 HKLM 下，HKCU 的记在 HKCU 下，所以和 Run 项一样按 SHCTX 删
 !define AIRHAND_STARTUPKEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
-; 和 src/host/virtual_display/device.rs 的 RECORD 一样：Airhand 装的虚拟显示器驱动（Instance）、问过用户了（Asked，只有安装包用）
 !define AIRHAND_VDDKEY "Software\Airhand\VirtualDisplay"
 
 !include nsDialogs.nsh
 !include WinVer.nsh
 
-; usbip-win2 的安装程序（见文件开头）：下载好了才带上。usbip-win2.nsh 里是它的版本 AIRHAND_USBIP_VERSION
+; Driver usbip-win2 (baixado antes do empacotamento por scripts/fetch-usbip-win2.mjs, se disponível)
 !if /FileExists "${__FILEDIR__}\usbip\usbip-win2-setup.exe"
   !if /FileExists "${__FILEDIR__}\usbip\usbip-win2.nsh"
     !include "${__FILEDIR__}\usbip\usbip-win2.nsh"
     !define AIRHAND_USBIP_SETUP "${__FILEDIR__}\usbip\usbip-win2-setup.exe"
   !endif
 !endif
-; usbip-win2 的卸载信息（它的 Inno Setup 安装程序的 AppId）：有就是装了
 !define AIRHAND_USBIP_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1"
 
-; 1：有管理员权限（安装 / 卸载程序已经提升了权限）
+; 1: processo já elevado como administrador
 Var AirhandAdmin
-; 已经装过的那一份（卸载时：卸载程序所属的那一份）：AllUsers / CurrentUser / 空
+; Instalação pré-existente (ou a que pertence ao desinstalador): AllUsers / CurrentUser / vazio
 Var AirhandExisting
-; 1：升级前本会话里开着托盘，装好后重新打开
+; 1: bandeja estava aberta nesta sessão antes da atualização; reabrir ao concluir
 Var AirhandRelaunch
+; Argumentos extras repassados ao airhand.exe --install / --install-user
+Var AirhandInstallArgs
 
-; 安装方式页面（MultiUser.nsh）上的说明：写清楚两种方式的区别
-LangString AirhandModeTop 2052 "为所有用户安装：Airhand 作为系统服务运行，锁屏、登录界面和 UAC 确认框也能被远程控制，开机后不用登录就能连上。$\r$\n$\r$\n仅为我安装：不需要管理员权限，但上面这些都不行，以管理员身份运行的窗口也只能看、不能操作。"
-LangString AirhandModeTop 1033 "For all users: Airhand runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled too, even before anyone signs in.$\r$\n$\r$\nJust for me: no administrator rights needed, but none of the above, and windows running as administrator can only be viewed."
-LangString AirhandModeAllUsers 2052 "为所有用户安装（推荐）"
-LangString AirhandModeAllUsers 1033 "Install for all users (recommended)"
-LangString AirhandModeCurrentUser 2052 "仅为我安装"
-LangString AirhandModeCurrentUser 1033 "Install just for me"
+; ───────────────────────────── Textos em Português (Brasil) — 1046 ─────────────────────────────
+
+LangString AirhandWelcomeTitle 1046 "Bem-vindo ao instalador do Airhand"
+LangString AirhandWelcomeText 1046 "Este assistente instalará o Airhand no seu computador.$\r$\n$\r$\nConfiguração padrão desta instalação:$\r$\n• Servidor: ${AIRHAND_DEFAULT_SERVER}$\r$\n• Idioma da interface: Português (Brasil)$\r$\n• Inicialização automática com o Windows: Ativada$\r$\n$\r$\nVocê poderá alterar o servidor e demais preferências a qualquer momento em Configurações dentro do Airhand.$\r$\n$\r$\nClique em Próximo para continuar."
+!define MUI_WELCOMEPAGE_TITLE "$(AirhandWelcomeTitle)"
+!define MUI_WELCOMEPAGE_TEXT "$(AirhandWelcomeText)"
+
+LangString AirhandFinishTitle 1046 "Instalação do Airhand concluída"
+LangString AirhandFinishText 1046 "O Airhand foi instalado e configurado no seu computador.$\r$\n$\r$\n• Servidor configurado: ${AIRHAND_DEFAULT_SERVER}$\r$\n• O Airhand fica disponível no ícone da bandeja do sistema (perto do relógio).$\r$\n$\r$\nClique em Concluir para fechar o instalador."
+!define MUI_FINISHPAGE_TITLE "$(AirhandFinishTitle)"
+!define MUI_FINISHPAGE_TEXT "$(AirhandFinishText)"
+
+; Página de modo de instalação (MultiUser.nsh)
+LangString AirhandModeTop 1046 "Para todos os usuários (recomendado): o Airhand roda como serviço do Windows, permitindo controlar a tela de bloqueio, a tela de login e os avisos de UAC — mesmo antes de alguém entrar na conta. Também configura o Firewall do Windows automaticamente.$\r$\n$\r$\nApenas para mim: não exige permissão de administrador, mas não controla a tela de login, tela de bloqueio nem janelas executadas como administrador."
+LangString AirhandModeAllUsers 1046 "Instalar para todos os usuários (recomendado)"
+LangString AirhandModeCurrentUser 1046 "Instalar apenas para mim"
 !define MULTIUSER_INSTALLMODEPAGE_TEXT_TOP "$(AirhandModeTop)"
 !define MULTIUSER_INSTALLMODEPAGE_TEXT_ALLUSERS "$(AirhandModeAllUsers)"
 !define MULTIUSER_INSTALLMODEPAGE_TEXT_CURRENTUSER "$(AirhandModeCurrentUser)"
 !define MULTIUSER_PAGE_CUSTOMFUNCTION_PRE AirhandModePagePre
 
-; 普通账户、没装过：问要不要为所有用户安装
-LangString AirhandAskAllUsers 2052 "要为所有用户安装 Airhand 吗？$\r$\n$\r$\n为所有用户安装（推荐）：Airhand 作为系统服务运行，锁屏、登录界面和 UAC 确认框也能被远程控制。需要输入管理员密码。$\r$\n$\r$\n仅为你安装：不需要管理员权限，但上面这些都不行，以管理员身份运行的窗口也只能看、不能操作。$\r$\n$\r$\n选“是”为所有用户安装，选“否”仅为你安装。"
-LangString AirhandAskAllUsers 1033 "Install Airhand for all users?$\r$\n$\r$\nFor all users (recommended): Airhand runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled too. Needs an administrator password.$\r$\n$\r$\nJust for you: no administrator rights needed, but none of the above, and windows running as administrator can only be viewed.$\r$\n$\r$\nChoose Yes to install for all users, No to install just for you."
-; 普通账户、为所有用户装过
-LangString AirhandUpgradeNeedsAdmin 2052 "这台电脑已经为所有用户安装了 Airhand，升级或重新安装需要管理员权限。$\r$\n$\r$\n点“确定”后按提示输入管理员密码。"
-LangString AirhandUpgradeNeedsAdmin 1033 "Airhand is installed for all users on this computer, so upgrading or reinstalling it needs administrator rights.$\r$\n$\r$\nClick OK, then enter an administrator password when asked."
-LangString AirhandNoAdmin 2052 "没有获得管理员权限，安装程序将退出。"
-LangString AirhandNoAdmin 1033 "Didn't get administrator rights, Setup will exit."
-LangString AirhandUninstallNeedsAdmin 2052 "卸载为所有用户安装的 Airhand 需要管理员权限。"
-LangString AirhandUninstallNeedsAdmin 1033 "Uninstalling Airhand installed for all users needs administrator rights."
-LangString AirhandUserFailed 2052 "无法完成 Airhand 的安装（$0），Airhand 不能运行。"
-LangString AirhandUserFailed 1033 "Can't finish installing Airhand ($0), it won't run."
-LangString AirhandServiceFailed 2052 "无法安装 Airhand 系统服务（$0），本机将不能被远程控制。"
-LangString AirhandServiceFailed 1033 "Can't install the Airhand system service ($0), this computer can't be controlled remotely."
-
-; 虚拟显示器驱动（见文件开头）
-LangString AirhandAskVdd 2052 "要安装虚拟显示器驱动吗？$\r$\n$\r$\n装上之后：$\r$\n• 这台电脑的显示器关了电源（或者没接显示器）也能被远程控制；$\r$\n• 控制端可以打开防窥模式：这台电脑的显示器全部黑屏、键盘鼠标不起作用，只有控制端看得到、操作得了。$\r$\n$\r$\n驱动来自开源项目 Virtual Display Driver（MIT 许可），平时停用着，不显示任何东西。Windows 可能会问是否安装发布者为$\"SignPath Foundation$\"的设备软件，请选择安装。$\r$\n$\r$\n以后也可以以管理员身份运行 airhand.exe --install-vdd 安装；卸载 Airhand 时可以选择一起删除。"
-LangString AirhandAskVdd 1033 "Install the virtual display driver?$\r$\n$\r$\nWith it:$\r$\n• this computer can be controlled remotely even when its monitor is switched off (or there's no monitor);$\r$\n• controllers can turn on privacy mode: this computer's monitors go blank and its keyboard and mouse stop working, so only the controller can see and control it.$\r$\n$\r$\nThe driver comes from the open-source Virtual Display Driver project (MIT license) and stays disabled, showing nothing, until it's needed. Windows may ask whether to install device software from $\"SignPath Foundation$\": choose Install.$\r$\n$\r$\nYou can also install it later by running airhand.exe --install-vdd as administrator, and remove it when uninstalling Airhand."
-LangString AirhandVddFailed 2052 "没能安装虚拟显示器驱动：显示器关了电源时不能远程控制，也不能使用防窥模式。$\r$\n$\r$\n以后可以以管理员身份运行 airhand.exe --install-vdd 重试。"
-LangString AirhandVddFailed 1033 "Couldn't install the virtual display driver: this computer can't be controlled while its monitor is off, and privacy mode isn't available.$\r$\n$\r$\nYou can retry later by running airhand.exe --install-vdd as administrator."
-LangString AirhandVddForeign 2052 "这台电脑已经装有别的程序（例如 Sunshine）在用的 Virtual Display Driver。Airhand 不改动它，所以不能使用防窥模式，显示器关了电源时也不能远程控制。"
-LangString AirhandVddForeign 1033 "Another program (Sunshine, for example) already uses a Virtual Display Driver on this computer. Airhand leaves it alone, so privacy mode isn't available and this computer can't be controlled while its monitor is off."
-LangString AirhandVddPageTitle 2052 "虚拟显示器驱动"
-LangString AirhandVddPageTitle 1033 "Virtual display driver"
-LangString AirhandVddPageSubtitle 2052 "选择是否一起删除"
-LangString AirhandVddPageSubtitle 1033 "Choose whether to remove it too"
-LangString AirhandVddPageText 2052 "安装 Airhand 时装了虚拟显示器驱动（Virtual Display Driver），显示器关了电源时的远程控制和防窥模式用的就是它。$\r$\n$\r$\n它平时停用着，不显示任何东西。留着的话，以后重新安装 Airhand 时不用再装；也可以之后在设备管理器的$\"显示适配器$\"里卸载它。"
-LangString AirhandVddPageText 1033 "The virtual display driver (Virtual Display Driver) was installed with Airhand: remote control while the monitor is off and privacy mode use it.$\r$\n$\r$\nIt stays disabled and shows nothing. If you keep it, reinstalling Airhand later won't need to install it again; you can also uninstall it later under $\"Display adapters$\" in Device Manager."
-LangString AirhandVddRemove 2052 "同时删除虚拟显示器驱动"
-LangString AirhandVddRemove 1033 "Also remove the virtual display driver"
-
-; 手柄和麦克风的驱动 usbip-win2（见文件开头）
-LangString AirhandAskUsbip 2052 "要安装手柄和麦克风的驱动 usbip-win2 吗？$\r$\n$\r$\n装上之后，控制端接着的手柄（电脑、手机、平板上的）和手机屏幕上的虚拟手柄可以作为 Xbox 360 手柄插到这台电脑上玩游戏，游戏也能让手柄震动；控制端的麦克风也能作为录音设备 Airhand Microphone 插到这台电脑上，供会议软件和语音输入使用。$\r$\n$\r$\nusbip-win2 是免费的开源 USB/IP 驱动（BSD 许可，有微软的签名），随安装包带着，作为单独的程序装上，以后可以在$\"设置 → 应用$\"里卸载。安装时这台电脑的 USB 设备（键盘、鼠标等）会断开一两秒再恢复；usbip-win2 建议装好后重新启动一次电脑。$\r$\n$\r$\n现在不装的话，以后重新运行 Airhand 的安装程序会再问。"
-LangString AirhandAskUsbip 1033 "Install the gamepad and microphone driver usbip-win2?$\r$\n$\r$\nWith it, gamepads on the controller's side (on a computer, phone or tablet) and the on-screen gamepad of the phone app are plugged into this computer as Xbox 360 controllers for games, and games can make them vibrate; the controller's microphone is plugged in as the recording device Airhand Microphone, for meeting apps and voice typing.$\r$\n$\r$\nusbip-win2 is a free, open-source USB/IP driver (BSD license, signed by Microsoft). It's shipped with this installer and installed as a separate program, which you can remove under Settings → Apps. While it installs, this computer's USB devices (keyboard, mouse…) disconnect for a second or two; usbip-win2 recommends restarting the computer afterwards.$\r$\n$\r$\nIf you skip it now, running the Airhand installer again asks again."
-LangString AirhandUsbipNeedsAdmin 2052 "安装它需要管理员权限：Windows 会请你确认（普通账户要输入管理员密码）。"
-LangString AirhandUsbipNeedsAdmin 1033 "Installing it needs administrator rights: Windows will ask you to confirm (other accounts need an administrator password)."
-LangString AirhandUsbipFailed 2052 "没能安装 usbip-win2（$0），这台电脑暂时不能接控制端的手柄和麦克风。$\r$\n$\r$\n以后可以重新运行 Airhand 的安装程序再装，或者从 github.com/vadimgrn/usbip-win2/releases 下载安装。"
-LangString AirhandUsbipFailed 1033 "Couldn't install usbip-win2 ($0), so this computer can't take the controller's gamepads and microphone for now.$\r$\n$\r$\nYou can run the Airhand installer again later, or install it from github.com/vadimgrn/usbip-win2/releases."
-
-; 选择安装目录的页面：说明两种方式各能装在哪里（不符合时"下一步"不能点，见 .onVerifyInstDir）
-LangString AirhandDirTop 2052 "为所有用户安装时只能装在 Program Files 里：Airhand 作为系统服务运行，别的位置普通用户可能改得了它的程序。仅为我安装时不能装在 Program Files 或 Windows 文件夹里：设置要保存在程序旁边。"
-LangString AirhandDirTop 1033 "For all users, Airhand must be in Program Files: it runs as a system service, and elsewhere ordinary users might be able to change it. Just for you, it can't be in Program Files or the Windows folder: its settings are saved next to it."
+; Página de escolha da pasta de instalação
+LangString AirhandDirTop 1046 "Ao instalar para todos os usuários, o Airhand deve ficar em Arquivos de Programas (Program Files), pois o serviço do sistema roda como SYSTEM. Ao instalar apenas para você, escolha uma pasta fora de Arquivos de Programas e Windows, onde sua conta tenha permissão de gravação."
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$(AirhandDirTop)"
 
-; ───────────────────────────── 安装程序 ─────────────────────────────
+; Diálogos de elevação, instalação e erros
+LangString AirhandAskAllUsers 1046 "Deseja instalar o Airhand para todos os usuários deste computador?$\r$\n$\r$\nPara todos os usuários (recomendado): o Airhand roda como serviço do Windows, permitindo controlar a tela de bloqueio, tela de login e avisos de UAC. Exige permissão de administrador.$\r$\n$\r$\nApenas para você: não exige administrador, mas esses recursos ficam indisponíveis e janelas administrativas só podem ser visualizadas.$\r$\n$\r$\nClique em $\"Sim$\" para instalar para todos os usuários, ou $\"Não$\" para instalar apenas para você."
+LangString AirhandUpgradeNeedsAdmin 1046 "O Airhand já está instalado para todos os usuários neste computador. Atualizar ou reinstalar requer permissão de administrador.$\r$\n$\r$\nClique em OK e confirme a solicitação de administrador do Windows."
+LangString AirhandNoAdmin 1046 "Permissão de administrador não concedida. O instalador será encerrado."
+LangString AirhandUninstallNeedsAdmin 1046 "Desinstalar o Airhand instalado para todos os usuários requer permissão de administrador."
+LangString AirhandUserFailed 1046 "Não foi possível concluir a configuração do Airhand para este usuário (código $0). O Airhand pode não iniciar corretamente."
+LangString AirhandServiceFailed 1046 "Não foi possível instalar o serviço do Airhand no Windows (código $0). Este computador não poderá ser controlado remotamente."
 
-; 安装程序的界面初始化时（在安装方式页面、"已安装旧版本"页面之前）调用
+; Driver de monitor virtual (MttVDD)
+LangString AirhandAskVdd 1046 "Deseja instalar o driver de monitor virtual (MttVDD)?$\r$\n$\r$\nCom ele instalado:$\r$\n• Este computador pode ser controlado remotamente mesmo com o monitor desligado ou sem monitor conectado;$\r$\n• O controlador pode ativar o modo privacidade (apaga os monitores físicos e bloqueia teclado e mouse locais).$\r$\n$\r$\nO driver é do projeto de código aberto Virtual Display Driver (licença MIT) e permanece desativado até ser necessário. O Windows pode perguntar se deseja instalar software de dispositivo da $\"SignPath Foundation$\": clique em Instalar.$\r$\n$\r$\nVocê também pode instalá-lo depois executando airhand.exe --install-vdd como administrador e removê-lo ao desinstalar o Airhand."
+LangString AirhandVddFailed 1046 "Não foi possível instalar o driver de monitor virtual: o controle com monitor desligado e o modo privacidade ficarão indisponíveis.$\r$\n$\r$\nVocê pode tentar novamente depois executando airhand.exe --install-vdd como administrador."
+LangString AirhandVddForeign 1046 "Este computador já possui o Virtual Display Driver usado por outro programa (como Sunshine). O Airhand não o modificará, portanto o modo privacidade e o controle com monitor desligado não serão usados pelo Airhand."
+LangString AirhandVddPageTitle 1046 "Driver de monitor virtual"
+LangString AirhandVddPageSubtitle 1046 "Escolha se deseja removê-lo também"
+LangString AirhandVddPageText 1046 "O driver de monitor virtual (Virtual Display Driver) foi instalado junto com o Airhand para permitir controle com monitor desligado e modo privacidade.$\r$\n$\r$\nEle permanece desativado e invisível quando fora de uso. Mantendo-o instalado, futuras reinstalações do Airhand não precisarão instalá-lo novamente; você também pode removê-lo depois em $\"Adaptadores de vídeo$\" no Gerenciador de Dispositivos."
+LangString AirhandVddRemove 1046 "Remover também o driver de monitor virtual"
+
+; Driver de controles e microfone (usbip-win2)
+LangString AirhandAskUsbip 1046 "Deseja instalar o driver de controles e microfone (usbip-win2)?$\r$\n$\r$\nCom ele instalado, controles (gamepads) conectados no dispositivo controlador aparecem neste computador como controles Xbox 360 com suporte a vibração, e o microfone remoto aparece como o dispositivo de gravação $\"Airhand Microphone$\" para reuniões e ditado por voz.$\r$\n$\r$\nO usbip-win2 é um driver USB/IP gratuito e de código aberto (licença BSD, assinado pela Microsoft), instalado como programa separado (removível em Configurações → Aplicativos). Durante a instalação, dispositivos USB (teclado, mouse…) podem desconectar por 1 ou 2 segundos; recomenda-se reiniciar o computador depois.$\r$\n$\r$\nSe pular agora, basta executar o instalador do Airhand novamente no futuro."
+LangString AirhandUsbipNeedsAdmin 1046 "A instalação deste driver exige permissão de administrador: o Windows solicitará sua confirmação."
+LangString AirhandUsbipFailed 1046 "Não foi possível instalar o usbip-win2 (código $0). Este computador não receberá controles nem microfone remoto por enquanto.$\r$\n$\r$\nVocê pode executar o instalador do Airhand novamente depois ou baixar o driver em github.com/vadimgrn/usbip-win2/releases."
+
+; Mensagens de progresso (DetailPrint)
+LangString AirhandDetailStopping 1046 "Encerrando instância anterior do Airhand…"
+LangString AirhandDetailUpdatingVdd 1046 "Atualizando driver de monitor virtual…"
+LangString AirhandDetailInstallingVdd 1046 "Instalando driver de monitor virtual…"
+LangString AirhandDetailInstallingUsbip 1046 "Instalando driver usbip-win2 (controles e microfone)…"
+LangString AirhandDetailUsbipDone 1046 "Driver usbip-win2 instalado com sucesso."
+LangString AirhandDetailUsbipCancelled 1046 "Instalação do usbip-win2 cancelada pelo usuário."
+LangString AirhandDetailUsbipFailed 1046 "Falha ao instalar o driver usbip-win2 ($0)."
+LangString AirhandDetailFirewall 1046 "Configurando regras do Firewall do Windows para o Airhand…"
+LangString AirhandDetailInstallUser 1046 "Configurando o Airhand para o usuário atual…"
+LangString AirhandDetailInstallService 1046 "Instalando e iniciando o serviço do Airhand no Windows…"
+LangString AirhandDetailRemoving 1046 "Removendo serviço e registros do Airhand…"
+LangString AirhandDetailRemovingVdd 1046 "Removendo driver de monitor virtual…"
+
+; ───────────────────────────── Instalador ─────────────────────────────
+
 !define MUI_CUSTOMFUNCTION_GUIINIT AirhandGuiInit
 Function AirhandGuiInit
   System::Call 'kernel32::SetEnvironmentVariableW(w "AIRHAND_UPGRADE", w "1")'
@@ -159,7 +129,7 @@ Function AirhandGuiInit
     Call AirhandShareVersion
     Call AirhandChooseMode
   ${Else}
-    ; 被动安装（/P）：不问用户，需要管理员权限而没有时失败
+    ; Instalação passiva (/P): não exibe prompts; exige elevação se já instalado para AllUsers
     Call AirhandBindInstall
     ${If} $AirhandExisting == "AllUsers"
     ${AndIf} $AirhandAdmin != 1
@@ -171,7 +141,7 @@ Function AirhandGuiInit
   Pop $0
 FunctionEnd
 
-; 有没有管理员权限（和 MultiUser.nsh 的判断一样）
+; Verifica se o processo tem permissão de administrador (igual ao MultiUser.nsh)
 !macro AIRHAND_CHECK_ADMIN UN
 Function ${UN}AirhandCheckAdmin
   Push $0
@@ -188,7 +158,7 @@ FunctionEnd
 !insertmacro AIRHAND_CHECK_ADMIN ""
 !insertmacro AIRHAND_CHECK_ADMIN "un."
 
-; 找已经装过的那一份，按它的方式安装（升级）。为所有用户装过而没有管理员权限时不切换，由调用的地方处理
+; Detecta instalação prévia e vincula o modo de instalação correspondente
 Function AirhandBindInstall
   Push $0
   Call AirhandCheckAdmin
@@ -209,7 +179,7 @@ Function AirhandBindInstall
   Pop $0
 FunctionEnd
 
-; 交互安装时选择安装方式（见文件开头）
+; Escolha interativa do modo de instalação
 Function AirhandChooseMode
   Call AirhandBindInstall
   ${If} $AirhandExisting == "AllUsers"
@@ -229,7 +199,7 @@ Function AirhandChooseMode
   ${EndIf}
 FunctionEnd
 
-; 以管理员身份重新运行安装程序（普通账户要输入管理员密码），为所有用户安装；这个安装程序随即退出
+; Reexecuta o instalador com elevação (UAC) preservando os parâmetros originais
 Function AirhandRelaunchElevated
   ${GetParameters} $0
   ClearErrors
@@ -240,7 +210,7 @@ Function AirhandRelaunchElevated
   Quit
 FunctionEnd
 
-; 安装方式页面：已经装过（按原来的方式升级），或者命令行里指定了方式（例如以管理员身份重新运行时）就不再询问
+; Oculta a página de modo quando já existe instalação ou o modo foi passado por parâmetro
 Function AirhandModePagePre
   ${If} $AirhandExisting != ""
     Abort
@@ -261,7 +231,7 @@ Function AirhandModePagePre
   Pop $0
 FunctionEnd
 
-; $INSTDIR 在 DIR 里面（不是 DIR 本身）的话 RESULT 为 1，否则为 0（不分大小写）
+; Define RESULT = 1 se $INSTDIR estiver dentro de DIR (case-insensitive)
 !macro AIRHAND_UNDER RESULT DIR
   Push $R0
   Push $R1
@@ -272,12 +242,8 @@ FunctionEnd
   Pop $R1
   Pop $R0
 !macroend
-; 安装目录合不合适，结果在 $0（1：合适）：
-; * 为所有用户安装：只能在 Program Files 里。服务以 SYSTEM 身份运行这里的程序，别的位置（例如 D:\ 下新建的文件夹）
-;   普通用户可能改得了它，等于把 SYSTEM 权限送给了他们；
-; * 仅为我安装：不能在 Program Files、Windows 里。托盘要在程序旁边写 config.toml，那里没有写权限。
-; 这里用不了 $MultiUser.InstallMode（见文件开头）：为所有用户安装时 MultiUser 把 shell 变量切换成所有用户的，
-; $APPDATA 就和环境变量 APPDATA 不一样了
+
+; Valida o diretório de instalação conforme o modo (AllUsers em Program Files; CurrentUser fora de Program Files/Windows)
 Function AirhandCheckInstDir
   Push $1
   ReadEnvStr $1 APPDATA
@@ -299,8 +265,6 @@ Function AirhandCheckInstDir
   Pop $1
 FunctionEnd
 
-
-; 选择安装目录的页面上每改一次目录就检查一次，不合适时"下一步"不能点
 Function .onVerifyInstDir
   Push $0
   Call AirhandCheckInstDir
@@ -311,8 +275,7 @@ Function .onVerifyInstDir
   Pop $0
 FunctionEnd
 
-; 本会话里有没有开着的托盘：它等着命名事件 Local\Airhand.Quit（见 src/winsvc/mod.rs 的 watch_quit）。
-; 按已有的安装选好了方式之后再看：一台电脑上只有一份 Airhand 在运行，开着的就是要升级的这一份
+; Detecta se a bandeja do Airhand está em execução nesta sessão (evento Local\Airhand.Quit)
 Function AirhandCheckRunning
   Push $0
   System::Call 'kernel32::OpenEventW(i 0x00100000, i 0, w "Local\Airhand.Quit") p .r0'
@@ -323,9 +286,7 @@ Function AirhandCheckRunning
   Pop $0
 FunctionEnd
 
-; 把本安装程序的版本放进环境变量 AIRHAND_INSTALLER_VERSION。版本取自安装程序版本信息里的 ProductVersion
-; （Tauri 模板里写的就是 ${VERSION}）：这个文件比模板里的 !define VERSION 更早被引入，这里用不了 ${VERSION}，只能运行时读。
-; 读不到时不设置，卸载程序就按升级处理（保留配置），和以前一样
+; Compartilha a versão do instalador via variável de ambiente para distinguir desinstalação real de atualização
 Function AirhandShareVersion
   Push $0
   Push $1
@@ -339,7 +300,6 @@ Function AirhandShareVersion
     Pop $1
     System::Call 'version::GetFileVersionInfoW(w "$EXEPATH", i 0, i r0, p r1) i .r2'
     ${If} $2 <> 0
-      ; 版本信息里的语言和代码页（NSIS 只写一组）
       System::Call 'version::VerQueryValueW(p r1, w "\VarFileInfo\Translation", *p .r2, *i .r3) i .r0'
       ${If} $0 <> 0
       ${AndIf} $3 >= 4
@@ -365,9 +325,68 @@ Function AirhandShareVersion
   Pop $0
 FunctionEnd
 
+; Monta os argumentos extras para airhand.exe --install / --install-user com base na linha de comando
+Function AirhandBuildInstallArgs
+  Push $0
+  StrCpy $AirhandInstallArgs ""
+
+  ; Idioma: respeita /LANG= se informado; em instalação nova define português ("pt") por padrão
+  ClearErrors
+  ${GetOptions} $CMDLINE "/LANG=" $0
+  ${IfNot} ${Errors}
+  ${AndIf} $0 != ""
+    StrCpy $AirhandInstallArgs '$AirhandInstallArgs --lang "$0"'
+  ${ElseIf} $AirhandExisting == ""
+    StrCpy $AirhandInstallArgs '$AirhandInstallArgs --lang pt'
+  ${EndIf}
+
+  ; Servidor customizado (/SERVER=host:porta); sem ele, usa o padrão compilado (10.172.2.181:4433)
+  ClearErrors
+  ${GetOptions} $CMDLINE "/SERVER=" $0
+  ${IfNot} ${Errors}
+  ${AndIf} $0 != ""
+    StrCpy $AirhandInstallArgs '$AirhandInstallArgs --server "$0"'
+  ${EndIf}
+
+  ; Impressão digital SHA-256 do certificado (/SERVER_FP=...)
+  ClearErrors
+  ${GetOptions} $CMDLINE "/SERVER_FP=" $0
+  ${IfNot} ${Errors}
+    StrCpy $AirhandInstallArgs '$AirhandInstallArgs --server-fp "$0"'
+  ${EndIf}
+
+  ; Inicialização automática com o Windows
+  ClearErrors
+  ${GetOptions} $CMDLINE "/NOAUTOSTART" $0
+  ${IfNot} ${Errors}
+    StrCpy $AirhandInstallArgs '$AirhandInstallArgs --autostart false'
+  ${Else}
+    ClearErrors
+    ${GetOptions} $CMDLINE "/AUTOSTART" $0
+    ${IfNot} ${Errors}
+      StrCpy $AirhandInstallArgs '$AirhandInstallArgs --autostart true'
+    ${EndIf}
+  ${EndIf}
+
+  ; Bloqueio de tela ao encerrar sessão remota
+  ClearErrors
+  ${GetOptions} $CMDLINE "/NOLOCKONEND" $0
+  ${IfNot} ${Errors}
+    StrCpy $AirhandInstallArgs '$AirhandInstallArgs --lock-on-end false'
+  ${EndIf}
+
+  ; Terminal remoto
+  ClearErrors
+  ${GetOptions} $CMDLINE "/NOTERMINAL" $0
+  ${IfNot} ${Errors}
+    StrCpy $AirhandInstallArgs '$AirhandInstallArgs --remote-terminal false'
+  ${EndIf}
+
+  Pop $0
+FunctionEnd
+
 !ifdef AIRHAND_USBIP_VERSION
-; 要不要提 usbip-win2（见文件开头），结果在 $0（1：这台电脑装得了、还没装）。它的安装程序只认 x64 的 Windows 10 1903
-; （build 18362）以上；装没装看它的卸载信息（64 位安装程序写在 64 位的注册表里，32 位的也看一眼）
+; Verifica se o computador suporta usbip-win2 (Windows 10 1903+ x64) e ainda não o possui instalado
 Function AirhandUsbipMissing
   Push $1
   StrCpy $0 0
@@ -388,18 +407,17 @@ Function AirhandUsbipMissing
 FunctionEnd
 !endif
 
-; 静默安装在复制文件之前失败：模板已经用 SetOutPath 建好了安装目录，空着的话删掉，然后退出
 Function AirhandQuitBeforeInstall
   SetOutPath $TEMP
   RMDir $INSTDIR
   Quit
 FunctionEnd
+
 !macro NSIS_HOOK_PREINSTALL
-  ; 旧版本的卸载程序已经运行完了：清掉只给它用的环境变量，之后打开的 Airhand 不再继承（见文件开头）
+  ; Limpa variáveis de ambiente destinadas apenas ao desinstalador da versão antiga
   System::Call 'kernel32::SetEnvironmentVariableW(w "AIRHAND_UPGRADE", p 0)'
   System::Call 'kernel32::SetEnvironmentVariableW(w "AIRHAND_INSTALLER_VERSION", p 0)'
-  ; 静默安装（/S）没有界面初始化：在这里按已有的安装选择方式、检查安装目录。不能问用户，需要管理员权限而没有、
-  ; 或者目录不合适（/D= 指定的）时失败
+  ; Instalação silenciosa (/S) não chama GUIINIT: vincula modo e valida pasta aqui
   ${If} ${Silent}
     Call AirhandBindInstall
     ${If} $AirhandExisting == "AllUsers"
@@ -416,110 +434,146 @@ FunctionEnd
     Call AirhandCheckRunning
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-    DetailPrint "Stopping Airhand…"
+    DetailPrint "$(AirhandDetailStopping)"
     nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --stop'
     Pop $0
   ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  ; 第一次安装：删掉以前卸载时留下的任务管理器"已禁用"记录，不然登录时启动的 Run 项还被它挡着（见文件开头）
+  ; Primeira instalação: limpa registro antigo de "Desabilitado" no Gerenciador de Tarefas
   ${If} $AirhandExisting == ""
     DeleteRegValue SHCTX "${AIRHAND_STARTUPKEY}" "Airhand"
   ${EndIf}
-  ; 虚拟显示器驱动（见文件开头）：启动服务之前装好、停用好
+
+  ; Driver de monitor virtual (somente no modo AllUsers, onde o host roda como SYSTEM)
   ${If} $MultiUser.InstallMode == "AllUsers"
     ReadRegStr $0 HKLM "${AIRHAND_VDDKEY}" "Instance"
     ${If} $0 != ""
-      DetailPrint "Updating the virtual display driver…"
+      DetailPrint "$(AirhandDetailUpdatingVdd)"
       ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --install-vdd' $0
     ${Else}
-      ReadRegDWORD $1 HKLM "${AIRHAND_VDDKEY}" "Asked"
-      ${If} $1 <> 1
-      ${AndIfNot} ${Silent}
-      ${AndIf} $PassiveMode <> 1
-        WriteRegDWORD HKLM "${AIRHAND_VDDKEY}" "Asked" 1
-        MessageBox MB_YESNO|MB_ICONQUESTION "$(AirhandAskVdd)" IDNO airhand_vdd_done
-        DetailPrint "Installing the virtual display driver…"
-        ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --install-vdd' $0
-        ; 2：用户在 Windows 的提示里选了不装，不用再说
-        ${If} $0 == 1
-          MessageBox MB_ICONEXCLAMATION "$(AirhandVddFailed)"
-        ${ElseIf} $0 == 3
-          MessageBox MB_ICONINFORMATION "$(AirhandVddForeign)"
+      StrCpy $2 0
+      ClearErrors
+      ${GetOptions} $CMDLINE "/NOVDD" $1
+      ${If} ${Errors}
+        ClearErrors
+        ${GetOptions} $CMDLINE "/VDD" $1
+        ${IfNot} ${Errors}
+          StrCpy $2 1
+          WriteRegDWORD HKLM "${AIRHAND_VDDKEY}" "Asked" 1
+        ${Else}
+          ReadRegDWORD $1 HKLM "${AIRHAND_VDDKEY}" "Asked"
+          ${If} $1 <> 1
+          ${AndIfNot} ${Silent}
+          ${AndIf} $PassiveMode <> 1
+            WriteRegDWORD HKLM "${AIRHAND_VDDKEY}" "Asked" 1
+            MessageBox MB_YESNO|MB_ICONQUESTION "$(AirhandAskVdd)" IDNO airhand_vdd_skip
+            StrCpy $2 1
+            airhand_vdd_skip:
+          ${EndIf}
         ${EndIf}
-        airhand_vdd_done:
+      ${EndIf}
+      ${If} $2 == 1
+        DetailPrint "$(AirhandDetailInstallingVdd)"
+        ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --install-vdd' $0
+        ; 2: usuário recusou no prompt do Windows
+        ${If} $0 == 1
+          MessageBox MB_ICONEXCLAMATION "$(AirhandVddFailed)" /SD IDOK
+        ${ElseIf} $0 == 3
+          MessageBox MB_ICONINFORMATION "$(AirhandVddForeign)" /SD IDOK
+        ${EndIf}
       ${EndIf}
     ${EndIf}
   ${EndIf}
-  ; 手柄和麦克风的驱动 usbip-win2（见文件开头）：在启动服务、托盘之前装好
+
+  ; Driver de controles e microfone (usbip-win2), instalado antes de subir serviço/bandeja
   !ifdef AIRHAND_USBIP_VERSION
     Call AirhandUsbipMissing
     ${If} $0 == 1
       StrCpy $1 0
       ClearErrors
-      ${GetOptions} $CMDLINE "/USBIP" $2
-      ${IfNot} ${Errors}
-        StrCpy $1 1
-      ${ElseIfNot} ${Silent}
-      ${AndIf} $PassiveMode <> 1
-        StrCpy $2 "$(AirhandAskUsbip)"
-        ${If} $AirhandAdmin != 1
-          StrCpy $2 "$2$\r$\n$\r$\n$(AirhandUsbipNeedsAdmin)"
+      ${GetOptions} $CMDLINE "/NOUSBIP" $2
+      ${If} ${Errors}
+        ClearErrors
+        ${GetOptions} $CMDLINE "/USBIP" $2
+        ${IfNot} ${Errors}
+          StrCpy $1 1
+        ${ElseIfNot} ${Silent}
+        ${AndIf} $PassiveMode <> 1
+          StrCpy $2 "$(AirhandAskUsbip)"
+          ${If} $AirhandAdmin != 1
+            StrCpy $2 "$2$\r$\n$\r$\n$(AirhandUsbipNeedsAdmin)"
+          ${EndIf}
+          MessageBox MB_YESNO|MB_ICONQUESTION "$2" IDNO airhand_usbip_asked
+          StrCpy $1 1
+          airhand_usbip_asked:
         ${EndIf}
-        MessageBox MB_YESNO|MB_ICONQUESTION "$2" IDNO airhand_usbip_asked
-        StrCpy $1 1
-        airhand_usbip_asked:
       ${EndIf}
       ${If} $1 == 1
-        DetailPrint "Installing usbip-win2 ${AIRHAND_USBIP_VERSION} (the gamepad and microphone driver)…"
+        DetailPrint "$(AirhandDetailInstallingUsbip)"
         InitPluginsDir
         File "/oname=$PLUGINSDIR\usbip-win2-setup.exe" "${AIRHAND_USBIP_SETUP}"
-        ; 只装驱动和命令行工具（main、client），不装图形界面、SDK、调试符号；不重启。要重启时它也返回 0
         ClearErrors
         ExecWait '"$PLUGINSDIR\usbip-win2-setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /COMPONENTS=main,client' $0
         ${If} ${Errors}
-          StrCpy $0 "can't run it"
+          StrCpy $0 "erro ao executar"
         ${EndIf}
         Delete "$PLUGINSDIR\usbip-win2-setup.exe"
         ${If} $0 == 0
-          DetailPrint "usbip-win2 is installed"
+          DetailPrint "$(AirhandDetailUsbipDone)"
         ${ElseIf} $0 == 2
         ${OrIf} $0 == 5
-          ; 2：用户在 UAC 确认里选了否（它提升权限被取消时是这个）；5：安装中被取消。不用再说
-          DetailPrint "usbip-win2 wasn't installed (cancelled)"
+          DetailPrint "$(AirhandDetailUsbipCancelled)"
         ${Else}
-          DetailPrint "usbip-win2 couldn't be installed ($0)"
+          DetailPrint "$(AirhandDetailUsbipFailed)"
           MessageBox MB_ICONEXCLAMATION "$(AirhandUsbipFailed)" /SD IDOK
         ${EndIf}
       ${EndIf}
     ${EndIf}
   !endif
+
+  ; Regras automáticas do Firewall do Windows no modo AllUsers (evita bloqueios ou pop-ups de rede)
+  ${If} $MultiUser.InstallMode == "AllUsers"
+    ClearErrors
+    ${GetOptions} $CMDLINE "/NOFIREWALL" $0
+    ${If} ${Errors}
+      DetailPrint "$(AirhandDetailFirewall)"
+      nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all program="$INSTDIR\${MAINBINARYNAME}.exe"'
+      Pop $0
+      nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Airhand (UDP Entrada)" dir=in action=allow program="$INSTDIR\${MAINBINARYNAME}.exe" protocol=UDP enable=yes'
+      Pop $0
+      nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Airhand (UDP Saida)" dir=out action=allow program="$INSTDIR\${MAINBINARYNAME}.exe" protocol=UDP enable=yes'
+      Pop $0
+    ${EndIf}
+  ${EndIf}
+
+  ; Registra o serviço ou a instalação do usuário aplicando idioma/servidor/opções em config.toml
+  Call AirhandBuildInstallArgs
   ${If} $MultiUser.InstallMode == "CurrentUser"
-    DetailPrint "Setting up Airhand for this user…"
-    nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --install-user'
+    DetailPrint "$(AirhandDetailInstallUser)"
+    nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --install-user$AirhandInstallArgs'
     Pop $0
     ${If} $0 != 0
       MessageBox MB_ICONEXCLAMATION "$(AirhandUserFailed)" /SD IDOK
     ${EndIf}
   ${Else}
-    DetailPrint "Installing the Airhand service…"
-    nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --install'
+    DetailPrint "$(AirhandDetailInstallService)"
+    nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --install$AirhandInstallArgs'
     Pop $0
     ${If} $0 != 0
       MessageBox MB_ICONEXCLAMATION "$(AirhandServiceFailed)" /SD IDOK
     ${EndIf}
   ${EndIf}
-  ; 升级前本会话里开着托盘：以登录的用户的身份重新打开（不是提升了权限的安装程序的身份）。
-  ; 完成页上勾着"运行 Airhand"的话还会再打开一次，单实例只留一个
+
+  ; Se a bandeja estava aberta antes da atualização, reabre com a conta do usuário logado
   ${If} $AirhandRelaunch = 1
     nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
   ${EndIf}
 !macroend
 
-; ───────────────────────────── 卸载程序 ─────────────────────────────
+; ───────────────────────────── Desinstalador ─────────────────────────────
 
-; 卸载时要不要一起删除虚拟显示器驱动（见文件开头）：1 是要
 Var AirhandRemoveVdd
 Var AirhandVddCheckbox
 UninstPage custom un.AirhandVddPage un.AirhandVddPageLeave
@@ -530,7 +584,6 @@ Function un.AirhandVddPage
     Abort
   ${EndIf}
   Push $0
-  ; 被动卸载、升级时由安装程序启动的旧版本卸载程序：不问，留着
   ClearErrors
   ${GetOptions} $CMDLINE "/P" $0
   ${IfNot} ${Errors}
@@ -548,7 +601,6 @@ Function un.AirhandVddPage
     Pop $0
     Abort
   ${EndIf}
-  ; 不是 Airhand 装的（或者没装）：不关我们的事
   ReadRegStr $0 HKLM "${AIRHAND_VDDKEY}" "Instance"
   ${If} $0 == ""
     Pop $0
@@ -574,7 +626,6 @@ Function un.AirhandGuiInit
   Call un.AirhandBindUninstall
   ${If} $AirhandExisting == "AllUsers"
   ${AndIf} $AirhandAdmin != 1
-    ; 普通账户卸载为所有用户安装的那份（例如从"设置 → 应用"）：以管理员身份重新运行卸载程序，这个随即退出
     ClearErrors
     ExecShell "runas" "$INSTDIR\uninstall.exe"
     ${If} ${Errors}
@@ -584,9 +635,6 @@ Function un.AirhandGuiInit
   ${EndIf}
 FunctionEnd
 
-; 卸载程序属于哪一份安装：按所在的位置找（卸载信息里的 InstallLocation，带引号），切换到那种方式。
-; MultiUser 是按注册表猜的：普通账户卸载为所有用户安装的那份时，它猜成仅为我安装，就会在当前用户的注册表、
-; 开始菜单里删东西，真正的服务、文件都还在
 Function un.AirhandBindUninstall
   Push $0
   Call un.AirhandCheckAdmin
@@ -608,18 +656,16 @@ Function un.AirhandBindUninstall
 FunctionEnd
 
 !macro NSIS_HOOK_PREUNINSTALL
-  ; 静默卸载（/S）没有界面初始化：在这里找出属于哪一份安装。为所有用户安装的那份需要管理员权限，没有就失败
   Call un.AirhandBindUninstall
   ${If} $AirhandExisting == "AllUsers"
   ${AndIf} $AirhandAdmin != 1
     SetErrorLevel 740 ; ERROR_ELEVATION_REQUIRED
     Quit
   ${EndIf}
-  DetailPrint "Removing Airhand…"
+  DetailPrint "$(AirhandDetailRemoving)"
   nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --uninstall'
   Pop $0
   ${If} $0 != 0
-    ; airhand.exe 运行失败（例如已经损坏）：直接删除它注册的东西
     ${If} $MultiUser.InstallMode == "AllUsers"
       nsExec::ExecToLog '"$SYSDIR\sc.exe" stop Airhand'
       Pop $0
@@ -632,9 +678,8 @@ FunctionEnd
       DeleteRegValue HKCU "${AIRHAND_USERKEY}" "UserInstall"
     ${EndIf}
   ${EndIf}
-  ; 勾选了一起删除虚拟显示器驱动（un.AirhandVddPage）：服务已经停了、虚拟显示器停用了，要在删文件之前运行
   ${If} $AirhandRemoveVdd == ${BST_CHECKED}
-    DetailPrint "Removing the virtual display driver…"
+    DetailPrint "$(AirhandDetailRemovingVdd)"
     nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --uninstall-vdd'
     Pop $0
   ${EndIf}
@@ -642,7 +687,6 @@ FunctionEnd
 
 !macro NSIS_HOOK_POSTUNINSTALL
   ReadEnvStr $0 AIRHAND_UPGRADE
-  ; 同一个版本的安装程序里选"卸载 Airhand"：不是升级，是真的卸载
   ReadEnvStr $1 AIRHAND_INSTALLER_VERSION
   ${If} $1 == "${VERSION}"
     StrCpy $0 ""
@@ -652,33 +696,24 @@ FunctionEnd
     Delete "$INSTDIR\config.toml"
     Delete "$INSTDIR\config.toml.tmp"
     RMDir "$INSTDIR"
-    ; 安装程序记下的安装位置和语言（Tauri 只在勾选"删除应用程序数据"时删除）
     DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty SHCTX "${MANUKEY}"
     DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
     DeleteRegKey /ifempty HKCU "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty HKCU "${MANUKEY}"
-    ; 仅为我安装时记下的安装位置：PREUNINSTALL 的 --uninstall 已经删了值，键空了的话这里删掉（不依赖它和 MANUKEY 同名）
     DeleteRegKey /ifempty HKCU "${AIRHAND_USERKEY}"
-    ; 任务管理器"启动应用"里对 Run 项的启用 / 禁用记录（见文件开头）：为所有用户安装时在 HKLM，仅为我安装时在 HKCU
     DeleteRegValue SHCTX "${AIRHAND_STARTUPKEY}" "Airhand"
-    ; 没装虚拟显示器驱动（问过、没要）：问过的记录也删掉，重新安装时再问。装着的话记录留着（重新安装时认得它）；
-    ; 删掉了的话 --uninstall-vdd 已经整个删掉了。它在 MANUKEY 下面（上面删 MANUKEY 时还不是空的）：删完再试一次
     ReadRegStr $2 HKLM "${AIRHAND_VDDKEY}" "Instance"
     ${If} $2 == ""
       DeleteRegKey HKLM "${AIRHAND_VDDKEY}"
     ${EndIf}
     DeleteRegKey /ifempty HKLM "${MANUKEY}"
-    ; Tauri 的应用数据目录（Tauri 同样只在勾选"删除应用程序数据"时删除；Airhand 不用它们，以防万一）。
-    ; 要在上面按 SHCTX 删完之后再切换到当前用户
     SetShellVarContext current
     RMDir /r "$APPDATA\${BUNDLEID}"
     RMDir /r "$LOCALAPPDATA\${BUNDLEID}"
-    ; 用户在 Windows 防火墙的提示里允许 airhand.exe 时系统添加的规则（仅为我安装、没有管理员权限的话删不掉）
     nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all program="$INSTDIR\${MAINBINARYNAME}.exe"'
     Pop $0
   ${EndIf}
-  ; 控制台的 WebView 临时目录（正常退出时已经删除，这里清理强制结束时的残留）
   FindFirst $1 $2 "$TEMP\airhand-webview-*"
   ${DoWhile} $2 != ""
     RMDir /r "$TEMP\$2"

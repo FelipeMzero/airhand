@@ -5,9 +5,10 @@
 // 切换时调用 api.setLanguage，由 Rust 端记进配置文件（网页版控制台没有配置文件，不保存）。词条在 src/locales/。
 import { useSyncExternalStore } from "react";
 import en from "../locales/en.ts";
+import pt from "../locales/pt.ts";
 import zh from "../locales/zh.ts";
 
-export type Lang = "zh" | "en";
+export type Lang = "zh" | "en" | "pt";
 
 export type Params = Record<string, string | number | boolean>;
 /** 文案：字符串里的 {name} 会被参数替换；需要处理单复数等情况时写成函数 */
@@ -15,16 +16,19 @@ export type Msg = string | ((p: Params) => string);
 /** 全部词条（以 locales/zh.ts 为准） */
 export type MsgKey = keyof typeof zh;
 
-const DICT: Record<Lang, Record<MsgKey, Msg>> = { zh, en };
+const DICT: Record<Lang, Record<MsgKey, Msg>> = { zh, en, pt };
 
-/** 与 Rust 端 i18n::Lang::from_tag 相同的规则：中文用中文，其它一律英文 */
+/** 与 Rust 端 i18n::Lang::from_tag 相同的规则：支持中文、葡萄牙语，其它一律英文 */
 export function langFromTag(tag: string | undefined | null): Lang {
-  return /^zh(?:[-_.@]|$)/i.test(tag?.trim() ?? "") ? "zh" : "en";
+  const s = tag?.trim() ?? "";
+  if (/^zh(?:[-_.@]|$)/i.test(s)) return "zh";
+  if (/^pt(?:[-_.@]|$)/i.test(s)) return "pt";
+  return "en";
 }
 
 function initialLang(): Lang {
   const injected = (globalThis as { __AIRHAND_LANG__?: unknown }).__AIRHAND_LANG__;
-  if (injected === "zh" || injected === "en") return injected;
+  if (injected === "zh" || injected === "en" || injected === "pt") return injected;
   // 没有注入（例如直接用浏览器打开开发服务器）：按 WebView 的系统语言
   return langFromTag(globalThis.navigator?.language);
 }
@@ -34,7 +38,7 @@ const listeners = new Set<() => void>();
 
 function applyDocument() {
   if (typeof document === "undefined") return;
-  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : lang === "pt" ? "pt-BR" : "en";
   document.title = t("app.title");
 }
 applyDocument();
