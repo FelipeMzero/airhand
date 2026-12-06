@@ -29,9 +29,9 @@ services:
       # 每台被控端最多允许几个控制端同时连接
       AIRHAND_MAX_SESSIONS: "4"
       # Senha global de acesso não supervisionado e busca de estações por IP/hostname.
-      # Quando definida, controladores que informarem esta senha podem pesquisar máquinas/estações online
-      # e conectar sem código de pareamento (mantendo criptografia ponta a ponta).
-      # AIRHAND_UNATTENDED_PASSWORD: ""
+      # Quando definida (no ambiente ou arquivo .env), controladores que informarem esta senha podem
+      # pesquisar máquinas/estações online e conectar sem código de pareamento local (mantendo criptografia ponta a ponta).
+      AIRHAND_UNATTENDED_PASSWORD: ${AIRHAND_UNATTENDED_PASSWORD:-}
       # 同一个来源（IPv4 地址 / IPv6 的 /64）最多同时几条连接；很多被控端共用一个出口 IP 时调大
       # AIRHAND_MAX_CONNS_PER_IP: "128"
       # 同一个来源（IPv4 地址 / IPv6 的 /48）10 分钟内最多分配几个新控制码（取回原来的不算）

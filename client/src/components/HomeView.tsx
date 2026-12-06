@@ -39,8 +39,14 @@ import {
   IconWarn,
 } from "./Icons";
 
-/** 这些问题要用户输入配对码（对方的身份变了也是：重新配对才认新的身份） */
-const PAIRING_PROBLEMS = new Set(["pairingRequired", "pairingFailed", "pairingUnavailable", "hostKeyChanged"]);
+/** 这些问题要用户输入配对码或服务器免值守密码（对方的身份变了也是：重新配对才认新的身份） */
+const PAIRING_PROBLEMS = new Set([
+  "pairingRequired",
+  "pairingFailed",
+  "pairingUnavailable",
+  "hostKeyChanged",
+  "invalidUnattendedPassword",
+]);
 
 export function HomeView() {
   const host = useStore((s) => s.host);
@@ -313,15 +319,30 @@ function Controllers({ host }: { host: HostState }) {
 
 function ConnectCard() {
   const t = useT();
+  const app = useStore((s) => s.app);
   const draft = useStore((s) => s.draft);
   const homeFocus = useStore((s) => s.homeFocus);
   const server = useStore((s) => s.server);
   const serverProblem = useStore((s) => s.serverProblem);
   const decoders = useStore((s) => s.decoders);
   const devices = useStore((s) => s.devices);
+  const unattendedPassword = useStore((s) => s.unattendedPassword);
+  const rememberUnattended = useStore((s) => s.rememberUnattended);
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
+  const [authMode, setAuthMode] = useState<"password" | "pairing">("password");
 
   const { digits, preset, pairing, busy, error } = draft;
+  const unattendedAvailable = app?.unattendedEnabled !== false && !app?.unattendedPreconfigured;
+
+  // Ao receber erro específico de pareamento ou senha, seleciona a aba correspondente
+  useEffect(() => {
+    if (!error) return;
+    if (error.kind === "pairingFailed" || error.kind === "hostKeyChanged" || !unattendedAvailable) {
+      setAuthMode("pairing");
+    } else if (error.kind === "invalidUnattendedPassword" || error.kind === "pairingRequired") {
+      setAuthMode("password");
+    }
+  }, [error, unattendedAvailable]);
 
   // 打开主页时（Ctrl+T、标签栏的 + 也是）光标放在第一个空格里；连接失败后放在最后一格，方便改
   useEffect(() => {
@@ -367,13 +388,21 @@ function ConnectCard() {
 
   const connect = () => {
     if (!ready || busy || !online) return;
-    void openSession(code, presetSettings(preset, codec), { pairing: pairingReady ? pairing : null });
+    const usePassword = showPairing && unattendedAvailable && authMode === "password";
+    void openSession(code, presetSettings(preset, codec), {
+      pairing: !usePassword && pairingReady ? pairing : null,
+      unattendedPassword: usePassword ? unattendedPassword.trim() || null : showPairing ? null : undefined,
+    });
   };
 
   /** 只开终端（不传画面，见 lib/terminal.ts） */
   const connectTerminal = () => {
     if (!ready || busy || !online) return;
-    void openTerminal(code, { pairing: pairingReady ? pairing : null });
+    const usePassword = showPairing && unattendedAvailable && authMode === "password";
+    void openTerminal(code, {
+      pairing: !usePassword && pairingReady ? pairing : null,
+      unattendedPassword: usePassword ? unattendedPassword.trim() || null : showPairing ? null : undefined,
+    });
   };
 
   /** 回车：接着最近一次的连法（要配对码时输完配对码按回车） */
@@ -454,25 +483,81 @@ function ConnectCard() {
 
       {showPairing && (
         <div className="field">
-          <label className="field-label" htmlFor="connect-pairing">
-            <span>{t("connect.pairing")}</span>
-          </label>
-          <input
-            id="connect-pairing"
-            className={`pairing-input ${pairingProblem && !pairingReady ? "invalid" : ""}`}
-            value={pairing}
-            inputMode="numeric"
-            autoComplete="off"
-            maxLength={7}
-            placeholder="000 000"
-            disabled={busy}
-            autoFocus={pairingProblem}
-            onChange={(e) => store.patchDraft({ pairing: e.target.value.replace(/\D/g, "").slice(0, 6) })}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") enter();
-            }}
-          />
-          <div className="field-hint">{t("connect.pairingHint")}</div>
+          {unattendedAvailable && (
+            <div className="segmented" role="group" aria-label={t("connect.unattendedPassword")}>
+              <button
+                type="button"
+                className={authMode === "password" ? "active" : ""}
+                aria-pressed={authMode === "password"}
+                disabled={busy}
+                onClick={() => setAuthMode("password")}
+              >
+                {t("connect.authPassword")}
+              </button>
+              <button
+                type="button"
+                className={authMode === "pairing" ? "active" : ""}
+                aria-pressed={authMode === "pairing"}
+                disabled={busy}
+                onClick={() => setAuthMode("pairing")}
+              >
+                {t("connect.authPairing")}
+              </button>
+            </div>
+          )}
+          {unattendedAvailable && authMode === "password" ? (
+            <>
+              <label className="field-label" htmlFor="connect-unattended-pw">
+                <span>{t("connect.unattendedPassword")}</span>
+              </label>
+              <input
+                id="connect-unattended-pw"
+                type="password"
+                className={`text-input ${error?.kind === "invalidUnattendedPassword" ? "invalid" : ""}`}
+                value={unattendedPassword}
+                autoComplete="off"
+                placeholder={t("directory.passwordPlaceholder")}
+                disabled={busy}
+                autoFocus={pairingProblem}
+                onChange={(e) => store.setUnattendedPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") enter();
+                }}
+              />
+              <label className="remember-check">
+                <input
+                  type="checkbox"
+                  checked={rememberUnattended}
+                  disabled={busy}
+                  onChange={(e) => store.setRememberUnattended(e.target.checked)}
+                />
+                <span>{t("connect.rememberPassword")}</span>
+              </label>
+              <div className="field-hint">{t("connect.unattendedHint")}</div>
+            </>
+          ) : (
+            <>
+              <label className="field-label" htmlFor="connect-pairing">
+                <span>{t("connect.pairing")}</span>
+              </label>
+              <input
+                id="connect-pairing"
+                className={`pairing-input ${pairingProblem && !pairingReady ? "invalid" : ""}`}
+                value={pairing}
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={7}
+                placeholder="000 000"
+                disabled={busy}
+                autoFocus={pairingProblem}
+                onChange={(e) => store.patchDraft({ pairing: e.target.value.replace(/\D/g, "").slice(0, 6) })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") enter();
+                }}
+              />
+              <div className="field-hint">{t("connect.pairingHint")}</div>
+            </>
+          )}
         </div>
       )}
 
@@ -549,6 +634,7 @@ function HostDirectory() {
   const preset = useStore((s) => s.draft.preset);
   const decoders = useStore((s) => s.decoders);
   const unattendedPassword = useStore((s) => s.unattendedPassword);
+  const rememberUnattended = useStore((s) => s.rememberUnattended);
 
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<HostDirectoryEntry[] | null>(null);
@@ -677,6 +763,18 @@ function HostDirectory() {
               </button>
             )}
           </form>
+
+          {!preconfigured && (
+            <label className="remember-check">
+              <input
+                type="checkbox"
+                checked={rememberUnattended}
+                disabled={!online}
+                onChange={(e) => store.setRememberUnattended(e.target.checked)}
+              />
+              <span>{t("connect.rememberPassword")}</span>
+            </label>
+          )}
 
           {error && (
             <div className="alert bad" role="alert">

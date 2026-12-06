@@ -1777,6 +1777,22 @@ button.big-code:hover {
   flex-shrink: 0;
 }
 
+.remember-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+}
+.remember-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .devices {
   display: flex;
   flex-direction: column;

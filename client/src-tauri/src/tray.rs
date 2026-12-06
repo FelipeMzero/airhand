@@ -88,7 +88,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
     let builder = builder.temp_dir_path(crate::ephemeral::process_dir().join("tray"));
     builder
         .icon(icon_offline())
-        .tooltip("Airhand")
+        .tooltip("Airemoten")
         .menu(&build_menu(app, &st)?)
         // macOS 的菜单栏图标点一下就是菜单（菜单里有"打开 Airhand"）；Windows / Linux 左键单击打开主窗口，右键是菜单
         .show_menu_on_left_click(cfg!(target_os = "macos"))
@@ -222,16 +222,16 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
             app,
             "attention",
             tr!(
-                "⚠ 有需要处理的问题，打开 Airhand 查看",
-                "⚠ Something needs your attention, open Airhand",
-                "⚠ Há um aviso pendente, abra o Airhand"
+                "⚠ 有需要处理的问题，打开 Airemoten 查看",
+                "⚠ Something needs your attention, open Airemoten",
+                "⚠ Há um aviso pendente, abra o Airemoten"
             ),
         )?)?;
     }
     menu.append(&item(
         app,
         "open",
-        tr!("打开 Airhand", "Open Airhand", "Abrir Airhand"),
+        tr!("打开 Airemoten", "Open Airemoten", "Abrir Airemoten"),
     )?)?;
     if host_known(st) && st.host.server == ServerState::Connected && st.host.code.is_some() {
         menu.append(&item(
@@ -269,7 +269,7 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
     menu.append(&item(
         app,
         "quit",
-        tr!("退出 Airhand", "Quit Airhand", "Sair do Airhand"),
+        tr!("退出 Airemoten", "Quit Airemoten", "Sair do Airemoten"),
     )?)?;
     Ok(menu)
 }
@@ -372,7 +372,7 @@ pub fn refresh(app: &AppHandle, st: &AppStatus) {
         icon_offline()
     }));
     let controllers = st.host.controllers.len();
-    let mut tip = format!("Airhand · {}", headline(st));
+    let mut tip = format!("Airemoten · {}", headline(st));
     if host_known(st) && controllers > 0 {
         tip = format!("{tip}\n{}", controlled_by(controllers));
     }

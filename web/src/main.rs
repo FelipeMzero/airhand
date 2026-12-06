@@ -56,7 +56,7 @@ async fn main() -> Result<()> {
 
     let server = env_or("AIRHAND_SERVER", "127.0.0.1:4433");
     let fingerprint = env("AIRHAND_SERVER_FP").unwrap_or_default();
-    let name = env_or("AIRHAND_NAME", "Airhand Web");
+    let name = env_or("AIRHAND_NAME", "Airemoten Web");
     let os = format!("{} (web console)", std::env::consts::OS);
     let mut link = LinkConfig::new(server.trim(), &fingerprint, name, os)
         .context("invalid AIRHAND_SERVER_FP")?;

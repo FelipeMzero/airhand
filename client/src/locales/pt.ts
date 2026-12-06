@@ -4,7 +4,7 @@ import type { Msg, MsgKey, Params } from "../lib/i18n.ts";
 const plural = (n: Params[string], one: string, many: string) => (Number(n) === 1 ? one : many);
 
 const pt: Record<MsgKey, Msg> = {
-  "app.title": "Airhand",
+  "app.title": "Airemoten",
 
   "common.connecting": "Conectando…",
   "common.disconnected": "Desconectado",
@@ -570,6 +570,12 @@ const pt: Record<MsgKey, Msg> = {
   "directory.session": "Sessão #{id}",
   "directory.activeSessions": "{n} em uso",
   "directory.disabled": "O servidor de retransmissão não possui senha não supervisionada configurada (AIRHAND_UNATTENDED_PASSWORD)",
+  "connect.authPassword": "Senha do servidor",
+  "connect.authPairing": "Código do cliente",
+  "connect.unattendedPassword": "Senha de acesso remoto",
+  "connect.unattendedHint": "Informe a senha configurada no servidor para acessar sem precisar do código de autorização da estação cliente",
+  "connect.rememberPassword": "Lembrar senha para sempre acessar",
+  "session.unlockAndReconnect": "Liberar e reconectar",
 };
 
 export default pt;

@@ -332,7 +332,6 @@ async fn run(
                 link,
                 config::persistent(),
                 reclaim,
-                meta_rx.clone(),
                 events.clone(),
                 move |inc| {
                     let gate = gate.clone();
@@ -341,6 +340,7 @@ async fn run(
                     }
                 },
                 rx,
+                Some(meta_rx.clone()),
             );
             tokio::pin!(host);
             loop {

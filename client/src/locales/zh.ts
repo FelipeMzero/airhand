@@ -4,7 +4,7 @@
 import type { Msg } from "../lib/i18n.ts";
 
 export default {
-  "app.title": "Airhand",
+  "app.title": "Airemoten",
 
   // 通用
   "common.connecting": "连接中…",
@@ -587,4 +587,10 @@ export default {
   "directory.session": "会话 #{id}",
   "directory.activeSessions": "{n} 个连接中",
   "directory.disabled": "中转服务器未配置免值守密码（AIRHAND_UNATTENDED_PASSWORD），无法使用免值守访问和目录搜索",
+  "connect.authPassword": "服务器密码",
+  "connect.authPairing": "对方配对码",
+  "connect.unattendedPassword": "免值守访问密码",
+  "connect.unattendedHint": "输入服务器配置的免值守密码，无需对方配对码即可直接连接",
+  "connect.rememberPassword": "记住密码，下次直接访问",
+  "session.unlockAndReconnect": "验证并重连",
 } satisfies Record<string, Msg>;

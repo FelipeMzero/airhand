@@ -29,8 +29,8 @@ services:
       # 中转服务器的证书指纹（docker compose logs airhand | grep fingerprint）。留空则第一次连上时记下服务器的证书
       # （data/server-trust.txt），之后证书变了就拒绝连接；服务器确实换了证书时删掉那个文件
       AIRHAND_SERVER_FP: ${AIRHAND_SERVER_FP:-}
-      # 被控端托盘里"谁在控制"显示的名称
-      AIRHAND_NAME: ${AIRHAND_NAME:-Airhand Web}
+      # Nome exibido no cliente remoto ao controlar via console web
+      AIRHAND_NAME: ${AIRHAND_NAME:-Airemoten Web}
       # 访问密码（浏览器弹出登录框，用户名随意）。留空则任何能访问这个端口的人都能使用控制台
       AIRHAND_WEB_PASSWORD: ${AIRHAND_WEB_PASSWORD:-}
       # Senha de acesso não supervisionado configurada no airhand-server (opcional; quando definida,

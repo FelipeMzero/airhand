@@ -96,8 +96,10 @@ interface State {
   localCursor: boolean;
   /** 原始大小显示、画面比窗口大时画面怎么跟着指针移动（所有会话通用，见 scroll-style.ts） */
   scrollStyle: ScrollStyle;
-  /** Senha de acesso não supervisionado mantida apenas na sessão atual */
+  /** Senha de acesso não supervisionado mantida na sessão ou salva localmente */
   unattendedPassword: string;
+  /** Lembrar senha de acesso não supervisionado neste computador para sempre acessar */
+  rememberUnattended: boolean;
 }
 
 const MAX_RECENT = 8;
@@ -105,12 +107,42 @@ const ENHANCE_KEY = "airhand.enhance";
 const LOCAL_CURSOR_KEY = "airhand.localCursor";
 const SCROLL_STYLE_KEY = "airhand.scrollStyle";
 const UNATTENDED_PW_KEY = "airhand.unattendedPassword";
+const UNATTENDED_REM_KEY = "airhand.rememberUnattended";
+
+function loadRememberUnattended(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(UNATTENDED_REM_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 function loadUnattendedPassword(): string {
   try {
+    if (loadRememberUnattended()) {
+      const saved = globalThis.localStorage?.getItem(UNATTENDED_PW_KEY);
+      if (saved) return saved;
+    }
     return globalThis.sessionStorage?.getItem(UNATTENDED_PW_KEY) ?? "";
   } catch {
     return "";
+  }
+}
+
+function persistUnattended(password: string, remember: boolean) {
+  try {
+    if (remember) {
+      globalThis.localStorage?.setItem(UNATTENDED_REM_KEY, "1");
+      if (password) globalThis.localStorage?.setItem(UNATTENDED_PW_KEY, password);
+      else globalThis.localStorage?.removeItem(UNATTENDED_PW_KEY);
+    } else {
+      globalThis.localStorage?.removeItem(UNATTENDED_REM_KEY);
+      globalThis.localStorage?.removeItem(UNATTENDED_PW_KEY);
+    }
+    if (password) globalThis.sessionStorage?.setItem(UNATTENDED_PW_KEY, password);
+    else globalThis.sessionStorage?.removeItem(UNATTENDED_PW_KEY);
+  } catch {
+    // storage pode não estar disponível
   }
 }
 
@@ -184,6 +216,7 @@ let state: State = {
   localCursor: loadLocalCursor(),
   scrollStyle: loadScrollStyle(),
   unattendedPassword: loadUnattendedPassword(),
+  rememberUnattended: loadRememberUnattended(),
 };
 
 const listeners = new Set<() => void>();
@@ -264,14 +297,14 @@ export const store = {
     for (const s of state.sessions) s.hostOnline(code);
   },
   setApp: (app: AppInfo) => set({ app }),
-  setUnattendedPassword: (unattendedPassword: string) => {
-    try {
-      if (unattendedPassword) globalThis.sessionStorage?.setItem(UNATTENDED_PW_KEY, unattendedPassword);
-      else globalThis.sessionStorage?.removeItem(UNATTENDED_PW_KEY);
-    } catch {
-      // sessionStorage pode não estar disponível
-    }
-    set({ unattendedPassword });
+  setUnattendedPassword: (unattendedPassword: string, remember?: boolean) => {
+    const rem = remember ?? state.rememberUnattended;
+    persistUnattended(unattendedPassword, rem);
+    set({ unattendedPassword, rememberUnattended: rem });
+  },
+  setRememberUnattended: (rememberUnattended: boolean) => {
+    persistUnattended(state.unattendedPassword, rememberUnattended);
+    set({ rememberUnattended });
   },
   setHost: (host: HostState) => set({ host }),
   setUpdate: (update: UpdateStatus) => set({ update }),

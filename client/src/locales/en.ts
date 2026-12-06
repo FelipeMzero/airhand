@@ -4,7 +4,7 @@ import type { Msg, MsgKey, Params } from "../lib/i18n.ts";
 const plural = (n: Params[string], one: string, many: string) => (Number(n) === 1 ? one : many);
 
 const en: Record<MsgKey, Msg> = {
-  "app.title": "Airhand",
+  "app.title": "Airemoten",
 
   "common.connecting": "Connecting…",
   "common.disconnected": "Disconnected",
@@ -572,6 +572,12 @@ const en: Record<MsgKey, Msg> = {
   "directory.session": "Session #{id}",
   "directory.activeSessions": "{n} active",
   "directory.disabled": "The relay server has no unattended password configured (AIRHAND_UNATTENDED_PASSWORD), so unattended access and host search are disabled",
+  "connect.authPassword": "Server password",
+  "connect.authPairing": "Client code",
+  "connect.unattendedPassword": "Remote access password",
+  "connect.unattendedHint": "Enter the password configured on the server to connect without needing the remote client's pairing code",
+  "connect.rememberPassword": "Remember password for future access",
+  "session.unlockAndReconnect": "Unlock & reconnect",
 };
 
 export default en;

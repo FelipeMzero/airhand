@@ -380,6 +380,19 @@ export class RemoteSession implements GamepadTarget {
     input.onReleaseAll = () => {
       if (this.gamepadClaimed) gamepads.resync(this);
     };
+    input.onHoverChange = (hovered) => {
+      // Em tela cheia, captura teclas de sistema (Win/Alt+Tab) somente enquanto o mouse estiver na tela remota
+      const doc = screen.ownerDocument;
+      const kb = (doc?.defaultView?.navigator as (Navigator & {
+        keyboard?: { lock?: () => Promise<void>; unlock?: () => void };
+      }) | undefined)?.keyboard;
+      if (!kb) return;
+      if (hovered && doc?.fullscreenElement) {
+        void kb.lock?.().catch(() => {});
+      } else if (!hovered) {
+        kb.unlock?.();
+      }
+    };
     input.onMouseMode = (mode) => {
       for (const other of this.inputs) if (other !== input && other.mode !== mode) other.setMode(mode, false);
       this.pushSettings();
@@ -616,6 +629,13 @@ export class RemoteSession implements GamepadTarget {
    */
   pairWith(pairing: string) {
     this.pairing = pairing.replace(/\D/g, "");
+    this.reconnect();
+  }
+
+  /** Reconectar usando a senha de acesso não supervisionado configurada no servidor */
+  unlockWithPassword(password: string) {
+    this.pairing = null;
+    this.unattendedPassword = password.trim() || null;
     this.reconnect();
   }
 

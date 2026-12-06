@@ -34,7 +34,13 @@ export function App() {
 function shortcut(e: KeyboardEvent): boolean {
   if (api.kind !== "desktop" || !e.ctrlKey || e.altKey || e.metaKey) return false;
   const st = store.get();
-  if (st.confirm || st.sessions.find((s) => s.id === st.view)?.state === "live") return false;
+  const active = st.sessions.find((s) => s.id === st.view);
+  const remoteFocused =
+    active?.state === "live" &&
+    (isDesktop(active)
+      ? document.activeElement === active.screen
+      : active.element.contains(document.activeElement));
+  if (st.confirm || remoteFocused) return false;
   const key = e.key.toLowerCase();
   if (e.key === "Tab" || e.key === "PageDown" || e.key === "PageUp") {
     store.cycle(e.shiftKey || e.key === "PageUp" ? -1 : 1);

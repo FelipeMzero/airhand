@@ -91,6 +91,17 @@ export function isLockShortcut(e: KeyboardEvent): boolean {
   return e.code === "KeyM" && e.ctrlKey && e.altKey && e.shiftKey && !e.metaKey;
 }
 
+function isEditableElement(el: Element | null | undefined): boolean {
+  if (!el) return false;
+  const tag = el.tagName?.toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return (el as HTMLElement).isContentEditable === true;
+}
+
+function hasModalOverlay(doc: Document | null): boolean {
+  return Boolean(doc?.querySelector?.(".popover, .dialog-backdrop"));
+}
+
 type Lockable = HTMLElement & { requestPointerLock(options?: { unadjustedMovement?: boolean }): Promise<void> | void };
 
 /** 指针（屏幕坐标）在第几路画面上、在它上面的归一化坐标（0..1） */
@@ -105,6 +116,8 @@ export class RemoteInput {
   private send: (events: InputEvent[]) => void;
   private connected: () => boolean;
   private _interactive = false;
+  /** Mouse está dentro da área da tela remota (foco automático de teclado ao entrar/sair) */
+  private _hovered = false;
   private queue: InputEvent[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private scheduled = false;
@@ -168,6 +181,8 @@ export class RemoteInput {
   onPaste: ((e: ClipboardEvent) => void) | null = null;
   /** 让对方释放了所有按键（对方也把手柄放回了原位）：会话据此把手柄现在的样子重新发一遍（见 gamepad.ts） */
   onReleaseAll: (() => void) | null = null;
+  /** Notifica quando o mouse entra ou sai da área da tela remota */
+  onHoverChange: ((hovered: boolean) => void) | null = null;
 
   /** `locate`：指针在第几路画面上（多屏）；不给就是整个元素都是第 0 路画面 */
   constructor(canvas: HTMLElement, connected: () => boolean, send: (events: InputEvent[]) => void, locate?: Locate) {
@@ -181,9 +196,43 @@ export class RemoteInput {
   set interactive(v: boolean) {
     this._interactive = v;
     if (!v) {
+      this.setHovered(false);
       this.cancelEscHold();
       this.unlock();
       this.swallowing = false;
+    }
+  }
+
+  get hovered() { return this._hovered; }
+
+  private setHovered(on: boolean) {
+    if (this._hovered === on) return;
+    this._hovered = on;
+    this.onHoverChange?.(on);
+  }
+
+  private canAutoFocus(): boolean {
+    if (!this._interactive) return false;
+    const active = this.doc?.activeElement;
+    if (active === this.canvas) return false;
+    if (isEditableElement(active) || hasModalOverlay(this.doc)) return false;
+    return true;
+  }
+
+  private enterScreen(e?: PointerEvent) {
+    if (!this._interactive) return;
+    if (e && e.pointerType && e.pointerType !== "mouse" && e.pointerType !== "pen") return;
+    this.setHovered(true);
+    if (this.canAutoFocus()) this.focus();
+  }
+
+  private leaveScreen() {
+    if (this.locked || this.buttons !== 0) return;
+    this.setHovered(false);
+    if (this.pressed.size > 0) this.releaseAll();
+    const active = this.doc?.activeElement;
+    if (!this.doc || active === this.canvas) {
+      this.canvas.blur?.();
     }
   }
 
@@ -260,6 +309,7 @@ export class RemoteInput {
     this.hiddenMoveSince = null;
     this.userUnlocked = false;
     this.swallowing = false;
+    this.setHovered(false);
     this.cancelEscHold();
     this.unlock();
   }
@@ -509,10 +559,21 @@ export class RemoteInput {
         this.onModeChange?.();
       }, { signal });
     }
-    on("pointermove", e => { if (this._interactive) this.pointer(e, false, true); });
+    on("pointerenter", e => this.enterScreen(e));
+    on("pointerleave", e => {
+      if (e.pointerType && e.pointerType !== "mouse" && e.pointerType !== "pen") return;
+      this.leaveScreen();
+    });
+    on("pointermove", e => {
+      if (!this._interactive) return;
+      if (!this._hovered) this.enterScreen(e);
+      this.pointer(e, false, true);
+    });
     on("pointerdown", e => {
       if (!this._interactive) return;
-      e.preventDefault(); this.focus();
+      e.preventDefault();
+      this.setHovered(true);
+      this.focus();
       // 游戏模式没锁定：这一下只是锁定，从按下到松开都不发给对方（游戏里点一下可能就是开枪、选中东西）
       if (this.gamePaused) {
         this.swallowing = true;
@@ -535,6 +596,12 @@ export class RemoteInput {
         return;
       }
       this.pointer(e, true);
+      if (e.buttons === 0 && !this.locked && typeof e.clientX === "number" && typeof e.clientY === "number") {
+        const r = c.getBoundingClientRect?.();
+        if (r && r.width > 0 && r.height > 0 && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) {
+          this.leaveScreen();
+        }
+      }
     });
     on("pointercancel", () => this.releaseAll());
     on("contextmenu", e => e.preventDefault());

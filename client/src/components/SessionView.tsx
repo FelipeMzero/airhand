@@ -196,14 +196,28 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const pads = gamepads.pads;
   /** 正在往画面上拖文件 */
   const [dropping, setDropping] = useState(false);
-  // 对方要求配对码、或者对方的身份变了（要重新配对）时输入的配对码
+  const app = useStore((st) => st.app);
+  const unattendedPassword = useStore((st) => st.unattendedPassword);
+  const rememberUnattended = useStore((st) => st.rememberUnattended);
+  // 对方要求配对码、或者对方的身份变了（要重新配对）时输入的配对码 / 服务器密码
   const [pairing, setPairing] = useState("");
+  const [authMode, setAuthMode] = useState<"password" | "pairing">("password");
+  const unattendedAvailable = app?.unattendedEnabled !== false && !app?.unattendedPreconfigured;
   const needsPairing =
     s.state === "closed" &&
     (s.closedReason?.kind === "pairingRequired" ||
       s.closedReason?.kind === "pairingFailed" ||
       s.closedReason?.kind === "pairingUnavailable" ||
-      s.closedReason?.kind === "hostKeyChanged");
+      s.closedReason?.kind === "hostKeyChanged" ||
+      s.closedReason?.kind === "invalidUnattendedPassword");
+  useEffect(() => {
+    const kind = s.closedReason?.kind;
+    if (kind === "pairingFailed" || kind === "hostKeyChanged" || !unattendedAvailable) {
+      setAuthMode("pairing");
+    } else if (kind === "invalidUnattendedPassword" || kind === "pairingRequired") {
+      setAuthMode("password");
+    }
+  }, [s.closedReason?.kind, unattendedAvailable]);
   const toolbarRef = useRef<HTMLElement>(null);
   const revealed = useToolbarReveal(immersive, toolbarRef);
   // 菜单关掉后键盘回到远程画面（例如按 Esc 关掉画质面板后接着打字）
@@ -746,26 +760,85 @@ export function SessionView({ s }: { s: RemoteSession }) {
                 <div className="overlay-title">{s.retries > 0 ? t("session.reconnectFailed") : t("session.lost")}</div>
                 <div className="muted">{s.closedReason ? problemText(s.closedReason) : t("session.ended")}</div>
                 {needsPairing && (
-                  <input
-                    className="pairing-input"
-                    value={pairing}
-                    inputMode="numeric"
-                    autoComplete="off"
-                    placeholder="000 000"
-                    aria-label={t("connect.pairing")}
-                    autoFocus
-                    onChange={(e) => setPairing(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && pairing.length === 6) s.pairWith(pairing);
-                    }}
-                  />
+                  <>
+                    {unattendedAvailable && (
+                      <div className="segmented" role="group" aria-label={t("connect.unattendedPassword")}>
+                        <button
+                          type="button"
+                          className={authMode === "password" ? "active" : ""}
+                          aria-pressed={authMode === "password"}
+                          onClick={() => setAuthMode("password")}
+                        >
+                          {t("connect.authPassword")}
+                        </button>
+                        <button
+                          type="button"
+                          className={authMode === "pairing" ? "active" : ""}
+                          aria-pressed={authMode === "pairing"}
+                          onClick={() => setAuthMode("pairing")}
+                        >
+                          {t("connect.authPairing")}
+                        </button>
+                      </div>
+                    )}
+                    {unattendedAvailable && authMode === "password" ? (
+                      <>
+                        <input
+                          type="password"
+                          className="text-input"
+                          value={unattendedPassword}
+                          autoComplete="off"
+                          placeholder={t("directory.passwordPlaceholder")}
+                          aria-label={t("connect.unattendedPassword")}
+                          autoFocus
+                          onChange={(e) => store.setUnattendedPassword(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && unattendedPassword.trim()) s.unlockWithPassword(unattendedPassword);
+                          }}
+                        />
+                        <label className="remember-check">
+                          <input
+                            type="checkbox"
+                            checked={rememberUnattended}
+                            onChange={(e) => store.setRememberUnattended(e.target.checked)}
+                          />
+                          <span>{t("connect.rememberPassword")}</span>
+                        </label>
+                      </>
+                    ) : (
+                      <input
+                        className="pairing-input"
+                        value={pairing}
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder="000 000"
+                        aria-label={t("connect.pairing")}
+                        autoFocus
+                        onChange={(e) => setPairing(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && pairing.length === 6) s.pairWith(pairing);
+                        }}
+                      />
+                    )}
+                  </>
                 )}
                 <div className="overlay-actions">
                   {needsPairing ? (
-                    <button className="primary-btn small" disabled={pairing.length !== 6} onClick={() => s.pairWith(pairing)}>
-                      <IconRefresh size={16} />
-                      {t("session.pairAndReconnect")}
-                    </button>
+                    unattendedAvailable && authMode === "password" ? (
+                      <button
+                        className="primary-btn small"
+                        disabled={!unattendedPassword.trim()}
+                        onClick={() => s.unlockWithPassword(unattendedPassword)}
+                      >
+                        <IconRefresh size={16} />
+                        {t("session.unlockAndReconnect")}
+                      </button>
+                    ) : (
+                      <button className="primary-btn small" disabled={pairing.length !== 6} onClick={() => s.pairWith(pairing)}>
+                        <IconRefresh size={16} />
+                        {t("session.pairAndReconnect")}
+                      </button>
+                    )
                   ) : (
                     <button className="primary-btn small" onClick={() => s.reconnect()}>
                       <IconRefresh size={16} />

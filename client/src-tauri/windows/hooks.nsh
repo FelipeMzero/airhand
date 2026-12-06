@@ -29,7 +29,7 @@
 ; diretamente; já os macros NSIS_HOOK_* são expandidos dentro das seções finais, onde tudo está disponível.
 
 !define AIRHAND_DEFAULT_SERVER "10.172.2.181:4433"
-!define AIRHAND_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Airhand"
+!define AIRHAND_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Airemoten"
 !define AIRHAND_RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define AIRHAND_USERKEY "Software\Airhand"
 !define AIRHAND_STARTUPKEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
@@ -58,13 +58,13 @@ Var AirhandInstallArgs
 
 ; ───────────────────────────── Textos em Português (Brasil) — 1046 ─────────────────────────────
 
-LangString AirhandWelcomeTitle 1046 "Bem-vindo ao instalador do Airhand"
-LangString AirhandWelcomeText 1046 "Este assistente instalará o Airhand no seu computador.$\r$\n$\r$\nConfiguração padrão desta instalação:$\r$\n• Servidor: ${AIRHAND_DEFAULT_SERVER}$\r$\n• Idioma da interface: Português (Brasil)$\r$\n• Inicialização automática com o Windows: Ativada$\r$\n$\r$\nVocê poderá alterar o servidor e demais preferências a qualquer momento em Configurações dentro do Airhand.$\r$\n$\r$\nClique em Próximo para continuar."
+LangString AirhandWelcomeTitle 1046 "Bem-vindo ao instalador do Airemoten"
+LangString AirhandWelcomeText 1046 "Este assistente instalará o Airemoten no seu computador.$\r$\n$\r$\nConfiguração padrão desta instalação:$\r$\n• Servidor: ${AIRHAND_DEFAULT_SERVER}$\r$\n• Idioma da interface: Português (Brasil)$\r$\n• Inicialização automática com o Windows: Ativada$\r$\n$\r$\nVocê poderá alterar o servidor e demais preferências a qualquer momento em Configurações dentro do Airemoten.$\r$\n$\r$\nClique em Próximo para continuar."
 !define MUI_WELCOMEPAGE_TITLE "$(AirhandWelcomeTitle)"
 !define MUI_WELCOMEPAGE_TEXT "$(AirhandWelcomeText)"
 
-LangString AirhandFinishTitle 1046 "Instalação do Airhand concluída"
-LangString AirhandFinishText 1046 "O Airhand foi instalado e configurado no seu computador.$\r$\n$\r$\n• Servidor configurado: ${AIRHAND_DEFAULT_SERVER}$\r$\n• O Airhand fica disponível no ícone da bandeja do sistema (perto do relógio).$\r$\n$\r$\nClique em Concluir para fechar o instalador."
+LangString AirhandFinishTitle 1046 "Instalação do Airemoten concluída"
+LangString AirhandFinishText 1046 "O Airemoten foi instalado e configurado no seu computador.$\r$\n$\r$\n• Servidor configurado: ${AIRHAND_DEFAULT_SERVER}$\r$\n• O Airemoten fica disponível no ícone da bandeja do sistema (perto do relógio).$\r$\n$\r$\nClique em Concluir para fechar o instalador."
 !define MUI_FINISHPAGE_TITLE "$(AirhandFinishTitle)"
 !define MUI_FINISHPAGE_TEXT "$(AirhandFinishText)"
 
@@ -104,17 +104,17 @@ LangString AirhandUsbipNeedsAdmin 1046 "A instalação deste driver exige permis
 LangString AirhandUsbipFailed 1046 "Não foi possível instalar o usbip-win2 (código $0). Este computador não receberá controles nem microfone remoto por enquanto.$\r$\n$\r$\nVocê pode executar o instalador do Airhand novamente depois ou baixar o driver em github.com/vadimgrn/usbip-win2/releases."
 
 ; Mensagens de progresso (DetailPrint)
-LangString AirhandDetailStopping 1046 "Encerrando instância anterior do Airhand…"
+LangString AirhandDetailStopping 1046 "Encerrando instância anterior do Airemoten…"
 LangString AirhandDetailUpdatingVdd 1046 "Atualizando driver de monitor virtual…"
 LangString AirhandDetailInstallingVdd 1046 "Instalando driver de monitor virtual…"
 LangString AirhandDetailInstallingUsbip 1046 "Instalando driver usbip-win2 (controles e microfone)…"
 LangString AirhandDetailUsbipDone 1046 "Driver usbip-win2 instalado com sucesso."
 LangString AirhandDetailUsbipCancelled 1046 "Instalação do usbip-win2 cancelada pelo usuário."
 LangString AirhandDetailUsbipFailed 1046 "Falha ao instalar o driver usbip-win2 ($0)."
-LangString AirhandDetailFirewall 1046 "Configurando regras do Firewall do Windows para o Airhand…"
-LangString AirhandDetailInstallUser 1046 "Configurando o Airhand para o usuário atual…"
-LangString AirhandDetailInstallService 1046 "Instalando e iniciando o serviço do Airhand no Windows…"
-LangString AirhandDetailRemoving 1046 "Removendo serviço e registros do Airhand…"
+LangString AirhandDetailFirewall 1046 "Configurando regras do Firewall do Windows para o Airemoten…"
+LangString AirhandDetailInstallUser 1046 "Configurando o Airemoten para o usuário atual…"
+LangString AirhandDetailInstallService 1046 "Instalando e iniciando o serviço do Airemoten no Windows…"
+LangString AirhandDetailRemoving 1046 "Removendo serviço e registros do Airemoten…"
 LangString AirhandDetailRemovingVdd 1046 "Removendo driver de monitor virtual…"
 
 ; ───────────────────────────── Instalador ─────────────────────────────

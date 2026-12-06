@@ -547,7 +547,7 @@ fn parse_bool_flag(value: &str) -> Result<bool> {
 fn install(opts: &crate::config::InstallOptions) -> Result<()> {
     let exe = std::env::current_exe()?;
     let bin = HSTRING::from(format!("\"{}\" --service", exe.display()));
-    let display = HSTRING::from("Airhand");
+    let display = HSTRING::from("Airemoten");
     crate::config::apply_install_options(opts).context("can't write config.toml")?;
     let autostart = crate::config::settings().autostart;
     let start_type: SERVICE_START_TYPE = if autostart {
@@ -601,9 +601,9 @@ fn install(opts: &crate::config::InstallOptions) -> Result<()> {
 
     unsafe {
         let mut desc: Vec<u16> = tr!(
-            "Airhand 远程桌面被控端：允许远程控制这台电脑，包括登录界面和 UAC 确认框。",
-            "Airhand remote desktop host: lets this computer be controlled remotely, including the sign-in screen and UAC prompts.",
-            "Host de área de trabalho remota Airhand: permite controlar este computador remotamente, incluindo a tela de login e avisos de UAC."
+            "Airemoten 远程桌面被控端：允许远程控制这台电脑，包括登录界面和 UAC 确认框。",
+            "Airemoten remote desktop host: lets this computer be controlled remotely, including the sign-in screen and UAC prompts.",
+            "Host de área de trabalho remota Airemoten: permite controlar este computador remotamente, incluindo a tela de login, avisos de UAC e estações RDS."
         )
         .encode_utf16()
         .chain([0])

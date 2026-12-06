@@ -6,15 +6,18 @@ import { RemoteInput, isLockShortcut, physicalCode } from "../src/lib/input.ts";
 function fakeCanvas() {
   const handlers = new Map<string, (e: any) => void>();
   const locks: any[] = [];
+  let focused = 0;
+  let blurred = 0;
   const canvas: any = {
     addEventListener(name: string, fn: (e: any) => void) { handlers.set(name, fn); },
-    focus() {},
+    focus() { focused++; },
+    blur() { blurred++; },
     setPointerCapture() {},
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
     requestPointerLock(options?: any) { locks.push(options); return Promise.resolve(); },
   };
   const fire = (name: string, e: any) => handlers.get(name)!({ preventDefault() {}, stopPropagation() {}, ...e });
-  return { canvas, fire, locks };
+  return { canvas, fire, locks, get focused() { return focused; }, get blurred() { return blurred; } };
 }
 
 /** 假的 document：指针锁定马上成功、马上解除（要在创建 RemoteInput 之前装上） */
@@ -505,5 +508,52 @@ test("长按 Esc 也能放开自动锁定（被控端光标隐藏着），点一
 
   fire("pointerdown", click);
   assert.equal(input.locked, true);
+  input.dispose();
+});
+
+test("hover na tela remota ativa teclado automaticamente e ao sair libera teclas e foco", async () => {
+  const c = fakeCanvas();
+  const batches: any[][] = [];
+  const hovers: boolean[] = [];
+  const doc: any = {
+    activeElement: null,
+    pointerLockElement: null,
+    addEventListener() {},
+    querySelector: () => null,
+  };
+  c.canvas.ownerDocument = doc;
+  c.canvas.focus = () => { doc.activeElement = c.canvas; };
+  c.canvas.blur = () => { if (doc.activeElement === c.canvas) doc.activeElement = null; };
+
+  const input = new RemoteInput(c.canvas, () => true, (events) => batches.push(events));
+  input.onHoverChange = (h) => hovers.push(h);
+  input.interactive = true;
+
+  // Entrar com o mouse na área remota foca automaticamente a tela para o teclado responder nela
+  c.fire("pointerenter", { pointerType: "mouse" });
+  assert.equal(input.hovered, true);
+  assert.equal(doc.activeElement, c.canvas);
+  assert.deepEqual(hovers, [true]);
+
+  // Digitar tecla enquanto dentro da área remota envia normalmente
+  c.fire("keydown", { code: "KeyA", repeat: false });
+  await Promise.resolve();
+  assert.deepEqual(batches.flat(), [{ type: "key", code: "KeyA", down: true }]);
+  batches.length = 0;
+
+  // Sair com o mouse da área remota libera teclas presas e devolve foco do teclado ao sistema local
+  c.fire("pointerleave", { pointerType: "mouse" });
+  await Promise.resolve();
+  assert.equal(input.hovered, false);
+  assert.equal(doc.activeElement, null);
+  assert.deepEqual(hovers, [true, false]);
+  assert.deepEqual(batches.flat(), [{ type: "releaseAll" }]);
+
+  // Se o usuário estiver digitando em um input local, passar o mouse não rouba foco
+  const fakeInput = { tagName: "INPUT" };
+  doc.activeElement = fakeInput;
+  c.fire("pointerenter", { pointerType: "mouse" });
+  assert.equal(doc.activeElement, fakeInput);
+
   input.dispose();
 });

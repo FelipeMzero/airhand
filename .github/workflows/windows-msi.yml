@@ -92,13 +92,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="windows-msi-ptbr"
-          NOTES="Build automático do Airhand Windows (PT-BR) pré-configurado para \`${AIRHAND_SERVER}\` (SHA-256: \`${AIRHAND_SERVER_FP}\`). Inclui acesso não supervisionado por senha do servidor, busca por IP local/hostname e suporte multi-estação para Windows Server (RDS)."
+          NOTES="Build automático do Airemoten Windows (PT-BR) pré-configurado para \`${AIRHAND_SERVER}\` (SHA-256: \`${AIRHAND_SERVER_FP}\`). Inclui acesso não supervisionado por senha do servidor, busca por IP local/hostname, teclado automático ao passar o mouse na tela remota e suporte multi-estação para Windows Server (RDS)."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
-            gh release edit "$TAG" --notes "$NOTES"
+            gh release edit "$TAG" --title "Airemoten Windows MSI (PT-BR) - ${AIRHAND_SERVER}" --notes "$NOTES"
           else
             gh release create "$TAG" dist/* \
-              --title "Airhand Windows MSI (PT-BR) - ${AIRHAND_SERVER}" \
+              --title "Airemoten Windows MSI (PT-BR) - ${AIRHAND_SERVER}" \
               --notes "$NOTES" \
               --prerelease
           fi

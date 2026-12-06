@@ -401,7 +401,7 @@ fn new_link(server: &str, fp: &str) -> Arc<LinkConfig> {
                     trust: Trust::Pinned([0; 32]),
                     name,
                     os,
-                    host_meta: None,
+                    host_meta: Default::default(),
                 }
             }),
     )
