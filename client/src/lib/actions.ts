@@ -17,6 +17,7 @@ let pending: Session | null = null;
  */
 export interface OpenOptions {
   pairing?: string | null;
+  unattendedPassword?: string | null;
 }
 
 /**
@@ -40,7 +41,8 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   // 我的设备里有：带着上次的重连凭证连（对方不在线时等它上线，而不是报错），连上之前就显示它的名字；
   // 只认记着的对方公钥（带着配对码时认配对码，连上之后记下对方现在的公钥）
   const saved = st.devices.find((d) => d.code === code);
-  const s = new RemoteSession(code, settings, saved, opts.pairing);
+  const pw = opts.unattendedPassword !== undefined ? opts.unattendedPassword : st.unattendedPassword || null;
+  const s = new RemoteSession(code, settings, saved, opts.pairing, pw);
   pending = s;
   try {
     await s.open();
@@ -78,7 +80,8 @@ export async function openTerminal(code: string, opts: OpenOptions = {}): Promis
   let s: TerminalSession;
   try {
     const { TerminalSession } = await import("./terminal");
-    s = new TerminalSession(code, saved, opts.pairing);
+    const pw = opts.unattendedPassword !== undefined ? opts.unattendedPassword : st.unattendedPassword || null;
+    s = new TerminalSession(code, saved, opts.pairing, pw);
   } catch (e) {
     store.patchDraft({ busy: false, error: toProblem(e) });
     return;

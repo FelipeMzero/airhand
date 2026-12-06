@@ -122,6 +122,11 @@ impl Gate for DesktopGate {
     fn terminal(&self) -> bool {
         super::terminal::allowed()
     }
+
+    /// Acesso não supervisionado via senha global do servidor (`unattended_access` em `config.toml`, padrão `true`).
+    fn unattended_allowed(&self) -> bool {
+        config::settings().unattended_access
+    }
 }
 
 #[cfg(test)]
@@ -170,7 +175,8 @@ mod tests {
                 async { Ok(br) },
                 ResponderParams {
                     code: 123456,
-                    gate: &*gate
+                    gate: &*gate,
+                    unattended: false,
                 }
             ),
         );

@@ -51,6 +51,7 @@ fn incoming(
         session_id,
         peer,
         init,
+        unattended,
         ..
     } = msg
     else {
@@ -67,6 +68,7 @@ fn incoming(
         kick,
         direct: None,
         file_limit: host.file_limit,
+        unattended,
     };
     (inc, kick_tx)
 }
@@ -183,6 +185,7 @@ fn test_config(db: Option<std::path::PathBuf>) -> Config {
         new_codes_per_ip: 1000,
         connects_per_minute: 1000,
         file_limit: Some(Config::DEFAULT_FILE_LIMIT),
+        unattended_password: None,
     }
 }
 
@@ -261,6 +264,7 @@ async fn a_signal_version_mismatch_cannot_register() {
                 reclaim: None,
                 keep: false,
                 rekey: false,
+                meta: None,
             },
         );
         send.write_all(&out).await.unwrap();
@@ -313,6 +317,7 @@ async fn the_client_reports_the_servers_signal_version() {
             &ServerHello {
                 version,
                 file_limit: None,
+                unattended_enabled: false,
             },
         )
         .await
@@ -365,6 +370,7 @@ async fn register_full(
         reclaim,
         keep,
         rekey,
+        meta: None,
     };
     let mut sig = connect_signal(cfg, Role::Host, Some(&register))
         .await
@@ -400,6 +406,7 @@ async fn ask_with(
             code,
             resume,
             init,
+            unattended_password: None,
         },
     )
     .await
@@ -1269,7 +1276,7 @@ async fn host_service_retries_an_unanswered_rekey() {
     conn.close(VarInt::from_u32(0), b"gone");
     let (_conn, _send, _recv, reg) = accept().await;
     assert!(
-        matches!(reg, ClientMsg::Register { reclaim: Some(r), keep: false, rekey: true } if r == (Reclaim { code: id.code, secret: [8; 16] })),
+        matches!(reg, ClientMsg::Register { reclaim: Some(r), keep: false, rekey: true, .. } if r == (Reclaim { code: id.code, secret: [8; 16] })),
         "{reg:?}"
     );
     reader.abort();
@@ -1994,6 +2001,7 @@ async fn new_codes_are_limited_per_network() {
             reclaim: None,
             keep: false,
             rekey: false,
+            meta: None,
         },
     )
     .await
@@ -2425,4 +2433,228 @@ async fn video_takes_the_direct_path_and_falls_back_to_the_relay() {
     let frames = frames.load(Ordering::Relaxed);
     assert!(frames > 100, "{frames}");
     drop(svc);
+}
+
+#[tokio::test]
+async fn unattended_password_and_host_directory_search() {
+    use airhand_link::secure::Admission;
+    use airhand_proto::signal::HostMeta;
+
+    /// Host gate that rejects unknown keys unless authorized via server unattended password
+    struct UnattendedOnlyGate(Identity);
+    impl Gate for UnattendedOnlyGate {
+        fn identity(&self) -> Identity {
+            self.0.clone()
+        }
+        fn is_known(&self, _: &PublicKey) -> bool {
+            false
+        }
+        fn unattended_allowed(&self) -> bool {
+            true
+        }
+    }
+
+    let (_broker, cfg) = start_cfg(Config {
+        unattended_password: Some("Suporte#2026".into()),
+        ..test_config(None)
+    })
+    .await;
+
+    // Register two stations on the same Windows Server host
+    let host1_cfg = LinkConfig {
+        name: "SRV-TS01".into(),
+        os: "Windows Server 2022".into(),
+        ..cfg.clone()
+    };
+    let mut h1 = connect_signal(
+        &host1_cfg,
+        Role::Host,
+        Some(&ClientMsg::Register {
+            reclaim: None,
+            keep: false,
+            rekey: false,
+            meta: Some(HostMeta {
+                local_ips: vec!["10.172.5.42".into()],
+                session_id: Some(2),
+                station: "RDP-Tcp#1".into(),
+                username: "EMCNET\\joao.silva".into(),
+            }),
+        }),
+    )
+    .await
+    .unwrap();
+    let ServerMsg::Registered { code: code1, .. } = next(&mut h1).await else {
+        panic!("expected Registered");
+    };
+
+    let mut h2 = connect_signal(
+        &host1_cfg,
+        Role::Host,
+        Some(&ClientMsg::Register {
+            reclaim: None,
+            keep: false,
+            rekey: false,
+            meta: Some(HostMeta {
+                local_ips: vec!["10.172.5.42".into()],
+                session_id: Some(3),
+                station: "RDP-Tcp#2".into(),
+                username: "EMCNET\\maria.souza".into(),
+            }),
+        }),
+    )
+    .await
+    .unwrap();
+    let ServerMsg::Registered { code: code2, .. } = next(&mut h2).await else {
+        panic!("expected Registered");
+    };
+
+    // Controller connects and checks unattended flag in ServerHello
+    let mut ctrl = connect_signal(&cfg, Role::Controller, None).await.unwrap();
+    assert!(ctrl.unattended_enabled);
+
+    // Wrong password on search is rejected
+    write_msg(
+        &mut ctrl.send,
+        &ClientMsg::SearchHosts {
+            req_id: 1,
+            query: "10.172.5.42".into(),
+            unattended_password: Some("errada".into()),
+        },
+    )
+    .await
+    .unwrap();
+    match next(&mut ctrl).await {
+        ServerMsg::SearchResult {
+            req_id: 1,
+            hosts,
+            error,
+        } => {
+            assert!(hosts.is_empty());
+            assert_eq!(error, Some(ConnectError::InvalidUnattendedPassword));
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // Search by local IP returns both stations on SRV-TS01 ordered by session_id
+    write_msg(
+        &mut ctrl.send,
+        &ClientMsg::SearchHosts {
+            req_id: 2,
+            query: "10.172.5.42".into(),
+            unattended_password: Some("Suporte#2026".into()),
+        },
+    )
+    .await
+    .unwrap();
+    match next(&mut ctrl).await {
+        ServerMsg::SearchResult {
+            req_id: 2,
+            hosts,
+            error: None,
+        } => {
+            assert_eq!(hosts.len(), 2);
+            assert_eq!(hosts[0].code, code1);
+            assert_eq!(hosts[0].station, "RDP-Tcp#1");
+            assert_eq!(hosts[0].username, "EMCNET\\joao.silva");
+            assert_eq!(hosts[1].code, code2);
+            assert_eq!(hosts[1].station, "RDP-Tcp#2");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // Multi-token search by hostname + username finds the exact station
+    write_msg(
+        &mut ctrl.send,
+        &ClientMsg::SearchHosts {
+            req_id: 3,
+            query: "srv-ts01 maria".into(),
+            unattended_password: Some("Suporte#2026".into()),
+        },
+    )
+    .await
+    .unwrap();
+    match next(&mut ctrl).await {
+        ServerMsg::SearchResult {
+            req_id: 3,
+            hosts,
+            error: None,
+        } => {
+            assert_eq!(hosts.len(), 1);
+            assert_eq!(hosts[0].code, code2);
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // UpdateMeta updates the username dynamically
+    write_msg(
+        &mut h1.send,
+        &ClientMsg::UpdateMeta {
+            meta: HostMeta {
+                local_ips: vec!["10.172.5.42".into()],
+                session_id: Some(2),
+                station: "RDP-Tcp#1".into(),
+                username: "EMCNET\\carlos".into(),
+            },
+        },
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    write_msg(
+        &mut ctrl.send,
+        &ClientMsg::SearchHosts {
+            req_id: 4,
+            query: "carlos".into(),
+            unattended_password: Some("Suporte#2026".into()),
+        },
+    )
+    .await
+    .unwrap();
+    match next(&mut ctrl).await {
+        ServerMsg::SearchResult {
+            req_id: 4,
+            hosts,
+            error: None,
+        } => {
+            assert_eq!(hosts.len(), 1);
+            assert_eq!(hosts[0].code, code1);
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // Connect with unattended password establishes full E2E session without pairing code
+    let (initiator, init) = initiate(code1);
+    write_msg(
+        &mut ctrl.send,
+        &ClientMsg::Connect {
+            req_id: 5,
+            code: code1,
+            resume: None,
+            init,
+            unattended_password: Some("Suporte#2026".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let grant = match next(&mut ctrl).await {
+        ServerMsg::ConnectResult {
+            req_id: 5,
+            grant,
+            error,
+        } => connect_outcome(grant, error).unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let inc_msg = next(&mut h1).await;
+    let (h1_router, _h1_r) = Router::start(&h1.conn);
+    let (c_router, _c_r) = Router::start(&ctrl.conn);
+    let (inc, _kick) = incoming(&h1, &h1_router, code1, inc_msg);
+    assert!(inc.unattended);
+    let gate = UnattendedOnlyGate(Identity::generate());
+    let (host_res, ctrl_res) = tokio::join!(
+        HostStreams::open(&inc, 2, 16, &gate),
+        establish(&c_router, &ctrl.conn, grant.session_id, initiator),
+    );
+    let (_streams, admitted) = host_res.unwrap();
+    let _established = ctrl_res.unwrap();
+    assert_eq!(admitted.admission, Admission::Unattended);
 }

@@ -222,7 +222,8 @@ pub struct Lease {
 /// 会话开始：有会话就要有显示器可看（补屏）
 pub fn join(session_id: u64) -> Lease {
     #[cfg(windows)]
-    let usable = device::usable();
+    let usable = crate::winsvc::wts::is_console_session(crate::winsvc::ipc::my_session())
+        && device::usable();
     #[cfg(target_os = "macos")]
     let usable = mac::usable();
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -397,7 +398,9 @@ pub fn filling_in() -> Option<String> {
 /// 进程启动时（还没有会话）、卸载时：上次意外退出没恢复的恢复掉（见模块说明）
 pub fn recover() {
     #[cfg(windows)]
-    if device::usable() {
+    if crate::winsvc::wts::is_console_session(crate::winsvc::ipc::my_session())
+        && device::usable()
+    {
         manager::recover();
     }
 }

@@ -531,6 +531,8 @@ const en: Record<MsgKey, Msg> = {
   "problem.codeNotFound": "Control code not found, or the remote computer is offline",
   "problem.rateLimited": "Too many attempts, please try again later",
   "problem.hostBusy": "The remote computer has reached its session limit",
+  "problem.invalidUnattendedPassword": "Wrong unattended access password; check the password configured on the server",
+  "problem.unattendedDisabled": "Unattended access is disabled on the server or on the remote computer",
   "problem.serverTimeout": "The server didn't respond in time",
   "problem.hostOffline": "The remote computer is offline",
   "problem.hostKeyChanged":
@@ -554,6 +556,22 @@ const en: Record<MsgKey, Msg> = {
   "problem.consoleLost": "Lost connection to the Airhand controller service",
   "problem.clipboardBlocked":
     "The browser didn't allow reading the clipboard. Allow clipboard access in the site settings (address bar)",
+
+  "directory.title": "Find computers & stations",
+  "directory.hint": "Search online hosts by local IP, hostname, signed-in user, RDS station or control code for unattended access",
+  "directory.queryPlaceholder": "Local IP, hostname, user, station or control code (leave empty to list all)…",
+  "directory.passwordPlaceholder": "Server unattended password",
+  "directory.preconfigured": "Unattended password preconfigured",
+  "directory.search": "Search",
+  "directory.searching": "Searching…",
+  "directory.refresh": "Refresh list",
+  "directory.connect": "Connect",
+  "directory.terminal": "Open remote terminal",
+  "directory.empty": "No matching online computers or stations found",
+  "directory.prompt": "Enter the unattended password and click Search to browse online computers and Windows Server stations",
+  "directory.session": "Session #{id}",
+  "directory.activeSessions": "{n} active",
+  "directory.disabled": "The relay server has no unattended password configured (AIRHAND_UNATTENDED_PASSWORD), so unattended access and host search are disabled",
 };
 
 export default en;

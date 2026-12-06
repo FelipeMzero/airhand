@@ -109,6 +109,9 @@ pub struct ServerHello {
     /// 单次粘贴经中转的字节上限（见 [`crate::files`]）。`None` 不限，`Some(0)` 只允许直连。
     #[n(1)]
     pub file_limit: Option<u64>,
+    /// 服务器是否配置了无人值守访问密码（用于目录搜索和免配对码连接）。false 时不写进线上的数组
+    #[cbor(n(2), skip_if = "crate::session::is_false")]
+    pub unattended_enabled: bool,
 }
 
 impl ServerHello {
@@ -116,8 +119,71 @@ impl ServerHello {
         Self {
             version: SIGNAL_VERSION,
             file_limit,
+            unattended_enabled: false,
         }
     }
+
+    pub const fn with_unattended(file_limit: Option<u64>, unattended_enabled: bool) -> Self {
+        Self {
+            version: SIGNAL_VERSION,
+            file_limit,
+            unattended_enabled,
+        }
+    }
+}
+
+/// 被控端的目录元数据：局域网 IP、Windows Server 会话 / 工作站与当前登录用户。
+#[derive(Encode, Decode, Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cbor(map)]
+pub struct HostMeta {
+    /// 本机局域网 IP 地址列表（IPv4 优先）
+    #[n(0)]
+    #[serde(default)]
+    pub local_ips: Vec<String>,
+    /// Windows 会话编号（例如控制台 1、RDS/RDP 会话 2、3…）
+    #[n(1)]
+    #[serde(default)]
+    pub session_id: Option<u32>,
+    /// 工作站 / 会话名称（例如 "Console"、"RDP-Tcp#1"）
+    #[n(2)]
+    #[serde(default)]
+    pub station: String,
+    /// 当前会话登录的用户名（例如 "EMCNET\\joao"）
+    #[n(3)]
+    #[serde(default)]
+    pub username: String,
+}
+
+/// 服务器返回的在线被控端目录项（按 IP / 主机名 / 用户 / 工作站搜索的结果）。
+#[derive(Encode, Decode, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cbor(map)]
+pub struct HostDirectoryEntry {
+    #[n(0)]
+    pub code: u32,
+    #[n(1)]
+    pub name: String,
+    #[n(2)]
+    pub os: String,
+    #[n(3)]
+    #[serde(default)]
+    pub local_ips: Vec<String>,
+    #[n(4)]
+    #[serde(default)]
+    pub session_id: Option<u32>,
+    #[n(5)]
+    #[serde(default)]
+    pub station: String,
+    #[n(6)]
+    #[serde(default)]
+    pub username: String,
+    #[n(7)]
+    #[serde(default)]
+    pub peer_ip: String,
+    #[n(8)]
+    #[serde(default)]
+    pub sessions: u32,
 }
 
 // ───────────────────────────── 之后的消息 ─────────────────────────────
@@ -139,11 +205,14 @@ pub enum ClientMsg {
         keep: bool,
         #[n(2)]
         rekey: bool,
+        #[n(3)]
+        meta: Option<HostMeta>,
     },
     /// 控制端请求连接某个控制码对应的被控端。
     ///
     /// `resume`：之前连上这个控制码时得到的重连凭证（见模块说明的"重连凭证"），第一次连接时为 `None`。
     /// `init`：端到端握手的第一条消息（见模块说明的"发起会话"），最多 [`crate::handshake::MAX_MSG`] 字节
+    /// `unattended_password`：可选的服务器无人值守访问密码，由服务器核验后告知被控端放行
     #[n(2)]
     Connect {
         #[n(0)]
@@ -154,6 +223,8 @@ pub enum ClientMsg {
         resume: Option<ResumeToken>,
         #[cbor(n(3), with = "minicbor::bytes")]
         init: Vec<u8>,
+        #[n(4)]
+        unattended_password: Option<String>,
     },
     /// 被控端放弃当前的控制码（托盘"更换控制码"）：服务器作废它，谁的密钥都不再认（包括这台被控端的），
     /// 7 天（服务器的 `RETIRED_HOLD`）之内也不分给别人。之后被控端断开连接、不带 `reclaim` 重新注册。
@@ -167,6 +238,22 @@ pub enum ClientMsg {
     Rekey {
         #[cbor(n(0), with = "minicbor::bytes")]
         secret: [u8; 16],
+    },
+    /// 控制端按局域网 IP、主机名、用户名、工作站或控制码搜索在线被控端（需要服务器无人值守密码）
+    #[n(5)]
+    SearchHosts {
+        #[n(0)]
+        req_id: u32,
+        #[n(1)]
+        query: String,
+        #[n(2)]
+        unattended_password: Option<String>,
+    },
+    /// 被控端更新目录元数据（例如局域网 IP 变化或 Windows 会话切换了登录用户）
+    #[n(6)]
+    UpdateMeta {
+        #[n(0)]
+        meta: HostMeta,
     },
 }
 
@@ -215,6 +302,9 @@ pub enum ServerMsg {
         observed: SocketAddr,
         #[cbor(n(3), with = "minicbor::bytes")]
         init: Vec<u8>,
+        /// 服务器已核验控制端提供的无人值守访问密码
+        #[cbor(n(4), skip_if = "crate::session::is_false")]
+        unattended: bool,
     },
     /// 通知控制端：它在等的被控端（收到过 [`ConnectError::Offline`]）重新上线了，可以重连
     ///（凭证仍然有效的话就连上了，否则回答 [`ConnectError::Revoked`]）。
@@ -229,6 +319,16 @@ pub enum ServerMsg {
     Rekeyed {
         #[cbor(n(0), with = "minicbor::bytes")]
         secret: [u8; 16],
+    },
+    /// 对 [`ClientMsg::SearchHosts`] 的回答
+    #[n(6)]
+    SearchResult {
+        #[n(0)]
+        req_id: u32,
+        #[n(1)]
+        hosts: Vec<HostDirectoryEntry>,
+        #[n(2)]
+        error: Option<ConnectError>,
     },
 }
 
@@ -297,6 +397,10 @@ open_enum! {
         /// 重连凭证作废了（被控端的用户断开过所有控制端、控制码换了主人），或者不是这台服务器为这个控制码发的
         ///（只回答带凭证的请求，见模块说明）
         Revoked = 4 => "revoked",
+        /// 无人值守访问密码错误
+        InvalidUnattendedPassword = 5 => "invalidUnattendedPassword",
+        /// 服务器未启用无人值守访问密码
+        UnattendedDisabled = 6 => "unattendedDisabled",
     }
 }
 

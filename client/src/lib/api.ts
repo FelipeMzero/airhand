@@ -87,6 +87,8 @@ export type Problem =
   | { kind: "codeNotFound" }
   | { kind: "rateLimited" }
   | { kind: "hostBusy" }
+  | { kind: "invalidUnattendedPassword" }
+  | { kind: "unattendedDisabled" }
   | { kind: "serverTimeout" }
   /** 重连时对方不在线（服务器确认过是之前连上的那台）：对方重新上线时会收到 onHostOnline */
   | { kind: "hostOffline" }
@@ -146,6 +148,23 @@ export interface AppInfo {
   lang: Lang;
   /** 配置文件（也保存着"我的设备"）的路径；网页版没有 */
   configPath?: string | null;
+  /** Servidor de retransmissão possui senha de acesso não supervisionado configurada */
+  unattendedEnabled?: boolean;
+  /** Console web já possui senha não supervisionada pré-configurada via AIRHAND_UNATTENDED_PASSWORD */
+  unattendedPreconfigured?: boolean;
+}
+
+/** Computador ou estação online retornada pela busca por IP local / hostname / usuário */
+export interface HostDirectoryEntry {
+  code: number;
+  name: string;
+  os: string;
+  localIps: string[];
+  sessionId: number | null;
+  station: string;
+  username: string;
+  peerIp: string;
+  sessions: number;
 }
 
 /** 中转服务器的设置（桌面版，与 Rust 的 config::ServerConfig 对应） */
@@ -357,6 +376,8 @@ export interface ConnectOptions {
   privacy?: boolean;
   /** 终端会话（见 terminal.ts）：对方不传画面和声音，只开终端；不带是桌面会话 */
   terminal?: boolean;
+  /** Senha de acesso não supervisionado configurada no servidor */
+  unattendedPassword?: string | null;
 }
 
 /** 终端的大小（字符数，airhand_proto::terminal::TermSize） */
@@ -613,6 +634,8 @@ export interface Backend {
   ): Promise<SessionInfo>;
   /** 在等的被控端（connect 返回过 hostOffline）重新上线了，参数是控制码（数字）。返回取消订阅的函数 */
   onHostOnline(cb: (code: number) => void): () => void;
+  /** Busca computadores e estações online por IP local, hostname, usuário, estação ou código */
+  searchHosts(query: string, unattendedPassword?: string | null): Promise<HostDirectoryEntry[]>;
   /** 对会话的操作（画面的确认由 Worker 在收到画面时自己发） */
   command(c: Command): Promise<void>;
   /** 读取本机剪贴板文本（用于"作为按键输入"） */

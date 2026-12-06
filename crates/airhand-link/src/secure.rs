@@ -753,6 +753,10 @@ pub trait Gate: Send + Sync + 'static {
     fn terminal(&self) -> bool {
         false
     }
+    /// 是否允许通过服务器核验的无人值守访问密码免配对码进入（仍执行完整端到端加密握手）。默认不允许
+    fn unattended_allowed(&self) -> bool {
+        false
+    }
 }
 
 /// 被控端为什么让这个控制端进来
@@ -762,6 +766,8 @@ pub enum Admission {
     Paired,
     /// 配对过的
     Known,
+    /// 通过服务器配置的无人值守访问密码授权
+    Unattended,
 }
 
 /// 被控端握手的结果。控制端还没确认（见 `airhand_proto::handshake` 的"确认"）：`opener` 解开的第一帧必须是
@@ -780,6 +786,8 @@ pub struct ResponderParams<'a> {
     /// 本机的控制码（配对时算进 SPAKE2 的密码）
     pub code: u32,
     pub gate: &'a dyn Gate,
+    /// 服务器已核验控制端提供的无人值守访问密码
+    pub unattended: bool,
 }
 
 /// 被控端：回答控制端的握手（`init` 是 `ServerMsg::Incoming::init`，见 `airhand_proto::handshake`）。
@@ -908,6 +916,8 @@ where
         Some(Admission::Paired)
     } else if p.gate.is_known(&secured.peer) {
         Some(Admission::Known)
+    } else if p.unattended && p.gate.unattended_allowed() {
+        Some(Admission::Unattended)
     } else {
         None
     };
@@ -1082,6 +1092,7 @@ mod tests {
         ResponderParams {
             code: 123_456,
             gate,
+            unattended: false,
         }
     }
 

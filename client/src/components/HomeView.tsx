@@ -6,8 +6,8 @@
 // * 下面"我的设备"：连接过的设备（保存在 config.toml 里），点一下就连。
 //
 // 输入的内容放在 store 里（Draft），切到别的标签再回来时还在。网页版没有本机，只有连接和我的设备。
-import { useEffect, useRef, useState } from "react";
-import { api, type HostState, type SavedDevice } from "../lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, toProblem, type HostDirectoryEntry, type HostState, type Problem, type SavedDevice } from "../lib/api";
 import {
   cancelConnect,
   fmtCode,
@@ -53,6 +53,7 @@ export function HomeView() {
           {showHost && <ThisDevice host={host} />}
           <ConnectCard />
         </div>
+        <HostDirectory />
         <MyDevices />
       </div>
     </div>
@@ -532,6 +533,229 @@ function ConnectCard() {
           </button>
         )}
       </div>
+    </section>
+  );
+}
+
+// ───────────────────────── Diretório / Acesso não supervisionado ─────────────────────────
+
+/** Busca de computadores e estações online por IP local, hostname, usuário, estação RDS ou código. */
+function HostDirectory() {
+  const t = useT();
+  const app = useStore((s) => s.app);
+  const server = useStore((s) => s.server);
+  const sessions = useStore((s) => s.sessions);
+  const busy = useStore((s) => s.draft.busy);
+  const preset = useStore((s) => s.draft.preset);
+  const decoders = useStore((s) => s.decoders);
+  const unattendedPassword = useStore((s) => s.unattendedPassword);
+
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<HostDirectoryEntry[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<Problem | null>(null);
+  const autoLoaded = useRef(false);
+
+  const online = server.state === "connected";
+  const preconfigured = !!app?.unattendedPreconfigured;
+  const serverDisabled = app?.unattendedEnabled === false;
+  const canSearch = online && !loading && !serverDisabled && (preconfigured || unattendedPassword.trim().length > 0);
+
+  const runSearch = useCallback(
+    async (q: string, pw: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const list = await api.searchHosts(q, pw.trim() || null);
+        setResults(list);
+      } catch (e) {
+        setError(toProblem(e));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
+
+  // Carrega a lista automaticamente quando já houver senha pré-configurada (console web) ou em sessão.
+  useEffect(() => {
+    if (!online || serverDisabled || autoLoaded.current) return;
+    if (preconfigured || unattendedPassword.trim().length > 0) {
+      autoLoaded.current = true;
+      void runSearch("", unattendedPassword);
+    }
+  }, [online, serverDisabled, preconfigured, unattendedPassword, runSearch]);
+
+  const openMap = new Map(sessions.filter(isDesktop).map((s) => [s.code, s]));
+  const connectDisabled = busy || !online;
+  const codec = bestCodec(decoders);
+
+  const connectEntry = (entry: HostDirectoryEntry) => {
+    const codeStr = String(entry.code).padStart(6, "0");
+    void openSession(codeStr, presetSettings(preset, codec), {
+      unattendedPassword: unattendedPassword.trim() || null,
+    });
+  };
+
+  const terminalEntry = (entry: HostDirectoryEntry) => {
+    const codeStr = String(entry.code).padStart(6, "0");
+    void openTerminal(codeStr, {
+      unattendedPassword: unattendedPassword.trim() || null,
+    });
+  };
+
+  return (
+    <section className="card directory-card" aria-labelledby="directory-title">
+      <div className="section-head directory-head">
+        <div className="directory-heading">
+          <h2 id="directory-title" className="section-title">
+            {t("directory.title")}
+            {results !== null && <span className="count">{results.length}</span>}
+          </h2>
+          <span className="section-hint">{t("directory.hint")}</span>
+        </div>
+        {preconfigured && (
+          <span className="status-pill good">
+            <span className="dot" />
+            {t("directory.preconfigured")}
+          </span>
+        )}
+      </div>
+
+      {serverDisabled ? (
+        <div className="alert" role="status">
+          <IconInfo size={16} />
+          <span className="alert-text">{t("directory.disabled")}</span>
+        </div>
+      ) : (
+        <>
+          <form
+            className="directory-bar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (canSearch) void runSearch(query, unattendedPassword);
+            }}
+          >
+            <label className="search directory-query">
+              <IconSearch size={15} />
+              <input
+                value={query}
+                placeholder={t("directory.queryPlaceholder")}
+                aria-label={t("directory.queryPlaceholder")}
+                disabled={!online}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+            {!preconfigured && (
+              <label className="search directory-pw">
+                <IconKey size={15} />
+                <input
+                  type="password"
+                  value={unattendedPassword}
+                  placeholder={t("directory.passwordPlaceholder")}
+                  aria-label={t("directory.passwordPlaceholder")}
+                  autoComplete="off"
+                  disabled={!online}
+                  onChange={(e) => store.setUnattendedPassword(e.target.value)}
+                />
+              </label>
+            )}
+            <button type="submit" className="primary-btn directory-btn" disabled={!canSearch}>
+              {loading ? <span className="spinner tiny" /> : <IconSearch size={14} />}
+              <span>{loading ? t("directory.searching") : t("directory.search")}</span>
+            </button>
+            {results !== null && (
+              <button
+                type="button"
+                className="icon-btn"
+                title={t("directory.refresh")}
+                aria-label={t("directory.refresh")}
+                disabled={!canSearch}
+                onClick={() => void runSearch(query, unattendedPassword)}
+              >
+                <IconRefresh size={15} />
+              </button>
+            )}
+          </form>
+
+          {error && (
+            <div className="alert bad" role="alert">
+              <IconWarn size={16} />
+              <span className="alert-text">{problemText(error)}</span>
+            </div>
+          )}
+
+          {results === null ? (
+            !error && <p className="devices-empty">{t("directory.prompt")}</p>
+          ) : results.length === 0 ? (
+            <p className="devices-empty">{t("directory.empty")}</p>
+          ) : (
+            <div className="directory-grid">
+              {results.map((entry) => {
+                const codeStr = String(entry.code).padStart(6, "0");
+                const openSess = openMap.get(codeStr);
+                const off = connectDisabled && !openSess;
+                const ipText = entry.localIps.length > 0 ? entry.localIps.join(", ") : entry.peerIp;
+                const stationLabel = entry.station
+                  ? entry.sessionId !== null
+                    ? `${entry.station} · #${entry.sessionId}`
+                    : entry.station
+                  : entry.sessionId !== null
+                    ? t("directory.session", { id: entry.sessionId })
+                    : null;
+                return (
+                  <div key={entry.code} className={`directory-item ${openSess ? "open" : ""}`}>
+                    <div className="directory-main">
+                      <span className={`avatar ${openSess ? `on ${openSess.state}` : "on live"}`}>
+                        {(entry.name || "?").slice(0, 1).toUpperCase()}
+                      </span>
+                      <div className="directory-meta">
+                        <div className="directory-title-row">
+                          <span className="device-name" title={entry.name}>
+                            {entry.name || fmtCode(codeStr)}
+                          </span>
+                          {stationLabel && <span className="badge">{stationLabel}</span>}
+                          {entry.sessions > 0 && (
+                            <span className="badge">{t("directory.activeSessions", { n: entry.sessions })}</span>
+                          )}
+                        </div>
+                        <div className="directory-sub">
+                          {entry.username && <span className="directory-user">{entry.username}</span>}
+                          {entry.username && entry.os && <span>·</span>}
+                          {entry.os && <span className="ellipsis">{entry.os}</span>}
+                        </div>
+                        <div className="directory-sub">
+                          {ipText && <span className="directory-ip" title={ipText}>{ipText}</span>}
+                          {ipText && <span>·</span>}
+                          <span className="device-code">{fmtCode(codeStr)}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="directory-actions">
+                      <button
+                        className="primary-btn small"
+                        disabled={off}
+                        onClick={() => connectEntry(entry)}
+                      >
+                        {openSess ? t("devices.open") : t("directory.connect")}
+                      </button>
+                      <button
+                        className="icon-btn"
+                        title={t("directory.terminal")}
+                        aria-label={t("directory.terminal")}
+                        disabled={connectDisabled}
+                        onClick={() => terminalEntry(entry)}
+                      >
+                        <IconTerminal size={14} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 }

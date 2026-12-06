@@ -37,7 +37,7 @@ use std::time::Duration;
 use airhand_proto::MAX_SIGNAL_MSG;
 use airhand_proto::Role;
 use airhand_proto::session::ByeReason;
-use airhand_proto::signal::{ClientMsg, Peer, Reclaim, ServerMsg};
+use airhand_proto::signal::{ClientMsg, HostMeta, Peer, Reclaim, ServerMsg};
 use anyhow::{Result, anyhow, bail};
 use quinn::Connection;
 use tokio::sync::{mpsc, watch};
@@ -117,6 +117,8 @@ pub struct Incoming {
     pub direct: Option<HostLink>,
     /// 一次粘贴经中转最多传多少（剪贴板里的文件，服务器在版本握手里说的，见 `airhand_proto::files`）：`None` 不限
     pub file_limit: Option<u64>,
+    /// 服务器已核验控制端提供的无人值守访问密码
+    pub unattended: bool,
 }
 
 /// 被控端服务：一直连着服务器，直到 future 被丢掉（丢掉时依次释放会话、QUIC 连接）。
@@ -130,7 +132,24 @@ pub async fn run<E, S, F>(
     reclaim: Option<Reclaim>,
     events: Arc<E>,
     session: S,
+    cmds: mpsc::UnboundedReceiver<HostCmd>,
+) where
+    E: HostEvents,
+    S: Fn(Incoming) -> F + Send + Sync + 'static,
+    F: Future<Output = ()> + Send + 'static,
+{
+    run_with_meta(link, keep, reclaim, events, session, cmds, None).await
+}
+
+/// 与 [`run`] 相同，额外支持动态目录元数据更新（例如 Windows Server 会话用户或局域网 IP 变化时实时通知服务器）。
+pub async fn run_with_meta<E, S, F>(
+    link: Arc<LinkConfig>,
+    keep: bool,
+    reclaim: Option<Reclaim>,
+    events: Arc<E>,
+    session: S,
     mut cmds: mpsc::UnboundedReceiver<HostCmd>,
+    mut meta_rx: Option<watch::Receiver<HostMeta>>,
 ) where
     E: HostEvents,
     S: Fn(Incoming) -> F + Send + Sync + 'static,
@@ -147,7 +166,16 @@ pub async fn run<E, S, F>(
     };
     loop {
         reconnect.begin();
-        let result = connect_once(&link, keep, &mut id, &*events, &session, &mut cmds).await;
+        let result = connect_once(
+            &link,
+            keep,
+            &mut id,
+            &*events,
+            &session,
+            &mut cmds,
+            meta_rx.as_mut(),
+        )
+        .await;
         events.offline();
         reconnect.end("host", result).await;
     }
@@ -170,17 +198,33 @@ async fn connect_once<E, S, F>(
     events: &E,
     session: &S,
     cmds: &mut mpsc::UnboundedReceiver<HostCmd>,
+    mut meta_rx: Option<&mut watch::Receiver<HostMeta>>,
 ) -> Result<()>
 where
     E: HostEvents,
     S: Fn(Incoming) -> F,
     F: Future<Output = ()> + Send + 'static,
 {
+    let mut meta = meta_rx
+        .as_deref()
+        .map(|rx| rx.borrow().clone())
+        .unwrap_or_else(|| link.host_meta.clone());
+    if meta.local_ips.is_empty() {
+        meta.local_ips = tokio::task::spawn_blocking(crate::direct::local_ips)
+            .await
+            .unwrap_or_default();
+    }
+    let meta_opt = (!meta.local_ips.is_empty()
+        || meta.session_id.is_some()
+        || !meta.station.is_empty()
+        || !meta.username.is_empty())
+    .then_some(meta);
     // 注册紧跟着版本握手发出去，不等服务器回答 Hello（省一个往返）
     let register = ClientMsg::Register {
         reclaim: id.reclaim,
         keep,
         rekey: id.rekey && id.reclaim.is_some(),
+        meta: meta_opt,
     };
     let mut sig = net::connect_signal(link, Role::Host, Some(&register)).await?;
     let reclaim = &mut id.reclaim;
@@ -246,8 +290,8 @@ where
     loop {
         tokio::select! {
             msg = rx.recv() => match msg {
-                Some(ServerMsg::Incoming { session_id, peer, observed, init }) => {
-                    info!(session_id, name = %peer.name, ip = %peer.ip, "controller wants to connect");
+                Some(ServerMsg::Incoming { session_id, peer, observed, init, unattended }) => {
+                    info!(session_id, name = %peer.name, ip = %peer.ip, unattended, "controller wants to connect");
                     let run = session(Incoming {
                         conn: sig.conn.clone(),
                         router: router.clone(),
@@ -261,6 +305,7 @@ where
                             observed,
                         }),
                         file_limit: sig.file_limit,
+                        unattended,
                     });
                     sessions.spawn(async move {
                         run.await;
@@ -324,6 +369,22 @@ where
                     events.released().await;
                     sig.conn.close(quinn::VarInt::from_u32(0), b"new code");
                     return Ok(());
+                }
+            }
+            Ok(()) = async {
+                match meta_rx.as_mut() {
+                    Some(rx) => rx.changed().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let Some(rx) = meta_rx.as_ref() {
+                    let mut next = rx.borrow().clone();
+                    if next.local_ips.is_empty() {
+                        next.local_ips = tokio::task::spawn_blocking(crate::direct::local_ips)
+                            .await
+                            .unwrap_or_default();
+                    }
+                    write_msg(&mut sig.send, &ClientMsg::UpdateMeta { meta: next }).await?;
                 }
             }
             reason = sig.conn.closed() => bail!(reason),

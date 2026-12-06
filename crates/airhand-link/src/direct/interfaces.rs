@@ -7,6 +7,43 @@ use airhand_proto::session::MAX_DIRECT_ADDRS;
 use if_addrs::Interface;
 use tracing::debug;
 
+/// 枚举本机活动网卡的可用局域网 IP 地址（非环回、非链路本地 IPv6，普通网卡优先于点对点隧道，IPv4 优先）。
+pub fn local_ips() -> Vec<String> {
+    let Ok(interfaces) = if_addrs::get_if_addrs() else {
+        return Vec::new();
+    };
+    collect_local_ips(&interfaces)
+}
+
+fn collect_local_ips(interfaces: &[Interface]) -> Vec<String> {
+    let mut ranked: Vec<(bool, bool, String, std::net::IpAddr)> = Vec::new();
+    for iface in interfaces.iter().filter(|i| i.is_oper_up()) {
+        let ip = iface.ip().to_canonical();
+        if ip.is_loopback() || !super::usable_ip(ip) {
+            continue;
+        }
+        // 排除 169.254.x.x (APIPA)
+        if let std::net::IpAddr::V4(v4) = ip
+            && v4.is_link_local()
+        {
+            continue;
+        }
+        ranked.push((ip.is_ipv6(), iface.is_p2p(), iface.name.clone(), ip));
+    }
+    ranked.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3)));
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (_, _, _, ip) in ranked {
+        if seen.insert(ip) {
+            out.push(ip.to_string());
+            if out.len() >= 8 {
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// 系统枚举可能阻塞。枚举失败时照样发中转观察到的地址和路由选出的地址。
 pub(super) async fn add(out: &mut Vec<SocketAddr>, local: SocketAddr, round: u32) {
     let interfaces = tokio::task::spawn_blocking(if_addrs::get_if_addrs)

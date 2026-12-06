@@ -48,6 +48,10 @@ pub enum Problem {
     ServerTimeout,
     /// 对方暂时不在线（重连时才会遇到：服务器确认过是之前连上的那台），对方重新上线后自动重连
     HostOffline,
+    /// 服务器无人值守访问密码错误
+    InvalidUnattendedPassword,
+    /// 服务器未配置无人值守访问密码
+    UnattendedDisabled,
 
     // ── 端到端握手（见 airhand_proto::handshake）──
     /// 对方的身份（端到端加密的公钥）和之前记下的不一样：对方重装过、换了身份，或者有人在中间冒充它。
@@ -122,6 +126,8 @@ impl Problem {
                 | Problem::PairingUnavailable
                 | Problem::PeerIncompatible { .. }
                 | Problem::TerminalUnavailable
+                | Problem::InvalidUnattendedPassword
+                | Problem::UnattendedDisabled
         )
     }
 }
@@ -149,6 +155,10 @@ impl fmt::Display for Problem {
             Problem::HostBusy => f.write_str("the host has reached its session limit"),
             Problem::ServerTimeout => f.write_str("the server didn't answer in time"),
             Problem::HostOffline => f.write_str("the host is offline, waiting for it to come back"),
+            Problem::InvalidUnattendedPassword => f.write_str("wrong unattended access password"),
+            Problem::UnattendedDisabled => {
+                f.write_str("unattended access password is not configured on the server")
+            }
             Problem::HostKeyChanged => f.write_str(
                 "the host's identity changed (it was reinstalled, or someone is impersonating it)",
             ),
@@ -186,6 +196,8 @@ impl From<ConnectError> for Problem {
             ConnectError::Busy => Problem::HostBusy,
             ConnectError::Offline => Problem::HostOffline,
             ConnectError::Revoked => Problem::Kicked,
+            ConnectError::InvalidUnattendedPassword => Problem::InvalidUnattendedPassword,
+            ConnectError::UnattendedDisabled => Problem::UnattendedDisabled,
             // 服务器的版本更新，拒绝的原因这边不认识
             ConnectError::Unknown(n) => {
                 Problem::failed(format!("the server refused the connection (reason {n})"))

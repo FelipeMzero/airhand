@@ -545,6 +545,8 @@ export default {
   "problem.codeNotFound": "控制码不存在或对方不在线",
   "problem.rateLimited": "尝试过于频繁，请稍后再试",
   "problem.hostBusy": "对方当前会话数已满",
+  "problem.invalidUnattendedPassword": "免值守访问密码不正确，请核对服务器配置的密码",
+  "problem.unattendedDisabled": "服务器或目标电脑未启用免值守访问",
   "problem.serverTimeout": "服务器响应超时",
   "problem.hostOffline": "对方已离线",
   // 端到端加密（见 Rust 的 airhand_proto::handshake）
@@ -568,4 +570,21 @@ export default {
   "problem.failed": "出错了：{detail}",
   "problem.consoleLost": "与 Airhand 控制端服务的连接断开了",
   "problem.clipboardBlocked": "浏览器不允许读取剪贴板，请在地址栏的网站设置里允许访问剪贴板",
+
+  // 在线电脑与 Windows Server 工作站搜索（免值守访问）
+  "directory.title": "搜索在线电脑与工作站",
+  "directory.hint": "按局域网 IP、主机名、登录用户、RDS 工作站或控制码查找并免配对连接",
+  "directory.queryPlaceholder": "输入局域网 IP、主机名、用户、工作站或控制码（留空列出全部）…",
+  "directory.passwordPlaceholder": "服务器免值守密码",
+  "directory.preconfigured": "控制台已预设免值守密码",
+  "directory.search": "搜索",
+  "directory.searching": "搜索中…",
+  "directory.refresh": "刷新列表",
+  "directory.connect": "连接",
+  "directory.terminal": "打开远程终端",
+  "directory.empty": "没有找到匹配的在线电脑或工作站",
+  "directory.prompt": "输入免值守密码后点击“搜索”即可查看在线电脑与 Windows Server 各会话工作站",
+  "directory.session": "会话 #{id}",
+  "directory.activeSessions": "{n} 个连接中",
+  "directory.disabled": "中转服务器未配置免值守密码（AIRHAND_UNATTENDED_PASSWORD），无法使用免值守访问和目录搜索",
 } satisfies Record<string, Msg>;

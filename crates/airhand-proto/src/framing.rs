@@ -353,12 +353,14 @@ mod tests {
                 code: 123_456,
                 resume: Some(token),
                 init: vec![1, 2, 3],
+                unattended_password: Some("segredo".into()),
             },
             ClientMsg::Connect {
                 req_id: 5,
                 code: 654_321,
                 resume: None,
                 init: vec![],
+                unattended_password: None,
             },
             ClientMsg::Rekey { secret: [6; 16] },
             ClientMsg::Release,
@@ -366,6 +368,25 @@ mod tests {
                 reclaim: Some(reclaim),
                 keep: false,
                 rekey: true,
+                meta: Some(HostMeta {
+                    local_ips: vec!["10.172.2.50".into()],
+                    session_id: Some(2),
+                    station: "RDP-Tcp#1".into(),
+                    username: "EMCNET\\joao".into(),
+                }),
+            },
+            ClientMsg::SearchHosts {
+                req_id: 11,
+                query: "10.172".into(),
+                unattended_password: Some("segredo".into()),
+            },
+            ClientMsg::UpdateMeta {
+                meta: HostMeta {
+                    local_ips: vec!["10.172.2.50".into()],
+                    session_id: Some(1),
+                    station: "Console".into(),
+                    username: "maria".into(),
+                },
             },
         ];
         for m in client {
@@ -397,18 +418,35 @@ mod tests {
                 peer: peer("10.0.0.7"),
                 observed: "10.0.0.8:4433".parse().unwrap(),
                 init: vec![7; 40],
+                unattended: true,
             },
             ServerMsg::Incoming {
                 session_id: 9,
                 peer: peer("2001:db8::1"),
                 observed: "[2001:db8::2]:4433".parse().unwrap(),
                 init: vec![],
+                unattended: false,
             },
             ServerMsg::HostOnline { code: 123_456 },
             ServerMsg::Rekeyed { secret: [3; 16] },
             ServerMsg::Registered {
                 code: 123_456,
                 secret: [4; 16],
+            },
+            ServerMsg::SearchResult {
+                req_id: 11,
+                hosts: vec![HostDirectoryEntry {
+                    code: 123_456,
+                    name: "SRV-TS01".into(),
+                    os: "Windows Server 2022".into(),
+                    local_ips: vec!["10.172.2.50".into()],
+                    session_id: Some(2),
+                    station: "RDP-Tcp#1".into(),
+                    username: "EMCNET\\joao".into(),
+                    peer_ip: "10.172.2.50".into(),
+                    sessions: 1,
+                }],
+                error: None,
             },
         ] {
             let wire = encode(&m);
@@ -610,12 +648,14 @@ mod tests {
                 }),
                 keep: true,
                 rekey: false,
+                meta: None,
             },
             ClientMsg::Connect {
                 req_id: 4,
                 code: 123_456,
                 resume: Some([7; 16]),
                 init: vec![9; 20],
+                unattended_password: None,
             },
             ClientMsg::Rekey { secret: [5; 16] },
             ClientMsg::Release,

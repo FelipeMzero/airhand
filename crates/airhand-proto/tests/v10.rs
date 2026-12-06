@@ -33,6 +33,7 @@ fn signal_and_handshake_layout() {
             reclaim: None,
             keep: true,
             rekey: false,
+            meta: None,
         },
         "820183f6f5f4",
     );
@@ -42,6 +43,7 @@ fn signal_and_handshake_layout() {
             code: 123456,
             resume: None,
             init: vec![1, 2],
+            unattended_password: None,
         },
         "820284071a0001e240f6420102",
     );

@@ -162,6 +162,10 @@ async fn main() -> Result<()> {
         }
         _ => Some(broker::Config::DEFAULT_FILE_LIMIT),
     };
+    let unattended_password = std::env::var("AIRHAND_UNATTENDED_PASSWORD")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
 
     let cert = tls::load_or_generate(&cert_path, &key_path, &names)?;
     info!("Certificate SHA-256 fingerprint: {}", cert.fingerprint);
@@ -190,6 +194,12 @@ async fn main() -> Result<()> {
         ),
     }
 
+    if unattended_password.is_some() {
+        info!("unattended access & host directory search: enabled (AIRHAND_UNATTENDED_PASSWORD set)");
+    } else {
+        info!("unattended access & host directory search: disabled (set AIRHAND_UNATTENDED_PASSWORD to enable)");
+    }
+
     let broker = broker::Broker::new(broker::Config {
         max_sessions_per_host: max_sessions,
         db: Some(db_path),
@@ -197,6 +207,7 @@ async fn main() -> Result<()> {
         new_codes_per_ip,
         connects_per_minute,
         file_limit,
+        unattended_password,
     })?;
     tokio::spawn(broker.clone().janitor());
     {

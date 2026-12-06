@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use airhand_link::ServerState;
 use airhand_link::files::LocalFs;
 use airhand_link::host::HostEvents;
-use airhand_proto::signal::Reclaim;
+use airhand_proto::signal::{HostMeta, Reclaim};
 
 use gate::DesktopGate;
 use tauri::async_runtime::JoinHandle;
@@ -160,21 +160,41 @@ pub(crate) fn missing_permission(e: &anyhow::Error) -> bool {
 /// 刚装好（还没有控制码）时每次都会领到一个新的，更换过控制码时又会把换掉的旧控制码取回来。
 /// 只在内存里：配置文件写不进去时，这次运行里也不会丢
 #[derive(Clone, Default)]
-pub struct HostCode(Arc<Mutex<Option<Option<Reclaim>>>>);
+pub struct HostCode {
+    value: Arc<Mutex<Option<Option<Reclaim>>>>,
+    /// Chave da estação/sessão (ex.: `Some("s2")` para sessões RDS no Windows Server; `None` usa `[code]`).
+    station: Option<String>,
+}
 
 impl HostCode {
+    /// Cria um controle de código dedicado a uma estação RDS específica (`[session_codes.<station>]`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn for_station(station: String) -> Self {
+        Self {
+            value: Arc::new(Mutex::new(None)),
+            station: Some(station),
+        }
+    }
+
     /// 现在的控制码，`None`：还没有（让服务器分配一个）。第一次用时从配置文件读。不在创建时读：
     /// Windows 安装版的托盘也有一份但用不到，它解不开服务保存的密钥
     fn current(&self) -> Option<Reclaim> {
-        *self.lock().get_or_insert_with(|| config::settings().code())
+        *self.lock().get_or_insert_with(|| match &self.station {
+            Some(station) => config::session_code(station),
+            None => config::settings().code(),
+        })
     }
 
     fn set(&self, code: Option<Reclaim>) {
         *self.lock() = Some(code);
     }
 
+    fn station(&self) -> Option<String> {
+        self.station.clone()
+    }
+
     fn lock(&self) -> MutexGuard<'_, Option<Option<Reclaim>>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.value.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -238,6 +258,26 @@ impl Drop for HostService {
     }
 }
 
+/// Coleta metadados atuais da estação/máquina (IPs locais, sessão WTS, estação, usuário).
+fn collect_host_meta() -> HostMeta {
+    #[cfg(windows)]
+    {
+        crate::winsvc::wts::current_session_meta()
+    }
+    #[cfg(not(windows))]
+    {
+        HostMeta {
+            local_ips: airhand_link::direct::local_ips(),
+            session_id: None,
+            station: String::new(),
+            username: std::env::var("USER")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default(),
+        }
+    }
+}
+
 async fn run(
     hub: StatusHub,
     gate: Arc<DesktopGate>,
@@ -251,6 +291,34 @@ async fn run(
         gate: gate.clone(),
         code: code.clone(),
     });
+    let initial_meta = tokio::task::spawn_blocking(collect_host_meta)
+        .await
+        .unwrap_or_default();
+    let (meta_tx, meta_rx) = tokio::sync::watch::channel(initial_meta);
+    struct AbortOnDrop(tokio::task::JoinHandle<()>);
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let _meta_guard = AbortOnDrop(tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            if let Ok(fresh) = tokio::task::spawn_blocking(collect_host_meta).await {
+                meta_tx.send_if_modified(|cur| {
+                    if *cur != fresh {
+                        *cur = fresh;
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
+        }
+    }));
     let mut links = config::watch_link();
     loop {
         let link = links.borrow_and_update().clone();
@@ -260,10 +328,11 @@ async fn run(
             // 换服务器时要把这一轮整个丢掉：命令经一个每轮新建的通道转过去
             let (tx, rx) = mpsc::unbounded_channel();
             let gate = gate.clone();
-            let host = airhand_link::host::run(
+            let host = airhand_link::host::run_with_meta(
                 link,
                 config::persistent(),
                 reclaim,
+                meta_rx.clone(),
                 events.clone(),
                 move |inc| {
                     let gate = gate.clone();
@@ -303,8 +372,12 @@ struct TrayStatus {
 }
 
 /// 保存控制码（找不到配置文件的位置时什么也不做）。写不进去只是下次启动时换一个控制码，不影响这次运行
-async fn save_code(code: Option<Reclaim>) {
-    let r = tokio::task::spawn_blocking(move || config::save_code(code)).await;
+async fn save_code(station: Option<String>, code: Option<Reclaim>) {
+    let r = tokio::task::spawn_blocking(move || match station {
+        Some(st) => config::save_session_code(&st, code),
+        None => config::save_code(code),
+    })
+    .await;
     if let Ok(Err(e)) = r {
         warn!("can't save the control code: {e:#}");
     }
@@ -323,14 +396,14 @@ impl HostEvents for TrayStatus {
         // 先记下来再保存：保存的时候被控端被停下（任务在这里被中止）也不丢
         self.code.set(Some(code));
         if changed {
-            save_code(Some(code)).await;
+            save_code(self.code.station(), Some(code)).await;
         }
         self.hub.send_modify(|s| s.host.code = Some(code.code));
     }
 
     async fn released(&self) {
         self.code.set(None);
-        save_code(None).await;
+        save_code(self.code.station(), None).await;
     }
 
     fn ended(&self, session_id: u64) {

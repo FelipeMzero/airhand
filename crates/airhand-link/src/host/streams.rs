@@ -363,6 +363,7 @@ impl HostStreams {
             ResponderParams {
                 code: inc.code,
                 gate,
+                unattended: inc.unattended,
             },
         )
         .await?;

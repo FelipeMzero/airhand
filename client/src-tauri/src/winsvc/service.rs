@@ -8,6 +8,7 @@
 //!
 //! 被控端监视服务进程，服务进程意外退出时它也退出，不会留下没人管的被控端。
 
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -21,7 +22,6 @@ use windows::Win32::Security::{
     TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY,
     TOKEN_DUPLICATE, TOKEN_QUERY, TokenPrimary, TokenSessionId,
 };
-use windows::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId;
 use windows::Win32::System::Services::{
     RegisterServiceCtrlHandlerExW, SERVICE_ACCEPT_SESSIONCHANGE, SERVICE_ACCEPT_SHUTDOWN,
     SERVICE_ACCEPT_STOP, SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SESSIONCHANGE,
@@ -182,7 +182,6 @@ struct Agent {
     process: Owned,
     /// 通知它退出的事件（被控端继承了这个句柄）
     stop: Owned,
-    session: u32,
     started: Instant,
 }
 
@@ -204,63 +203,109 @@ impl Agent {
     }
 }
 
-const NO_SESSION: u32 = 0xFFFF_FFFF;
+/// Per-session supervisor state (supports physical console + concurrent Windows Server RDS stations).
+struct SessionSlot {
+    agent: Option<Agent>,
+    backoff: Duration,
+    next_try: Instant,
+    missing_since: Option<Instant>,
+}
+
+impl SessionSlot {
+    fn new() -> Self {
+        Self {
+            agent: None,
+            backoff: Duration::from_secs(1),
+            next_try: Instant::now(),
+            missing_since: None,
+        }
+    }
+}
+
+/// Grace period before stopping an agent whose RDS session became inactive/disconnected.
+const MISSING_GRACE: Duration = Duration::from_secs(10);
+/// `WaitForMultipleObjects` limit (MAXIMUM_WAIT_OBJECTS = 64): reserve 2 slots for stop + session events.
+const MAX_WAIT_AGENTS: usize = 62;
 
 fn supervise(stop: &Owned, session_changed: &Owned) {
-    let mut agent: Option<Agent> = None;
-    let mut backoff = Duration::from_secs(1);
-    let mut next_try = Instant::now();
+    let mut slots: HashMap<u32, SessionSlot> = HashMap::new();
     loop {
-        // 0xFFFFFFFF：正在切换会话；会话 0 不能显示界面
-        let console = unsafe { WTSGetActiveConsoleSessionId() };
-        if let Some(a) = &agent {
-            if a.exited() {
+        let active_list = super::wts::active_sessions();
+        let active: HashSet<u32> = active_list.iter().copied().collect();
+        let now = Instant::now();
+
+        // 1. Check exited agents and prune sessions that are no longer active.
+        let mut to_remove = Vec::new();
+        for (&sid, slot) in &mut slots {
+            if let Some(a) = &slot.agent
+                && a.exited()
+            {
                 let ran = a.started.elapsed();
-                warn!(session = a.session, "the host exited after {:.0?}", ran);
+                warn!(session = sid, "the host exited after {:.0?}", ran);
                 if ran > Duration::from_secs(60) {
-                    backoff = Duration::from_secs(1);
+                    slot.backoff = Duration::from_secs(1);
                 }
-                next_try = Instant::now() + backoff;
-                backoff = (backoff * 2).min(Duration::from_secs(30));
-                agent = None;
-            } else if console != NO_SESSION && console != 0 && a.session != console {
-                info!(
-                    from = a.session,
-                    to = console,
-                    "the console session changed, moving the host"
-                );
-                if let Some(a) = agent.take() {
-                    a.stop();
+                slot.next_try = now + slot.backoff;
+                slot.backoff = (slot.backoff * 2).min(Duration::from_secs(30));
+                slot.agent = None;
+            }
+            if active.contains(&sid) {
+                slot.missing_since = None;
+            } else {
+                let since = *slot.missing_since.get_or_insert(now);
+                if slot.agent.is_none() || now.duration_since(since) >= MISSING_GRACE {
+                    to_remove.push(sid);
                 }
-                next_try = Instant::now();
             }
         }
-        if agent.is_none() && console != NO_SESSION && console != 0 && Instant::now() >= next_try {
-            match spawn_agent(console) {
-                Ok(a) => {
-                    info!(session = console, "host started");
-                    agent = Some(a);
-                }
-                Err(e) => {
-                    warn!(session = console, "can't start the host: {e:#}");
-                    next_try = Instant::now() + backoff;
-                    backoff = (backoff * 2).min(Duration::from_secs(30));
+        for sid in to_remove {
+            if let Some(mut slot) = slots.remove(&sid)
+                && let Some(a) = slot.agent.take()
+            {
+                info!(session = sid, "session is no longer active, stopping host");
+                a.stop();
+            }
+        }
+
+        // 2. Ensure every active interactive session (Console + active RDS stations) has an agent.
+        for sid in active_list {
+            let slot = slots.entry(sid).or_insert_with(SessionSlot::new);
+            if slot.agent.is_none() && now >= slot.next_try {
+                match spawn_agent(sid) {
+                    Ok(a) => {
+                        info!(session = sid, "host started");
+                        slot.agent = Some(a);
+                    }
+                    Err(e) => {
+                        warn!(session = sid, "can't start the host: {e:#}");
+                        slot.next_try = now + slot.backoff;
+                        slot.backoff = (slot.backoff * 2).min(Duration::from_secs(30));
+                    }
                 }
             }
         }
 
-        let mut handles = vec![stop.0, session_changed.0];
-        if let Some(a) = &agent {
-            handles.push(a.process.0);
+        let mut handles = Vec::with_capacity(2 + slots.len().min(MAX_WAIT_AGENTS));
+        handles.push(stop.0);
+        handles.push(session_changed.0);
+        for slot in slots.values() {
+            if handles.len() >= 2 + MAX_WAIT_AGENTS {
+                break;
+            }
+            if let Some(a) = &slot.agent {
+                handles.push(a.process.0);
+            }
         }
         let r = unsafe { WaitForMultipleObjects(&handles, false, 1000) };
         if r == WAIT_OBJECT_0 {
             break;
         }
     }
-    if let Some(a) = agent {
-        info!("stopping the host");
-        a.stop();
+    for (sid, mut slot) in slots {
+        if let Some(a) = slot.agent.take() {
+            info!(session = sid, "stopping the host");
+            a.stop();
+        }
     }
 }
 
@@ -310,8 +355,9 @@ fn spawn_agent(session: u32) -> Result<Agent> {
         let exe = std::env::current_exe()?;
         let dir = exe.parent().context("no parent directory")?.to_path_buf();
         let mut cmd: Vec<u16> = format!(
-            "\"{}\" --agent --stop-event {} --parent {}",
+            "\"{}\" --agent --session {} --stop-event {} --parent {}",
             exe.display(),
+            session,
             stop.0.0 as usize,
             GetCurrentProcessId()
         )
@@ -343,7 +389,6 @@ fn spawn_agent(session: u32) -> Result<Agent> {
         Ok(Agent {
             process: Owned(pi.hProcess),
             stop,
-            session,
             started: Instant::now(),
         })
     }

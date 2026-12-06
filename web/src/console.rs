@@ -74,6 +74,7 @@ async fn run(socket: WebSocket, app: Arc<App>, peer: SocketAddr) {
         report: None,
         clipboard: None,
         session: None,
+        unattended_password: app.unattended_password.clone(),
     };
     match console::serve(socket, setup).await {
         Ok(()) => info!(%peer, "console closed"),

@@ -96,12 +96,23 @@ interface State {
   localCursor: boolean;
   /** 原始大小显示、画面比窗口大时画面怎么跟着指针移动（所有会话通用，见 scroll-style.ts） */
   scrollStyle: ScrollStyle;
+  /** Senha de acesso não supervisionado mantida apenas na sessão atual */
+  unattendedPassword: string;
 }
 
 const MAX_RECENT = 8;
 const ENHANCE_KEY = "airhand.enhance";
 const LOCAL_CURSOR_KEY = "airhand.localCursor";
 const SCROLL_STYLE_KEY = "airhand.scrollStyle";
+const UNATTENDED_PW_KEY = "airhand.unattendedPassword";
+
+function loadUnattendedPassword(): string {
+  try {
+    return globalThis.sessionStorage?.getItem(UNATTENDED_PW_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
 
 /** 上次选的画面增强（读不到就是关） */
 export function loadEnhance(): EnhanceLevel {
@@ -172,6 +183,7 @@ let state: State = {
   enhance: loadEnhance(),
   localCursor: loadLocalCursor(),
   scrollStyle: loadScrollStyle(),
+  unattendedPassword: loadUnattendedPassword(),
 };
 
 const listeners = new Set<() => void>();
@@ -252,6 +264,15 @@ export const store = {
     for (const s of state.sessions) s.hostOnline(code);
   },
   setApp: (app: AppInfo) => set({ app }),
+  setUnattendedPassword: (unattendedPassword: string) => {
+    try {
+      if (unattendedPassword) globalThis.sessionStorage?.setItem(UNATTENDED_PW_KEY, unattendedPassword);
+      else globalThis.sessionStorage?.removeItem(UNATTENDED_PW_KEY);
+    } catch {
+      // sessionStorage pode não estar disponível
+    }
+    set({ unattendedPassword });
+  },
   setHost: (host: HostState) => set({ host }),
   setUpdate: (update: UpdateStatus) => set({ update }),
   setDecoders: (decoders: Codec[]) => set({ decoders }),

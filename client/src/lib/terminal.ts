@@ -36,6 +36,7 @@ const MAX_RETRIES = 30;
 /** 和桌面会话一样（session.ts）：服务器的明确回答、要用户决定的问题，不自动重试 */
 const GIVE_UP = new Set<Problem["kind"]>([
   "codeNotFound", "rateLimited", "invalidCode", "kicked",
+  "invalidUnattendedPassword", "unattendedDisabled",
   "hostKeyChanged", "pairingRequired", "pairingFailed", "pairingUnavailable", "peerIncompatible",
   "terminalUnavailable",
 ]);
@@ -145,6 +146,7 @@ export class TerminalSession {
   private retryTimer: number | undefined;
   private resume: ResumeToken | null = null;
   private pairing: string | null = null;
+  private unattendedPassword: string | null = null;
   private connectedOnce = false;
   private attemptAt = 0;
   private onlineAt = -1;
@@ -169,7 +171,12 @@ export class TerminalSession {
   private ackTimer: number | undefined;
   private openTimer: number | undefined;
 
-  constructor(code: string, saved?: Pick<SavedDevice, "resume" | "name" | "os" | "hostKey">, pairing?: string | null) {
+  constructor(
+    code: string,
+    saved?: Pick<SavedDevice, "resume" | "name" | "os" | "hostKey">,
+    pairing?: string | null,
+    unattendedPassword?: string | null,
+  ) {
     this.code = code;
     this.codeNum = Number(code.replace(/\D/g, ""));
     if (saved) {
@@ -179,6 +186,7 @@ export class TerminalSession {
       this.hostKey = saved.hostKey ?? null;
     }
     this.pairing = pairing ?? null;
+    this.unattendedPassword = unattendedPassword || null;
     this.element = document.createElement("div");
     this.element.className = "term-host";
     this.term = new Terminal({
@@ -239,6 +247,7 @@ export class TerminalSession {
           settings: { fps: 30, bitrateKbps: 4000, maxShort: 1080, adaptive: true, codec: "h264" },
           audio: false,
           terminal: true,
+          ...(this.unattendedPassword ? { unattendedPassword: this.unattendedPassword } : {}),
         },
         null,
         onEvent,

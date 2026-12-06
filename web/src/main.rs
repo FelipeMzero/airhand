@@ -113,10 +113,12 @@ async fn main() -> Result<()> {
         env("AIRHAND_WEB_CERT")
             .and_then(|c| Some(Path::new(&c).parent()?.join("controller-key.txt")))
     });
+    let unattended_password = env("AIRHAND_UNATTENDED_PASSWORD");
     let app = Arc::new(http::App {
         link: Arc::new(link),
         auth: password.map(auth::Auth::new),
         identity: identity::load(identity_file.as_deref()),
+        unattended_password,
     });
     let router = http::router(app.clone(), &root);
     let listener = tokio::net::TcpListener::bind(listen)

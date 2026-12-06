@@ -15,6 +15,7 @@ import type {
   ConnectOptions,
   FileEntry,
   FileError,
+  HostDirectoryEntry,
   Problem,
   ServerState,
   SessionEvent,
@@ -382,6 +383,13 @@ export class ConsoleLink {
   onHostOnline(cb: (code: number) => void): () => void {
     this.onlineListeners.add(cb);
     return () => void this.onlineListeners.delete(cb);
+  }
+
+  searchHosts(query: string, unattendedPassword?: string | null): Promise<HostDirectoryEntry[]> {
+    return this.call<HostDirectoryEntry[]>("searchHosts", {
+      query,
+      unattendedPassword: unattendedPassword || null,
+    });
   }
 
   view(canvas: HTMLCanvasElement, out: ViewOutput): MediaView {

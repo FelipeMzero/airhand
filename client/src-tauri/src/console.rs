@@ -126,6 +126,7 @@ async fn connection(tcp: TcpStream, gate: Arc<Gate>, app: AppHandle) {
         report: None,
         clipboard: Some(|| Box::new(clipboard::ClipSync::new())),
         session: session_guard(),
+        unattended_password: None,
     };
     let socket = ws
         .with(|m| future::ready(Ok::<_, tungstenite::Error>(to_tungstenite(m))))

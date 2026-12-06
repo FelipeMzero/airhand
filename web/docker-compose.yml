@@ -33,6 +33,9 @@ services:
       AIRHAND_NAME: ${AIRHAND_NAME:-Airhand Web}
       # 访问密码（浏览器弹出登录框，用户名随意）。留空则任何能访问这个端口的人都能使用控制台
       AIRHAND_WEB_PASSWORD: ${AIRHAND_WEB_PASSWORD:-}
+      # Senha de acesso não supervisionado configurada no airhand-server (opcional; quando definida,
+      # pré-autoriza busca de computadores/estações e acesso sem supervisão a partir do console web)
+      AIRHAND_UNATTENDED_PASSWORD: ${AIRHAND_UNATTENDED_PASSWORD:-}
       # 自动生成 HTTPS 证书时写入的域名 / IP（逗号分隔）
       AIRHAND_WEB_CERT_NAMES: ${AIRHAND_WEB_CERT_NAMES:-localhost}
       RUST_LOG: info

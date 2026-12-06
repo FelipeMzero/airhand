@@ -108,6 +108,7 @@ const NO_SERVER_RETRY_MS = 5_000;
  */
 const GIVE_UP = new Set<Problem["kind"]>([
   "codeNotFound", "rateLimited", "invalidCode", "kicked",
+  "invalidUnattendedPassword", "unattendedDisabled",
   "hostKeyChanged", "pairingRequired", "pairingFailed", "pairingUnavailable", "peerIncompatible",
 ]);
 /** 与服务器（网页版还有控制端服务）的连接断了：等重新连上再试，不计入重试次数 */
@@ -238,6 +239,8 @@ export class RemoteSession implements GamepadTarget {
   safety: string | null = null;
   /** 下一次连接用的配对码（用户刚输入的），连上之后就不要了 */
   private pairing: string | null = null;
+  /** Senha de acesso não supervisionado (quando usada) */
+  private unattendedPassword: string | null = null;
   /** 最近一次开始连接、最近一次收到对方上线通知的时刻 */
   private attemptAt = 0;
   private onlineAt = -1;
@@ -307,6 +310,7 @@ export class RemoteSession implements GamepadTarget {
     settings: QualitySettings,
     saved?: Pick<SavedDevice, "resume" | "name" | "os" | "hostKey" | "mouse" | "swapCtrlCommand">,
     pairing?: string | null,
+    unattendedPassword?: string | null,
   ) {
     this.code = code;
     this.codeNum = Number(code.replace(/\D/g, ""));
@@ -318,6 +322,7 @@ export class RemoteSession implements GamepadTarget {
       this.hostKey = saved.hostKey ?? null;
     }
     this.pairing = pairing ?? null;
+    this.unattendedPassword = unattendedPassword || null;
     this.screen = document.createElement("div");
     this.screen.className = "remote-screen";
     this.screen.tabIndex = 0;
@@ -460,6 +465,7 @@ export class RemoteSession implements GamepadTarget {
           audio,
           view,
           privacy: this.privacyWanted,
+          ...(this.unattendedPassword ? { unattendedPassword: this.unattendedPassword } : {}),
         },
         this.view,
         onEvent,

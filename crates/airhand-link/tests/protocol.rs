@@ -241,6 +241,7 @@ fn connect_options() -> (Value, ConnectOptions) {
             view: Vec::new(),
             privacy: true,
             terminal: false,
+            unattended_password: None,
         },
     )
 }

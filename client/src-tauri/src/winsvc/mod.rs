@@ -39,6 +39,7 @@ pub mod clip;
 pub mod ipc;
 mod service;
 pub mod user;
+pub mod wts;
 
 /// 本进程是服务里的被控端（`--agent`，SYSTEM）
 static AGENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -511,6 +512,10 @@ fn parse_install_options(args: &[String]) -> Result<crate::config::InstallOption
             "--remote-terminal" => {
                 opts.remote_terminal =
                     Some(parse_bool_flag(&next_val(&mut i, "--remote-terminal")?)?);
+            }
+            "--unattended-access" => {
+                opts.unattended_access =
+                    Some(parse_bool_flag(&next_val(&mut i, "--unattended-access")?)?);
             }
             "--lang" => {
                 let v = next_val(&mut i, "--lang")?;

@@ -529,6 +529,8 @@ const pt: Record<MsgKey, Msg> = {
   "problem.codeNotFound": "Código de controle não encontrado ou computador remoto offline",
   "problem.rateLimited": "Muitas tentativas; aguarde e tente novamente",
   "problem.hostBusy": "O computador remoto atingiu o limite de sessões simultâneas",
+  "problem.invalidUnattendedPassword": "Senha de acesso não supervisionado incorreta; verifique a senha configurada no servidor",
+  "problem.unattendedDisabled": "O acesso não supervisionado está desativado no servidor ou no computador remoto",
   "problem.serverTimeout": "O servidor não respondeu a tempo",
   "problem.hostOffline": "O computador remoto está offline",
   "problem.hostKeyChanged":
@@ -552,6 +554,22 @@ const pt: Record<MsgKey, Msg> = {
   "problem.consoleLost": "Conexão perdida com o serviço controlador do Airhand",
   "problem.clipboardBlocked":
     "O navegador não permitiu ler a área de transferência. Permita o acesso nas configurações do site (barra de endereço)",
+
+  "directory.title": "Buscar computadores e estações",
+  "directory.hint": "Pesquise máquinas online por IP local, hostname, usuário, estação do Windows Server ou código para acesso não supervisionado",
+  "directory.queryPlaceholder": "IP local, hostname, usuário, estação ou código (vazio lista todos)…",
+  "directory.passwordPlaceholder": "Senha não supervisionada do servidor",
+  "directory.preconfigured": "Senha configurada no console",
+  "directory.search": "Buscar",
+  "directory.searching": "Buscando…",
+  "directory.refresh": "Atualizar lista",
+  "directory.connect": "Conectar",
+  "directory.terminal": "Abrir terminal remoto",
+  "directory.empty": "Nenhum computador ou estação online encontrado para essa busca",
+  "directory.prompt": "Informe a senha de acesso não supervisionado e clique em Buscar para listar computadores e estações do Windows Server online",
+  "directory.session": "Sessão #{id}",
+  "directory.activeSessions": "{n} em uso",
+  "directory.disabled": "O servidor de retransmissão não possui senha não supervisionada configurada (AIRHAND_UNATTENDED_PASSWORD)",
 };
 
 export default pt;

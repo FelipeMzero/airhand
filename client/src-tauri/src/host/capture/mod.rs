@@ -21,6 +21,8 @@
 
 #[cfg(windows)]
 mod dxgi;
+#[cfg(windows)]
+mod gdi;
 // macOS 由系统画光标，用不到；Linux 只用彩色的（黑白、带掩码的是 Windows 的格式）
 #[cfg_attr(not(windows), allow(dead_code))]
 mod overlay;
@@ -671,7 +673,22 @@ pub(crate) fn wire_detail(e: &anyhow::Error) -> String {
 /// `cursor`：让系统把光标画进采集到的画面里（macOS，见模块说明）；别的平台总是 false
 #[cfg(windows)]
 fn open(index: u8, _fps: u8, _max_short: u16, _cursor: bool) -> anyhow::Result<Box<dyn Capturer>> {
-    Ok(Box::new(dxgi::DxgiCapturer::open(index)?))
+    match dxgi::DxgiCapturer::open(index) {
+        Ok(c) => Ok(Box::new(c)),
+        Err(dxgi_err) => {
+            match gdi::GdiCapturer::open(index) {
+                Ok(g) => {
+                    info!(
+                        screen = index,
+                        dxgi = %dxgi_err,
+                        "DXGI Desktop Duplication unavailable, falling back to GDI capture"
+                    );
+                    Ok(Box::new(g))
+                }
+                Err(_) => Err(dxgi_err),
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -695,7 +712,14 @@ fn open(_index: u8, _fps: u8, _max_short: u16, _cursor: bool) -> anyhow::Result<
 pub fn displays() -> Vec<DisplayInfo> {
     #[cfg(windows)]
     {
-        super::dpi_aware(|| dxgi::displays().unwrap_or_default())
+        super::dpi_aware(|| {
+            let list = dxgi::displays().unwrap_or_default();
+            if list.is_empty() {
+                gdi::displays()
+            } else {
+                list
+            }
+        })
     }
     #[cfg(target_os = "linux")]
     {

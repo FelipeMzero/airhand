@@ -92,7 +92,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="windows-msi-ptbr"
-          NOTES="Build automático do Airhand Windows (PT-BR) pré-configurado para \`${AIRHAND_SERVER}\` (SHA-256: \`${AIRHAND_SERVER_FP}\`)."
+          NOTES="Build automático do Airhand Windows (PT-BR) pré-configurado para \`${AIRHAND_SERVER}\` (SHA-256: \`${AIRHAND_SERVER_FP}\`). Inclui acesso não supervisionado por senha do servidor, busca por IP local/hostname e suporte multi-estação para Windows Server (RDS)."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
             gh release edit "$TAG" --notes "$NOTES"
@@ -102,3 +102,37 @@ jobs:
               --notes "$NOTES" \
               --prerelease
           fi
+
+  build-linux-server:
+    name: Build Linux x64 Server & Web (Debian 12)
+    runs-on: ubuntu-latest
+    container:
+      image: rust:1-bookworm
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run server, link, proto and web tests
+        run: |
+          cargo test --workspace
+          cargo test --manifest-path web/Cargo.toml
+
+      - name: Build release Linux x64 binaries (airhand-server & airhand-web)
+        run: |
+          cargo build --release -p airhand-server
+          cargo build --release --manifest-path web/Cargo.toml
+          mkdir -p dist-linux
+          cp target/release/airhand-server dist-linux/airhand-server
+          cp web/target/release/airhand-web dist-linux/airhand-web
+          (cd dist-linux && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist-linux
+
+      - name: Upload Linux server binaries artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: airhand-linux-x64-server
+          path: dist-linux/*
+          if-no-files-found: error

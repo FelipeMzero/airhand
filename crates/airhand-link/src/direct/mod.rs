@@ -32,6 +32,7 @@ use quinn::{Connection, Endpoint};
 pub use crate::lanes::Via;
 pub use crate::paths::Paths;
 pub use host::{DirectHub, HostLink};
+pub use interfaces::local_ips;
 pub use socket::Punch;
 pub(crate) use socket::bind;
 

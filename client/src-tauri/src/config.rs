@@ -159,6 +159,8 @@ pub struct Settings {
     /// 允许远程终端（`remote_terminal`，被控端，见 `host::terminal`）。模板里没有它：在托盘菜单里切换时写入
     /// （[`save_remote_terminal`]，马上生效）
     pub remote_terminal: bool,
+    /// Permite acesso não supervisionado mediante senha configurada no servidor (`unattended_access`, padrão `true`).
+    pub unattended_access: bool,
     /// 远程终端里跑什么 shell（`terminal_shell`，模板里没有它）：Windows 是一整条命令行（例如
     /// `"C:\Program Files\Git\bin\bash.exe" --login -i`），macOS / Linux 是 shell 的路径。没写：用登录的用户平时用的
     pub terminal_shell: Option<String>,
@@ -195,6 +197,7 @@ impl Default for Settings {
             privacy_mode: true,
             lock_on_end: true,
             remote_terminal: true,
+            unattended_access: true,
             terminal_shell: None,
             prevent_sleep: false,
             pause_awdl: false,
@@ -320,6 +323,9 @@ fn parse(text: &str) -> Result<Settings> {
     if let Some(v) = doc.get("remote_terminal").and_then(|v| v.as_bool()) {
         s.remote_terminal = v;
     }
+    if let Some(v) = doc.get("unattended_access").and_then(|v| v.as_bool()) {
+        s.unattended_access = v;
+    }
     if let Some(v) = doc.get("terminal_shell").and_then(|v| v.as_str())
         && !v.trim().is_empty()
     {
@@ -395,6 +401,7 @@ fn new_link(server: &str, fp: &str) -> Arc<LinkConfig> {
                     trust: Trust::Pinned([0; 32]),
                     name,
                     os,
+                    host_meta: None,
                 }
             }),
     )
@@ -885,6 +892,9 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     if let Some(on) = old.get("remote_terminal").and_then(Item::as_bool) {
         put_remote_terminal(&mut doc, on);
     }
+    if let Some(on) = old.get("unattended_access").and_then(Item::as_bool) {
+        put_unattended_access(&mut doc, on);
+    }
     if let Some(on) = old.get("prevent_sleep").and_then(Item::as_bool) {
         put_prevent_sleep(&mut doc, on);
     }
@@ -943,7 +953,7 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
         put_trust(&mut doc, &server, &fp);
     }
     // 端到端加密的身份、配对码、配对过的控制端：丢了的话控制端会认为本机"身份变了"，配对过的也要重新配对
-    for key in ["host", "controller"] {
+    for key in ["session_codes", "host", "controller"] {
         if let Some(item) = old.get(key).filter(|i| i.is_table()) {
             doc[key] = item.clone();
         }
@@ -966,8 +976,42 @@ fn edit(f: impl FnOnce(&mut DocumentMut) -> Result<()>) -> Result<()> {
     }
 }
 
+#[cfg(all(windows, not(test)))]
+struct CrossProcessLock(windows::Win32::Foundation::HANDLE);
+
+#[cfg(all(windows, not(test)))]
+impl Drop for CrossProcessLock {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::System::Threading::ReleaseMutex(self.0);
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+/// Mutex global entre processos para evitar corrida de escrita no `config.toml` quando múltiplos agentes
+/// (console + estações RDS no Windows Server) atualizam o mesmo arquivo.
+#[cfg(all(windows, not(test)))]
+fn acquire_cross_process_lock() -> Option<CrossProcessLock> {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_ABANDONED, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+    use windows::core::w;
+    unsafe {
+        let h = CreateMutexW(None, false, w!("Global\\Airhand.ConfigLock")).ok()?;
+        let r = WaitForSingleObject(h, 5_000);
+        if r == WAIT_OBJECT_0 || r == WAIT_ABANDONED {
+            Some(CrossProcessLock(h))
+        } else {
+            let _ = CloseHandle(h);
+            None
+        }
+    }
+}
+
 fn edit_at(path: &Path, f: impl FnOnce(&mut DocumentMut) -> Result<()>) -> Result<()> {
     let mut last = last();
+    #[cfg(all(windows, not(test)))]
+    let _xlock = acquire_cross_process_lock();
     if FROZEN.load(std::sync::atomic::Ordering::Acquire) {
         return Ok(());
     }
@@ -1001,7 +1045,7 @@ fn write(path: &Path, text: &str) -> Result<()> {
         #[cfg(not(unix))]
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("toml.tmp");
+    let tmp = path.with_extension(format!("toml.{}.tmp", std::process::id()));
     #[cfg(unix)]
     {
         use std::io::Write;
@@ -1125,6 +1169,55 @@ pub fn save_code(code: Option<Reclaim>) -> Result<()> {
     })
 }
 
+/// Lê o código de controle salvo para uma estação/sessão específica (ex.: `s2` em Windows Server RDS).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn session_code(station: &str) -> Option<Reclaim> {
+    let text = read_text()?;
+    let doc: DocumentMut = text.parse().ok()?;
+    let codes = doc.get("session_codes")?.as_table_like()?;
+    let entry = codes.get(station)?.as_table_like()?;
+    let code = entry.get("code")?.as_integer()?;
+    let secret = entry.get("secret")?.as_str()?;
+    match (u32::try_from(code), secret::open(secret)) {
+        (Ok(code), Ok(secret)) => Some(Reclaim { code, secret }),
+        (_, Err(e)) => {
+            warn!(station, "can't use saved station code ({e:#}), getting a new one");
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Salva o código de controle para uma estação/sessão específica (`[session_codes.<station>]`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn save_session_code(station: &str, code: Option<Reclaim>) -> Result<()> {
+    edit(|doc| {
+        let root = doc
+            .entry("session_codes")
+            .or_insert(toml_edit::table())
+            .as_table_mut()
+            .ok_or_else(|| anyhow::anyhow!("`session_codes` in config.toml must be a table"))?;
+        root.set_implicit(true);
+        match code {
+            Some(r) => {
+                let entry = root
+                    .entry(station)
+                    .or_insert(toml_edit::table())
+                    .as_table_mut()
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("`session_codes.{station}` in config.toml must be a table")
+                    })?;
+                entry["code"] = toml_edit::value(i64::from(r.code));
+                entry["secret"] = toml_edit::value(secret::seal(&r.secret)?);
+            }
+            None => {
+                root.remove(station);
+            }
+        }
+        Ok(())
+    })
+}
+
 /// 保存开机自动启动的设置（macOS：登录时自动启动的记录）
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn save_autostart(on: bool) -> Result<()> {
@@ -1229,6 +1322,23 @@ fn put_remote_terminal(doc: &mut DocumentMut, on: bool) {
         toml_edit::value(on),
         remote_terminal_note,
     );
+}
+
+fn put_unattended_access(doc: &mut DocumentMut, on: bool) {
+    put_setting(
+        doc,
+        "unattended_access",
+        toml_edit::value(on),
+        unattended_access_note,
+    );
+}
+
+fn unattended_access_note() -> String {
+    tr!(
+        "# 允许免值守访问：中转服务器配置了免值守密码时，知道该密码的控制端无需输入本机配对码即可直接连接（仍使用端到端加密）。默认 true\n",
+        "# Allow unattended access: when the relay server has an unattended password configured, controllers that provide it can connect without this computer's pairing code (end-to-end encryption still applies). Default true\n",
+        "# Permitir acesso não supervisionado: quando o servidor tiver uma senha de acesso não supervisionado configurada, controladores com essa senha podem conectar sem o código de pareamento local (criptografia ponta a ponta mantida). Padrão true\n"
+    )
 }
 
 /// `remote_terminal` 前面的说明
@@ -1472,6 +1582,7 @@ pub struct InstallOptions {
     pub language: Option<Lang>,
     pub lock_on_end: Option<bool>,
     pub remote_terminal: Option<bool>,
+    pub unattended_access: Option<bool>,
 }
 
 #[cfg(any(windows, test))]
@@ -1483,6 +1594,7 @@ impl InstallOptions {
             && self.language.is_none()
             && self.lock_on_end.is_none()
             && self.remote_terminal.is_none()
+            && self.unattended_access.is_none()
     }
 }
 
@@ -1525,6 +1637,9 @@ pub fn apply_install_options(opts: &InstallOptions) -> Result<()> {
         }
         if let Some(on) = opts.remote_terminal {
             put_remote_terminal(doc, on);
+        }
+        if let Some(on) = opts.unattended_access {
+            put_unattended_access(doc, on);
         }
         Ok(())
     })

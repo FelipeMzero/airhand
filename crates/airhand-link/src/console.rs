@@ -122,6 +122,9 @@ pub struct Setup {
     /// 每个会话从开始连接到结束（连不上、断开）一直拿着它返回的东西，例如 macOS 桌面版在远程控制期间暂停 AWDL
     /// （客户端的 `awdl.rs`）。`None`：没有要做的
     pub session: Option<fn() -> SessionGuard>,
+    /// 可选的默认无人值守访问密码（例如网页控制台由服务端环境变量 `AIRHAND_UNATTENDED_PASSWORD` 预置）。
+    /// 桌面客户端通常为 `None`（由用户在界面输入）
+    pub unattended_password: Option<String>,
 }
 
 /// 见 [`Setup::session`]：会话结束时放开（drop）
@@ -195,6 +198,13 @@ pub enum Call {
         clipboard: bool,
         #[serde(flatten)]
         opts: ConnectOptions,
+    },
+    /// 按局域网 IP、主机名、用户名、工作站或控制码搜索在线被控端
+    SearchHosts {
+        #[serde(default)]
+        query: String,
+        #[serde(default)]
+        unattended_password: Option<String>,
     },
     /// 测量控制台到这里的往返时间
     Ping,
@@ -362,6 +372,7 @@ where
         info: setup.info,
         clipboard: setup.clipboard,
         session: setup.session,
+        unattended_password: setup.unattended_password,
         tasks: JoinSet::new(),
     };
 
@@ -491,6 +502,7 @@ struct Console {
     info: Value,
     clipboard: Option<fn() -> Box<dyn ClipboardSync>>,
     session: Option<fn() -> SessionGuard>,
+    unattended_password: Option<String>,
     /// 进行中的 `connect`；控制台关闭时一起中止
     tasks: JoinSet<()>,
 }
@@ -638,12 +650,25 @@ impl Console {
             }
         };
         let result = match req.call {
-            Call::AppInfo => Ok(self.info.clone()),
+            Call::AppInfo => {
+                let mut info = self.info.clone();
+                if let Some(obj) = info.as_object_mut() {
+                    obj.insert(
+                        "unattendedEnabled".into(),
+                        Value::Bool(self.svc.unattended_enabled()),
+                    );
+                    obj.insert(
+                        "unattendedPreconfigured".into(),
+                        Value::Bool(self.unattended_password.is_some()),
+                    );
+                }
+                Ok(info)
+            }
             Call::Connect {
                 code,
                 ch,
                 clipboard,
-                opts,
+                mut opts,
             } => {
                 // 顺便回收已经结束的
                 while self.tasks.try_join_next().is_some() {}
@@ -651,6 +676,15 @@ impl Console {
                     self.out
                         .reply(req.id, Err(Problem::failed("too many pending connections")));
                     return;
+                }
+                if opts
+                    .unattended_password
+                    .as_deref()
+                    .is_none_or(|s| s.trim().is_empty())
+                    && opts.pairing.as_deref().is_none_or(|s| s.trim().is_empty())
+                    && let Some(pw) = &self.unattended_password
+                {
+                    opts.unattended_password = Some(pw.clone());
                 }
                 // 终端会话不同步剪贴板（终端里的复制、粘贴由控制台自己处理）
                 let frontend = match self.clipboard {
@@ -672,6 +706,24 @@ impl Console {
                     out.reply(
                         req.id,
                         r.and_then(|info| serde_json::to_value(info).map_err(Problem::failed)),
+                    );
+                });
+                return;
+            }
+            Call::SearchHosts {
+                query,
+                unattended_password,
+            } => {
+                while self.tasks.try_join_next().is_some() {}
+                let pw = unattended_password
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| self.unattended_password.clone());
+                let (svc, out) = (self.svc.clone(), self.out.clone());
+                self.tasks.spawn(async move {
+                    let r = svc.search_hosts(&query, pw).await;
+                    out.reply(
+                        req.id,
+                        r.and_then(|hosts| serde_json::to_value(hosts).map_err(Problem::failed)),
                     );
                 });
                 return;
@@ -1149,6 +1201,7 @@ mod tests {
             report: None,
             clipboard: None,
             session: None,
+            unattended_password: None,
         };
         let served = tokio::spawn(serve(pipe, setup));
         let mut next = async || match from_service.recv().await.unwrap() {
@@ -1183,7 +1236,15 @@ mod tests {
         }
         assert_eq!(
             replies[0],
-            json!({ "type": "reply", "id": 1, "ok": { "version": "1" } })
+            json!({
+                "type": "reply",
+                "id": 1,
+                "ok": {
+                    "version": "1",
+                    "unattendedEnabled": false,
+                    "unattendedPreconfigured": false
+                }
+            })
         );
         assert_eq!(replies[1], json!({ "type": "reply", "id": 2, "ok": null }));
         assert_eq!(
@@ -1232,6 +1293,7 @@ mod tests {
             report: None,
             clipboard: None,
             session: Some(guard),
+            unattended_password: None,
         };
         let served = tokio::spawn(serve(pipe, setup));
         to_service

@@ -12,12 +12,14 @@ use std::time::{Duration, Instant};
 use airhand_link::wire::read_msg;
 use airhand_proto::handshake::MAX_MSG;
 use airhand_proto::signal::{
-    ClientMsg, ConnectError, Peer, Reclaim, ResumeToken, ServerMsg, SessionGrant,
+    ClientMsg, ConnectError, HostDirectoryEntry, HostMeta, Peer, Reclaim, ResumeToken, ServerMsg,
+    SessionGrant,
 };
 use airhand_proto::{CODE_MAX, CODE_MIN, MAX_SIGNAL_MSG};
 use anyhow::{Result, bail};
 use quinn::{RecvStream, VarInt};
 use rand::Rng;
+use sha2::{Digest, Sha256};
 use tracing::{debug, info, warn};
 
 use super::limits::{FAIL_LIMIT, SlotGuard, limiter_key, registration_key};
@@ -41,9 +43,61 @@ pub(super) struct HostEntry {
     pub(super) released: bool,
     name: String,
     os: String,
+    peer_ip: IpAddr,
+    meta: HostMeta,
     tx: SignalTx,
     conn: quinn::Connection,
     sessions: Arc<AtomicUsize>,
+}
+
+/// 清理并限制被控端上报的目录元数据长度，防止恶意主机占用内存
+fn sanitize_meta(meta: Option<HostMeta>) -> HostMeta {
+    let mut m = meta.unwrap_or_default();
+    let trim_trunc = |s: &mut String, max: usize| {
+        let trimmed = s.trim().to_string();
+        *s = trimmed.chars().take(max).collect();
+    };
+    trim_trunc(&mut m.station, 64);
+    trim_trunc(&mut m.username, 64);
+    m.local_ips = m
+        .local_ips
+        .into_iter()
+        .map(|s| s.trim().chars().take(64).collect::<String>())
+        .filter(|s| !s.is_empty())
+        .take(16)
+        .collect();
+    m
+}
+
+/// 判断某台主机是否匹配查询条件（支持空格分隔的多关键词，不区分大小写）
+fn host_matches(code: u32, h: &HostEntry, query: &str) -> bool {
+    let q = query.trim();
+    if q.is_empty() {
+        return true;
+    }
+    let code_plain = format!("{code:06}");
+    let code_spaced = airhand_proto::format_code(code);
+    let peer_ip = h.peer_ip.to_string();
+    let session_str = h
+        .meta
+        .session_id
+        .map(|id| format!("#{id} {id}"))
+        .unwrap_or_default();
+    let hay = format!(
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        h.name,
+        h.os,
+        peer_ip,
+        h.meta.local_ips.join(" "),
+        h.meta.station,
+        h.meta.username,
+        session_str,
+        code_plain,
+        code_spaced,
+    )
+    .to_lowercase();
+    q.split_whitespace()
+        .all(|tok| hay.contains(&tok.to_lowercase()))
 }
 
 pub(super) struct Reserved {
@@ -92,6 +146,10 @@ enum Denied {
     Flooding,
     /// 对方会话数已满
     Busy,
+    /// 无人值守访问密码错误
+    InvalidUnattendedPassword,
+    /// 服务器未配置无人值守访问密码
+    UnattendedDisabled,
 }
 
 impl Denied {
@@ -107,11 +165,17 @@ impl Denied {
             Denied::Revoked => {
                 "the controller's reconnect token isn't valid for this code (any more)"
             }
-            Denied::Limited => "too many wrong codes from this network",
+            Denied::Limited => "too many wrong codes or password attempts from this network",
             Denied::Flooding => {
                 "too many sessions requested to this host from this network in the last minute"
             }
             Denied::Busy => "the host already has as many sessions as it allows",
+            Denied::InvalidUnattendedPassword => {
+                "wrong unattended access password; counted as a failed attempt"
+            }
+            Denied::UnattendedDisabled => {
+                "unattended access password is not configured on this server"
+            }
         }
     }
 
@@ -122,6 +186,8 @@ impl Denied {
             Denied::Revoked => ConnectError::Revoked,
             Denied::Limited | Denied::Flooding => ConnectError::RateLimited,
             Denied::Busy => ConnectError::Busy,
+            Denied::InvalidUnattendedPassword => ConnectError::InvalidUnattendedPassword,
+            Denied::UnattendedDisabled => ConnectError::UnattendedDisabled,
         }
     }
 }
@@ -183,10 +249,11 @@ impl Broker {
                         reclaim,
                         keep,
                         rekey,
+                        meta,
                     },
                     None,
                 ) => {
-                    let (got, barrier) = match self.register(host, reclaim, keep, rekey) {
+                    let (got, barrier) = match self.register(host, reclaim, keep, rekey, meta) {
                         Ok(r) => r,
                         Err(refused) => {
                             info!(%peer, conn_id, ?refused, "registration refused");
@@ -211,6 +278,13 @@ impl Broker {
                     };
                     // fixed：被控端保存控制码，服务器一直为它保留；rekey：顺便换一个密钥（见 ClientMsg::Register）
                     info!(%peer, conn_id, code = got, ?previous, fixed = keep, rekey, "host registered: {how}");
+                }
+                (ClientMsg::UpdateMeta { meta }, Some(c)) => {
+                    let clean = sanitize_meta(Some(meta));
+                    let mut hosts = self.hosts.lock();
+                    if let Some(h) = hosts.get_mut(&c).filter(|h| h.conn_id == conn_id) {
+                        h.meta = clean;
+                    }
                 }
                 (ClientMsg::Release, Some(c)) => {
                     if let Some(barrier) = self.release(conn_id, c) {
@@ -252,6 +326,7 @@ impl Broker {
         reclaim: Option<Reclaim>,
         keep: bool,
         rekey: bool,
+        meta: Option<HostMeta>,
     ) -> Result<(u32, Option<Barrier>), Refused> {
         let mut hosts = self.hosts.lock();
         let mut reserved = self.reserved.lock();
@@ -347,6 +422,8 @@ impl Broker {
                 released: false,
                 name: host.name.to_string(),
                 os: host.os.to_string(),
+                peer_ip: host.peer.ip().to_canonical(),
+                meta: sanitize_meta(meta),
                 tx: host.tx.clone(),
                 conn: host.conn.clone(),
                 sessions: Arc::new(AtomicUsize::new(0)),
@@ -486,31 +563,70 @@ impl Broker {
         let mut waiting: Vec<u32> = Vec::new();
         let result = async {
             while let Some(msg) = read_msg::<_, ClientMsg>(&mut recv, MAX_SIGNAL_MSG, buf).await? {
-                let ClientMsg::Connect {
-                    req_id,
-                    code,
-                    resume,
-                    init,
-                } = msg
-                else {
-                    warn!(%peer, "invalid message from controller");
-                    continue;
-                };
-                // 握手的第一条消息原样交给被控端：太大的话被控端读不了通知（我们的客户端不会发这么大的）
-                if init.len() > MAX_MSG {
-                    bail!("an oversized handshake message");
-                }
-                let result = self.connect(&ctrl, code, resume, init, &mut waiting);
-                if let Err(denied) = result {
-                    if denied == Denied::Unknown {
-                        self.record_failure(ctrl.ip);
-                        // 放慢猜码速度
-                        tokio::time::sleep(Duration::from_millis(400)).await;
+                match msg {
+                    ClientMsg::Connect {
+                        req_id,
+                        code,
+                        resume,
+                        init,
+                        unattended_password,
+                    } => {
+                        // 握手的第一条消息原样交给被控端：太大的话被控端读不了通知（我们的客户端不会发这么大的）
+                        if init.len() > MAX_MSG {
+                            bail!("an oversized handshake message");
+                        }
+                        let result = self.connect(
+                            &ctrl,
+                            code,
+                            resume,
+                            init,
+                            unattended_password.as_deref(),
+                            &mut waiting,
+                        );
+                        if let Err(denied) = result {
+                            if matches!(denied, Denied::Unknown | Denied::InvalidUnattendedPassword)
+                            {
+                                self.record_failure(ctrl.ip);
+                                // 放慢猜码与密码暴力尝试速度
+                                tokio::time::sleep(Duration::from_millis(400)).await;
+                            }
+                            info!(%peer, code, "connect request refused: {}", denied.describe());
+                        }
+                        let result = result.map_err(Denied::error);
+                        let _ = tx.send(ServerMsg::connect_result(req_id, result));
                     }
-                    info!(%peer, code, "connect request refused: {}", denied.describe());
+                    ClientMsg::SearchHosts {
+                        req_id,
+                        query,
+                        unattended_password,
+                    } => {
+                        let res = self.search_hosts(&ctrl, &query, unattended_password.as_deref());
+                        match res {
+                            Ok(hosts) => {
+                                let _ = tx.send(ServerMsg::SearchResult {
+                                    req_id,
+                                    hosts,
+                                    error: None,
+                                });
+                            }
+                            Err(denied) => {
+                                if denied == Denied::InvalidUnattendedPassword {
+                                    self.record_failure(ctrl.ip);
+                                    tokio::time::sleep(Duration::from_millis(400)).await;
+                                }
+                                info!(%peer, "host search refused: {}", denied.describe());
+                                let _ = tx.send(ServerMsg::SearchResult {
+                                    req_id,
+                                    hosts: Vec::new(),
+                                    error: Some(denied.error()),
+                                });
+                            }
+                        }
+                    }
+                    _ => {
+                        warn!(%peer, "invalid message from controller");
+                    }
                 }
-                let result = result.map_err(Denied::error);
-                let _ = tx.send(ServerMsg::connect_result(req_id, result));
             }
             anyhow::Ok(())
         }
@@ -522,6 +638,62 @@ impl Broker {
         result
     }
 
+    /// 核验无人值守访问密码（SHA-256 常数时间比较，不泄露密码长度与内容）
+    fn verify_unattended(&self, ip: IpAddr, provided: Option<&str>) -> Result<(), Denied> {
+        let Some(expected) = self.cfg.unattended_password.as_deref() else {
+            return Err(Denied::UnattendedDisabled);
+        };
+        if self.failure_count(ip) >= FAIL_LIMIT {
+            return Err(Denied::Limited);
+        }
+        let Some(provided) = provided.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Err(Denied::InvalidUnattendedPassword);
+        };
+        let a: [u8; 32] = Sha256::digest(expected.as_bytes()).into();
+        let b: [u8; 32] = Sha256::digest(provided.as_bytes()).into();
+        if ct_eq(&a, &b) {
+            Ok(())
+        } else {
+            Err(Denied::InvalidUnattendedPassword)
+        }
+    }
+
+    /// 搜索在线被控端目录（按 IP、主机名、用户名、工作站或控制码）
+    fn search_hosts(
+        &self,
+        ctrl: &Ctrl,
+        query: &str,
+        unattended_password: Option<&str>,
+    ) -> Result<Vec<HostDirectoryEntry>, Denied> {
+        self.verify_unattended(ctrl.ip, unattended_password)?;
+        let hosts = self.hosts.lock();
+        let mut out: Vec<HostDirectoryEntry> = hosts
+            .iter()
+            .filter(|(_, h)| h.ready && !h.released)
+            .filter(|&(code, h)| host_matches(*code, h, query))
+            .map(|(&code, h)| HostDirectoryEntry {
+                code,
+                name: h.name.clone(),
+                os: h.os.clone(),
+                local_ips: h.meta.local_ips.clone(),
+                session_id: h.meta.session_id,
+                station: h.meta.station.clone(),
+                username: h.meta.username.clone(),
+                peer_ip: h.peer_ip.to_string(),
+                sessions: h.sessions.load(std::sync::atomic::Ordering::Relaxed) as u32,
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then(a.session_id.unwrap_or(0).cmp(&b.session_id.unwrap_or(0)))
+                .then(a.code.cmp(&b.code))
+        });
+        out.truncate(200);
+        Ok(out)
+    }
+
     /// `resume` 是控制端带来的重连凭证（见 [`Broker::resume_token`]）。
     /// `init`：控制端的端到端握手的第一条消息，原样交给被控端
     fn connect(
@@ -530,8 +702,15 @@ impl Broker {
         code: u32,
         resume: Option<ResumeToken>,
         init: Vec<u8>,
+        unattended_password: Option<&str>,
         waiting: &mut Vec<u32>,
     ) -> Result<SessionGrant, Denied> {
+        let unattended = if let Some(pw) = unattended_password.map(str::trim).filter(|s| !s.is_empty()) {
+            self.verify_unattended(ctrl.ip, Some(pw))?;
+            true
+        } else {
+            false
+        };
         let hosts = self.hosts.lock();
         let host = match resume {
             Some(token) => {
@@ -594,6 +773,7 @@ impl Broker {
             },
             observed: observed(&host.conn),
             init,
+            unattended,
         };
         if host.tx.send(incoming).is_err() {
             // 被控端正在断开（槽位随着会话的登记一起归还）

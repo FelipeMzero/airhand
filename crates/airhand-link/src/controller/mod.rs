@@ -98,7 +98,9 @@ use airhand_proto::media;
 use airhand_proto::session::{
     ControllerMsg, InputEvent, MAX_CLIPBOARD_TEXT, QualitySettings, StreamView,
 };
-use airhand_proto::signal::{ClientMsg, ResumeToken, ServerMsg, SessionGrant, connect_outcome};
+use airhand_proto::signal::{
+    ClientMsg, HostDirectoryEntry, ResumeToken, ServerMsg, SessionGrant, connect_outcome,
+};
 use airhand_proto::terminal::{MAX_INPUT, Resume, TermRequest, TermSize};
 use airhand_proto::{MAX_SIGNAL_MSG, Role};
 use anyhow::{Result, anyhow};
@@ -337,6 +339,8 @@ impl Command {
 }
 
 type Pending = Arc<Mutex<HashMap<u32, oneshot::Sender<Result<SessionGrant, Problem>>>>>;
+type PendingSearch =
+    Arc<Mutex<HashMap<u32, oneshot::Sender<Result<Vec<HostDirectoryEntry>, Problem>>>>>;
 
 /// 怎样连这台被控端（除了控制码），开始时的画质和声音。界面保管这些，下次连时带上。
 ///
@@ -368,6 +372,9 @@ pub struct ConnectOptions {
     /// 终端会话（见模块说明的"远程终端"）：不要画面和声音，只开终端
     #[serde(default)]
     pub terminal: bool,
+    /// 可选的服务器无人值守访问密码：通过服务器校验后可免配对码建立端到端加密会话
+    #[serde(default)]
+    pub unattended_password: Option<String>,
 }
 
 #[derive(Clone)]
@@ -379,8 +386,11 @@ struct Live {
     router: Arc<Router>,
     tx: mpsc::Sender<ClientMsg>,
     pending: Pending,
+    pending_search: PendingSearch,
     /// 一次粘贴经中转最多传多少（服务器在版本握手里说的，见 `airhand_proto::files`）
     file_limit: Option<u64>,
+    /// 服务器是否启用了无人值守访问密码
+    unattended_enabled: bool,
 }
 
 struct SessionHandle {
@@ -505,6 +515,10 @@ impl ControllerService {
             intro: &intro,
         })
         .map_err(Problem::failed)?;
+        let unattended_password = opts
+            .unattended_password
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let resume = opts.resume;
         let live = self
             .inner
@@ -536,6 +550,7 @@ impl ControllerService {
                 code,
                 resume,
                 init,
+                unattended_password,
             })
             .map_err(|_| server_gone())?;
         let grant = match tokio::time::timeout(Duration::from_secs(10), orx).await {
@@ -885,6 +900,64 @@ impl ControllerService {
         Ok(())
     }
 
+    /// 当前连接的服务器是否启用了无人值守密码与目录搜索
+    pub fn unattended_enabled(&self) -> bool {
+        self.inner
+            .live
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|l| l.unattended_enabled)
+    }
+
+    /// 按局域网 IP、主机名、用户名、工作站或控制码搜索在线被控端（需要服务器配置的无人值守访问密码）。
+    pub async fn search_hosts(
+        &self,
+        query: &str,
+        unattended_password: Option<String>,
+    ) -> Result<Vec<HostDirectoryEntry>, Problem> {
+        let live = self
+            .inner
+            .live
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or(Problem::NotConnected)?;
+        let req_id = self.inner.next_req.fetch_add(1, Ordering::Relaxed);
+        let (otx, orx) = oneshot::channel();
+        {
+            let mut pending = live.pending_search.lock().unwrap();
+            if pending.len() >= 32 {
+                return Err(Problem::failed("too many pending searches"));
+            }
+            pending.insert(req_id, otx);
+        }
+        struct SearchGuard(PendingSearch, u32);
+        impl Drop for SearchGuard {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().remove(&self.1);
+            }
+        }
+        let _guard = SearchGuard(live.pending_search.clone(), req_id);
+        live.tx
+            .try_send(ClientMsg::SearchHosts {
+                req_id,
+                query: query.trim().to_string(),
+                unattended_password: unattended_password
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+            })
+            .map_err(|_| server_gone())?;
+        match tokio::time::timeout(Duration::from_secs(10), orx).await {
+            Ok(Ok(res)) => res,
+            Ok(Err(_)) => Err(server_gone()),
+            Err(_) => {
+                live.pending_search.lock().unwrap().remove(&req_id);
+                Err(Problem::ServerTimeout)
+            }
+        }
+    }
+
     /// 断开会话（[`Command::Disconnect`]）
     pub fn disconnect(&self, sid: u32) {
         if let Some(s) = self.inner.sessions.lock().unwrap().remove(&sid) {
@@ -941,8 +1014,9 @@ async fn run(inner: Arc<Inner>, report: Report) {
             .and_then(|()| Err(anyhow!("the server closed the control stream")));
         let live = inner.live.lock().unwrap().take();
         if let Some(live) = live {
-            // 让所有等待中的连接请求立即失败
+            // 让所有等待中的连接与搜索请求立即失败
             live.pending.lock().unwrap().clear();
+            live.pending_search.lock().unwrap().clear();
         }
         reconnect.end("controller", result).await;
     }
@@ -952,6 +1026,7 @@ async fn connect_once(inner: &Arc<Inner>, report: &Report) -> Result<()> {
     let sig = net::connect_signal(&inner.cfg, Role::Controller, None).await?;
     let (tx, mut rx) = mpsc::channel::<ClientMsg>(64);
     let pending: Pending = Arc::default();
+    let pending_search: PendingSearch = Arc::default();
     // 被控端的通道、数据报按会话 ID 交给会话（见模块说明的"通道和数据报"）
     let (router, _router): (_, OwnedTask<()>) = Router::start(&sig.conn);
     *inner.live.lock().unwrap() = Some(Live {
@@ -960,7 +1035,9 @@ async fn connect_once(inner: &Arc<Inner>, report: &Report) -> Result<()> {
         router,
         tx,
         pending: pending.clone(),
+        pending_search: pending_search.clone(),
         file_limit: sig.file_limit,
+        unattended_enabled: sig.unattended_enabled,
     });
     report(ServerState::Connected);
     info!("controller connected to the server");
@@ -990,6 +1067,19 @@ async fn connect_once(inner: &Arc<Inner>, report: &Report) -> Result<()> {
                 ServerMsg::HostOnline { code } => {
                     info!(code, "a host we were waiting for is back");
                     (inner.host_online)(code);
+                }
+                ServerMsg::SearchResult {
+                    req_id,
+                    hosts,
+                    error,
+                } => {
+                    if let Some(tx) = pending_search.lock().unwrap().remove(&req_id) {
+                        let res = match error {
+                            Some(e) => Err(Problem::from(e)),
+                            None => Ok(hosts),
+                        };
+                        let _ = tx.send(res);
+                    }
                 }
                 other => warn!("ignoring server message: {other:?}"),
             }

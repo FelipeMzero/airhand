@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use crate::wire::read_frame;
 use airhand_proto::framing;
-use airhand_proto::signal::{ClientHello, ClientMsg, ServerHello};
+use airhand_proto::signal::{ClientHello, ClientMsg, HostMeta, ServerHello};
 use airhand_proto::{ALPN, MAX_SIGNAL_MSG, Role, SIGNAL_VERSION};
 use anyhow::{Context, Result, anyhow, bail};
 use quinn::crypto::rustls::QuicClientConfig;
@@ -54,6 +54,8 @@ pub struct LinkConfig {
     pub name: String,
     /// 本机操作系统，仅用于展示
     pub os: String,
+    /// 被控端目录元数据（局域网 IP、Windows 会话 / 工作站、当前用户）
+    pub host_meta: HostMeta,
 }
 
 impl std::fmt::Debug for LinkConfig {
@@ -126,7 +128,14 @@ impl LinkConfig {
             trust,
             name: name.into(),
             os: os.into(),
+            host_meta: HostMeta::default(),
         })
+    }
+
+    /// 设置被控端的目录元数据（局域网 IP、会话 / 工作站、用户）
+    pub fn with_meta(mut self, host_meta: HostMeta) -> Self {
+        self.host_meta = host_meta;
+        self
     }
 
     /// 没有配置指纹时，第一次连上时记下的指纹存进 `store`（配置了指纹时不用它）
@@ -202,6 +211,8 @@ pub struct Signal {
     pub recv: RecvStream,
     /// 一次粘贴经中转最多传多少（剪贴板里的文件，见 `airhand_proto::files`）：`None` 不限
     pub file_limit: Option<u64>,
+    /// 服务器是否启用了无人值守访问密码（来自 `ServerHello`）
+    pub unattended_enabled: bool,
     /// 连服务器的 endpoint：直连也用它（同一个 socket，见模块说明的"直连"）
     pub endpoint: Endpoint,
     /// 从这个 socket 发打洞包
@@ -456,6 +467,7 @@ async fn handshake(
         send,
         recv,
         file_limit: resp.file_limit,
+        unattended_enabled: resp.unattended_enabled,
         endpoint,
         punch,
     })

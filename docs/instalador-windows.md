@@ -15,6 +15,14 @@ Esta edição do instalador foi otimizada **exclusivamente para Windows (x64)** 
   - Na instalação para **todos os usuários**, cria automaticamente regras UDP de entrada e saída no Windows Defender Firewall para o `airhand.exe` (removidas automaticamente na desinstalação).
 - **Suporte completo a implantação silenciosa e personalizada**:
   - Parâmetros de linha de comando para configurar servidor, impressão digital SHA-256, inicialização automática, bloqueio de tela, terminal remoto, driver de monitor virtual (MttVDD) e driver `usbip-win2`.
+- **Acesso não supervisionado centralizado no servidor + busca por IP local / hostname**:
+  - Defina `AIRHAND_UNATTENDED_PASSWORD` no `airhand-server` (e opcionalmente no `airhand-web` para pré-autorizar o console web).
+  - Na tela inicial do Airhand (desktop ou console web `https://10.172.2.181`), pesquise máquinas e estações online por **IP local**, **hostname**, **usuário logado**, **estação RDS** ou **código de controle** e conecte em 1 clique sem precisar de código de pareamento local (criptografia ponta a ponta Noise mantida).
+  - Para desabilitar o acesso não supervisionado em uma máquina específica, defina `unattended_access = false` no `config.toml` local.
+- **Suporte multi-estação para Windows Server (RDS / Terminal Services)**:
+  - O serviço Windows (`Airhand`) supervisiona automaticamente um agente independente para a sessão de console e para **cada sessão RDS/RDP ativa** (`WTSEnumerateSessionsW`), sem colisão de mutex, named pipe ou `config.toml` (trava entre processos e códigos dedicados por estação em `[session_codes]`).
+  - Fallback automático de captura de tela via **GDI (`BitBlt`)** quando o DXGI Desktop Duplication não está disponível em sessões RDP do Windows Server.
+  - Metadados ao vivo (IPs locais, nome da estação como `Console` ou `RDP-Tcp#1`, ID da sessão e usuário `DOMINIO\usuario`) enviados automaticamente ao diretório do servidor.
 
 ---
 

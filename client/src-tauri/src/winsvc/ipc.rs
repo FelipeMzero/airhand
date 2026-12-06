@@ -32,7 +32,7 @@ use windows::Win32::Storage::FileSystem::{
     OPEN_EXISTING,
 };
 use windows::Win32::System::Pipes::GetNamedPipeClientSessionId;
-use windows::Win32::System::RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveConsoleSessionId};
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::core::HSTRING;
 
@@ -46,7 +46,7 @@ use crate::status::{HostStatus, ServiceStatus, StatusHub};
 const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x12019b;;;IU)";
 
 /// 本进程所在的会话
-pub(super) fn my_session() -> u32 {
+pub(crate) fn my_session() -> u32 {
     let mut s = 0;
     unsafe {
         let _ = ProcessIdToSessionId(GetCurrentProcessId(), &mut s);
@@ -440,11 +440,9 @@ async fn run(
                 _ => {}
             }
         }
-        let (state, console) = tokio::task::spawn_blocking(|| {
-            (super::state(), unsafe { WTSGetActiveConsoleSessionId() })
-        })
-        .await
-        .unwrap_or((super::State::Running, my_session()));
+        let state = tokio::task::spawn_blocking(super::state)
+            .await
+            .unwrap_or(super::State::Running);
         if seen_running && matches!(state, super::State::Missing | super::State::Stopped) {
             info!(?state, "the Airhand service stopped");
             on_stopped();
@@ -457,8 +455,8 @@ async fn run(
             };
             let before = *svc;
             svc.running = running;
-            // 被控端只在控制台会话（物理屏幕前的那个）里运行
-            svc.elsewhere = console != my_session();
+            // O serviço agora executa um agente por sessão ativa (Console + estações RDS).
+            svc.elsewhere = false;
             *svc != before
         });
         tokio::time::sleep(Duration::from_millis(500)).await;

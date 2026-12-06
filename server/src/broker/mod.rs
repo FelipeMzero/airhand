@@ -112,6 +112,8 @@ pub struct Config {
     /// 一次粘贴（剪贴板里的一个文件公告）经中转最多传这么多字节的内容（`None`：不限；`Some(0)`：中转不传文件，
     /// 只能走直连）。在版本握手里告诉客户端（`ServerHello::file_limit`）；服务器按单条文件流兜底（见 [`relay`]）
     pub file_limit: Option<u64>,
+    /// 可选的服务器无人值守访问密码：启用后控制端可按局域网 IP / 主机名 / 用户名搜索在线主机并免配对码建立端到端加密会话
+    pub unattended_password: Option<String>,
 }
 
 impl Config {
@@ -324,7 +326,14 @@ impl Broker {
             mut name,
             mut os,
         } = framing::decode_known(&buf).context("the first message must be Hello")?;
-        write_msg(&mut send, &ServerHello::new(self.cfg.file_limit)).await?;
+        write_msg(
+            &mut send,
+            &ServerHello::with_unattended(
+                self.cfg.file_limit,
+                self.cfg.unattended_password.is_some(),
+            ),
+        )
+        .await?;
         if version != SIGNAL_VERSION {
             info!(%peer, version, "rejected client: signal version mismatch");
             send.finish()?;
