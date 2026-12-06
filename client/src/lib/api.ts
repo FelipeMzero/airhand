@@ -152,9 +152,11 @@ export interface AppInfo {
   unattendedEnabled?: boolean;
   /** Console web já possui senha não supervisionada pré-configurada via AIRHAND_UNATTENDED_PASSWORD */
   unattendedPreconfigured?: boolean;
+  /** Servidor possui integração LDAP / Active Directory habilitada */
+  ldapEnabled?: boolean;
 }
 
-/** Computador ou estação online retornada pela busca por IP local / hostname / usuário */
+/** Computador ou estação online retornada pela busca por IP local / hostname / usuário / AD */
 export interface HostDirectoryEntry {
   code: number;
   name: string;
@@ -165,6 +167,9 @@ export interface HostDirectoryEntry {
   username: string;
   peerIp: string;
   sessions: number;
+  displayName?: string;
+  department?: string;
+  dnsName?: string;
 }
 
 /** 中转服务器的设置（桌面版，与 Rust 的 config::ServerConfig 对应） */

@@ -47,6 +47,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "airhand-ldap"
+version = "0.4.2"
+dependencies = [
+ "anyhow",
+ "rustls",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
 name = "airhand-link"
 version = "0.4.2"
 dependencies = [
@@ -105,6 +116,7 @@ dependencies = [
 name = "airhand-server"
 version = "0.4.2"
 dependencies = [
+ "airhand-ldap",
  "airhand-link",
  "airhand-proto",
  "anyhow",
@@ -1403,6 +1415,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "tokio-rustls"
+version = "0.26.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
+dependencies = [
+ "rustls",
+ "tokio",
 ]
 
 [[package]]

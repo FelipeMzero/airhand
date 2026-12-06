@@ -20,16 +20,33 @@ use crate::http::{App, Conn};
 const COOKIE_NAME: &str = "airhand_auth";
 
 pub struct Auth {
-    password: String,
+    password: Option<String>,
     token: String,
+    ldap: Option<Arc<airhand_ldap::LdapService>>,
 }
 
 impl Auth {
     pub fn new(password: String) -> Self {
+        Self::with_ldap(Some(password), None)
+    }
+
+    pub fn with_ldap(
+        password: Option<String>,
+        ldap: Option<Arc<airhand_ldap::LdapService>>,
+    ) -> Self {
+        let seed = password.as_deref().unwrap_or_else(|| {
+            ldap.as_ref()
+                .map(|l| l.config().url.as_str())
+                .unwrap_or("iremote")
+        });
         let token = hex(&Sha256::digest(
-            [b"airhand-web-session\0".as_slice(), password.as_bytes()].concat(),
+            [b"airhand-web-session\0".as_slice(), seed.as_bytes()].concat(),
         ));
-        Self { password, token }
+        Self {
+            password,
+            token,
+            ldap,
+        }
     }
 
     /// 请求带着有效的 Cookie
@@ -43,8 +60,8 @@ impl Auth {
             .any(|v| same(v, &self.token))
     }
 
-    /// `None`：没有提供密码；`Some(ok)`：提供了，是否正确
-    fn basic(&self, headers: &HeaderMap) -> Option<bool> {
+    /// Extrai `(usuario, senha)` do cabeçalho HTTP Basic Auth.
+    fn parse_basic(headers: &HeaderMap) -> Option<(String, String)> {
         let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
         let (scheme, encoded) = value.trim().split_once(' ')?;
         if !scheme.eq_ignore_ascii_case("basic") {
@@ -54,9 +71,65 @@ impl Auth {
             .decode(encoded.trim())
             .ok()?;
         let decoded = String::from_utf8_lossy(&decoded);
-        // 用户名随意，只看密码
-        let password = decoded.split_once(':').map_or("", |(_, p)| p);
-        Some(same(password, &self.password))
+        let (user, pass) = decoded.split_once(':')?;
+        Some((user.to_string(), pass.to_string()))
+    }
+
+    /// `None`：没有提供密码；`Some(ok)`：提供了，是否正确（只检查本地密码，测试用）
+    #[cfg(test)]
+    fn basic(&self, headers: &HeaderMap) -> Option<bool> {
+        let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
+        let (scheme, _) = value.trim().split_once(' ')?;
+        if !scheme.eq_ignore_ascii_case("basic") {
+            return None;
+        }
+        let Some((_user, password)) = Self::parse_basic(headers) else {
+            return Some(false);
+        };
+        Some(
+            self.password
+                .as_deref()
+                .is_some_and(|p| same(&password, p)),
+        )
+    }
+
+    /// Autentica via senha local (`AIRHAND_WEB_PASSWORD`) ou Active Directory (`AIRHAND_LDAP_*`).
+    async fn authenticate_basic(&self, headers: &HeaderMap) -> Option<bool> {
+        let (user, password) = match Self::parse_basic(headers) {
+            Some(pair) => pair,
+            None => {
+                // Header presente mas malformado (ex.: sem ':') conta como falha
+                return headers
+                    .get(AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .filter(|v| v.trim_start().to_ascii_lowercase().starts_with("basic "))
+                    .map(|_| false);
+            }
+        };
+        if let Some(local) = &self.password
+            && same(&password, local)
+        {
+            return Some(true);
+        }
+        if let Some(ldap) = &self.ldap
+            && !user.trim().is_empty()
+            && !password.is_empty()
+        {
+            match ldap.authenticate(&user, &password).await {
+                Ok(ad_user) => {
+                    tracing::info!(
+                        user = %ad_user.username,
+                        display_name = %ad_user.display_name,
+                        "iRemote Web login authorized via Active Directory"
+                    );
+                    return Some(true);
+                }
+                Err(e) => {
+                    tracing::warn!(user = user.trim(), "iRemote Web LDAP login failed: {e:#}");
+                }
+            }
+        }
+        Some(false)
     }
 
     fn set_cookie(&self, secure: bool) -> HeaderValue {
@@ -69,7 +142,7 @@ impl Auth {
     }
 }
 
-/// 中间件：没有设置密码时直接放行
+/// 中间件：没有设置密码或 LDAP 时直接放行
 pub async fn check(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
     let Some(auth) = &app.auth else {
         return next.run(req).await;
@@ -77,7 +150,7 @@ pub async fn check(State(app): State<Arc<App>>, req: Request, next: Next) -> Res
     if auth.cookie_ok(req.headers()) {
         return next.run(req).await;
     }
-    match auth.basic(req.headers()) {
+    match auth.authenticate_basic(req.headers()).await {
         Some(true) => {
             let secure = req.extensions().get::<Conn>().is_some_and(|c| c.tls);
             let mut res = next.run(req).await;
@@ -99,9 +172,9 @@ fn unauthorized() -> Response {
         StatusCode::UNAUTHORIZED,
         [(
             WWW_AUTHENTICATE,
-            HeaderValue::from_static(r#"Basic realm="Airhand", charset="UTF-8""#),
+            HeaderValue::from_static(r#"Basic realm="iRemote", charset="UTF-8""#),
         )],
-        "Airhand: password required",
+        "iRemote: login required",
     )
         .into_response()
 }

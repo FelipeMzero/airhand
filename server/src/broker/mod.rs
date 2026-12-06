@@ -114,6 +114,10 @@ pub struct Config {
     pub file_limit: Option<u64>,
     /// 可选的服务器无人值守访问密码：启用后控制端可按局域网 IP / 主机名 / 用户名搜索在线主机并免配对码建立端到端加密会话
     pub unattended_password: Option<String>,
+    /// Integração opcional com Windows Server LDAP / Active Directory (autenticação + busca por nome/setor/FQDN)
+    pub ldap: Option<Arc<airhand_ldap::LdapService>>,
+    /// Caminho opcional de log de auditoria em JSONL (`AIRHAND_AUDIT_LOG`)
+    pub audit_log: Option<std::path::PathBuf>,
 }
 
 impl Config {
@@ -328,9 +332,10 @@ impl Broker {
         } = framing::decode_known(&buf).context("the first message must be Hello")?;
         write_msg(
             &mut send,
-            &ServerHello::with_unattended(
+            &ServerHello::with_features(
                 self.cfg.file_limit,
-                self.cfg.unattended_password.is_some(),
+                self.cfg.unattended_password.is_some() || self.cfg.ldap.is_some(),
+                self.cfg.ldap.is_some(),
             ),
         )
         .await?;

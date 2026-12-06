@@ -112,22 +112,30 @@ pub struct ServerHello {
     /// 服务器是否配置了无人值守访问密码（用于目录搜索和免配对码连接）。false 时不写进线上的数组
     #[cbor(n(2), skip_if = "crate::session::is_false")]
     pub unattended_enabled: bool,
+    /// 服务器是否启用了 LDAP / Active Directory 认证与目录同步。false 时不写进线上的数组
+    #[cbor(n(3), skip_if = "crate::session::is_false")]
+    pub ldap_enabled: bool,
 }
 
 impl ServerHello {
     pub const fn new(file_limit: Option<u64>) -> Self {
-        Self {
-            version: SIGNAL_VERSION,
-            file_limit,
-            unattended_enabled: false,
-        }
+        Self::with_features(file_limit, false, false)
     }
 
     pub const fn with_unattended(file_limit: Option<u64>, unattended_enabled: bool) -> Self {
+        Self::with_features(file_limit, unattended_enabled, false)
+    }
+
+    pub const fn with_features(
+        file_limit: Option<u64>,
+        unattended_enabled: bool,
+        ldap_enabled: bool,
+    ) -> Self {
         Self {
             version: SIGNAL_VERSION,
             file_limit,
             unattended_enabled,
+            ldap_enabled,
         }
     }
 }
@@ -184,6 +192,18 @@ pub struct HostDirectoryEntry {
     #[n(8)]
     #[serde(default)]
     pub sessions: u32,
+    /// Nome completo do usuário ou descrição do computador resolvido via LDAP/AD
+    #[n(9)]
+    #[serde(default)]
+    pub display_name: String,
+    /// Setor / departamento / OU resolvido via LDAP/AD
+    #[n(10)]
+    #[serde(default)]
+    pub department: String,
+    /// Nome DNS completo (FQDN) resolvido via LDAP/AD (ex.: srv-ts01.empresa.local)
+    #[n(11)]
+    #[serde(default)]
+    pub dns_name: String,
 }
 
 // ───────────────────────────── 之后的消息 ─────────────────────────────

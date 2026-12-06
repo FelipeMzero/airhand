@@ -56,7 +56,7 @@ async fn main() -> Result<()> {
 
     let server = env_or("AIRHAND_SERVER", "127.0.0.1:4433");
     let fingerprint = env("AIRHAND_SERVER_FP").unwrap_or_default();
-    let name = env_or("AIRHAND_NAME", "Airemoten Web");
+    let name = env_or("AIRHAND_NAME", "iRemote Web");
     let os = format!("{} (web console)", std::env::consts::OS);
     let mut link = LinkConfig::new(server.trim(), &fingerprint, name, os)
         .context("invalid AIRHAND_SERVER_FP")?;
@@ -104,9 +104,18 @@ async fn main() -> Result<()> {
     info!("HTTPS certificate SHA-256 fingerprint: {}", tls.fingerprint);
 
     let password = env("AIRHAND_WEB_PASSWORD");
-    if password.is_none() {
+    let ldap = airhand_ldap::LdapConfig::from_env().map(|cfg| {
         info!(
-            "AIRHAND_WEB_PASSWORD is not set: anyone who can reach this port can use the console (a control code is still needed for each computer)"
+            url = %cfg.url,
+            base_dn = %cfg.base_dn,
+            allowed_group = ?cfg.allowed_group,
+            "iRemote Web Active Directory / LDAP login: enabled"
+        );
+        Arc::new(airhand_ldap::LdapService::new(cfg))
+    });
+    if password.is_none() && ldap.is_none() {
+        info!(
+            "AIRHAND_WEB_PASSWORD and AIRHAND_LDAP_URL are not set: anyone who can reach this port can use the console"
         );
     }
     let identity_file = env("AIRHAND_WEB_IDENTITY").map(PathBuf::from).or_else(|| {
@@ -114,9 +123,14 @@ async fn main() -> Result<()> {
             .and_then(|c| Some(Path::new(&c).parent()?.join("controller-key.txt")))
     });
     let unattended_password = env("AIRHAND_UNATTENDED_PASSWORD");
+    let auth = if password.is_some() || ldap.is_some() {
+        Some(auth::Auth::with_ldap(password, ldap))
+    } else {
+        None
+    };
     let app = Arc::new(http::App {
         link: Arc::new(link),
-        auth: password.map(auth::Auth::new),
+        auth,
         identity: identity::load(identity_file.as_deref()),
         unattended_password,
     });
@@ -127,7 +141,7 @@ async fn main() -> Result<()> {
     info!(
         relay = %app.link.server,
         pinned = app.link.pinned(),
-        "Airhand web console listening on {listen} (HTTP and HTTPS on the same port). Open http://localhost:{port} on this computer, or https://<this computer's address>:{port} from other computers",
+        "iRemote web console listening on {listen} (HTTP and HTTPS on the same port). Open http://localhost:{port} on this computer, or https://<this computer's address>:{port} from other computers",
         port = listen.port(),
     );
 

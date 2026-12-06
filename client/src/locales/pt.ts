@@ -4,7 +4,7 @@ import type { Msg, MsgKey, Params } from "../lib/i18n.ts";
 const plural = (n: Params[string], one: string, many: string) => (Number(n) === 1 ? one : many);
 
 const pt: Record<MsgKey, Msg> = {
-  "app.title": "Airemoten",
+  "app.title": "iRemote",
 
   "common.connecting": "Conectando…",
   "common.disconnected": "Desconectado",
@@ -26,7 +26,7 @@ const pt: Record<MsgKey, Msg> = {
   "window.minimize": "Minimizar",
   "window.maximize": "Maximizar",
   "window.restore": "Restaurar",
-  "window.close": "Fechar a janela (o Airhand continua rodando na bandeja)",
+  "window.close": "Fechar a janela (o iRemote continua rodando na bandeja)",
   "server.title": "Servidor de retransmissão",
   "server.connected": "Conectado ao servidor",
   "server.connecting": "Conectando ao servidor…",
@@ -34,7 +34,7 @@ const pt: Record<MsgKey, Msg> = {
   "server.short.connected": "Online",
   "server.short.connecting": "Conectando",
   "server.short.offline": "Offline",
-  "server.hint": "O Airhand localiza computadores remotos e estabelece conexões por meio deste servidor. Quando os dois computadores se comunicam diretamente, o vídeo não passa por ele",
+  "server.hint": "O iRemote localiza computadores remotos e estabelece conexões por meio deste servidor. Quando os dois computadores se comunicam diretamente, o vídeo não passa por ele",
   "server.address": "Endereço do servidor",
   "server.retrying": "Tentando novamente automaticamente…",
   "server.retryLater": "Tentará novamente automaticamente",
@@ -46,7 +46,7 @@ const pt: Record<MsgKey, Msg> = {
   "server.fingerprintPlaceholder": "Impressão digital SHA-256 exibida no log do servidor",
   "server.invalidAddress": "Use host:porta, ex.: 10.172.2.181:4433 (coloque endereços IPv6 entre colchetes)",
   "server.invalidFingerprint": "A impressão digital deve ter 64 dígitos hexadecimais (dois-pontos e espaços são permitidos)",
-  "server.pinnedHint": "Somente este certificado é aceito: se o certificado do servidor não corresponder, o Airhand recusa a conexão, evitando interceptações",
+  "server.pinnedHint": "Somente este certificado é aceito: se o certificado do servidor não corresponder, o iRemote recusa a conexão, evitando interceptações",
   "server.unpinnedEditHint": "Vazio: o certificado do servidor é memorizado na primeira conexão e um certificado diferente será recusado depois",
   "server.remembered": "Certificado memorizado na primeira conexão",
   "server.pinRemembered": "Fixar",
@@ -72,7 +72,7 @@ const pt: Record<MsgKey, Msg> = {
   "host.newPairing": "Alterar código de pareamento",
   "host.pairingLocked": "O pareamento foi pausado após muitas tentativas incorretas. Gere um novo código de pareamento para retomar",
   "host.pairingLockedAction": "Novo código de pareamento",
-  "host.share": "Informe o código de controle à outra pessoa: digitando-o no Airhand ela poderá controlar este computador. Na primeira vez, também será necessário o código de pareamento.",
+  "host.share": "Informe o código de controle à outra pessoa: digitando-o no iRemote ela poderá controlar este computador. Na primeira vez, também será necessário o código de pareamento.",
   "host.controlledBy": (p) => `${p.n} ${plural(p.n, "dispositivo está", "dispositivos estão")} controlando este computador`,
   "host.kickAll": "Desconectar todos",
   "host.unknownDevice": "Dispositivo desconhecido",
@@ -82,9 +82,9 @@ const pt: Record<MsgKey, Msg> = {
   "host.stopped": "O serviço do host não está em execução, portanto este computador não pode ser controlado no momento.",
   "host.startService": "Iniciar serviço",
   "host.starting": "Iniciando o serviço do host…",
-  "host.elsewhere": "O host está rodando para outro usuário na tela (troca rápida de usuário ou Área de Trabalho Remota); o código de controle aparece no Airhand daquele usuário.",
+  "host.elsewhere": "O host está rodando para outro usuário na tela (troca rápida de usuário ou Área de Trabalho Remota); o código de controle aparece no iRemote daquele usuário.",
   "host.perm.title": "Conceda estas duas permissões para que este Mac possa ser controlado",
-  "host.perm.screen": "Gravação de Tela e Áudio do Sistema: permite ver a tela e ouvir o som (reabra o Airhand após permitir)",
+  "host.perm.screen": "Gravação de Tela e Áudio do Sistema: permite ver a tela e ouvir o som (reabra o iRemote após permitir)",
   "host.perm.input": "Acessibilidade: permite usar o teclado e o mouse",
   "host.perm.open": "Abrir Ajustes",
   "host.windowsToGo": "O Windows está marcado como Windows To Go, por isso não há codificação por hardware e a taxa de quadros fica baixa. Não está iniciando por pendrive USB? Defina PortableOperatingSystem como 0 em HKLM\\SYSTEM\\CurrentControlSet\\Control e reinicie.",
@@ -108,11 +108,11 @@ const pt: Record<MsgKey, Msg> = {
   "theme.systemNow.dark": "Segue a configuração do sistema, atualmente escuro",
   "settings.startup": "Inicialização",
   "autostart.service": "Iniciar com o Windows",
-  "autostart.serviceHint": "Este computador pode ser controlado logo após ligar (antes mesmo do login), e o Airhand aparece na bandeja após entrar na conta",
+  "autostart.serviceHint": "Este computador pode ser controlado logo após ligar (antes mesmo do login), e o iRemote aparece na bandeja após entrar na conta",
   "autostart.user": "Iniciar ao fazer login",
-  "autostart.userHint": "O Airhand inicia na bandeja após você entrar na conta, permitindo controlar este computador",
-  "autostart.macHint": "O Airhand inicia na barra de menus após você fazer login, permitindo controlar este Mac",
-  "autostart.notInstalled": "Mova o Airhand para a pasta Aplicativos primeiro",
+  "autostart.userHint": "O iRemote inicia na bandeja após você entrar na conta, permitindo controlar este computador",
+  "autostart.macHint": "O iRemote inicia na barra de menus após você fazer login, permitindo controlar este Mac",
+  "autostart.notInstalled": "Mova o iRemote para a pasta Aplicativos primeiro",
   "autostart.needsApproval": "Precisa ser autorizado nos Ajustes do Sistema: clique na chave para abrir",
   "settings.remote": "Durante o controle remoto",
   "lockOnEnd.title": "Bloquear a tela ao encerrar o controle remoto",
@@ -140,9 +140,9 @@ const pt: Record<MsgKey, Msg> = {
   "about.desktop": "Desktop v{version}",
   "about.web": "Console web v{version}",
   "about.tagline": "Área de trabalho remota de alto desempenho e baixa latência",
-  "about.uninstall": "Desinstalar Airhand…",
-  "about.uninstallHint": "Remove o Airhand e todos os seus dados deste Mac",
-  "about.quit": "Sair do Airhand",
+  "about.uninstall": "Desinstalar iRemote…",
+  "about.uninstallHint": "Remove o iRemote e todos os seus dados deste Mac",
+  "about.quit": "Sair do iRemote",
   "about.quitHint": "O host também é encerrado e este computador deixa de poder ser controlado",
   "menu.config": "Arquivo de configuração",
   "menu.configHint": "As configurações e Meus dispositivos são salvos neste arquivo",
@@ -159,10 +159,10 @@ const pt: Record<MsgKey, Msg> = {
   "update.badge": "Atualização disponível: v{version}",
   "update.idle": "Ainda não verificado",
   "update.checking": "Verificando atualizações…",
-  "update.upToDate": "O Airhand está atualizado",
+  "update.upToDate": "O iRemote está atualizado",
   "update.available": "v{version} disponível",
   "update.downloading": "Baixando v{version}… {pct}%",
-  "update.installing": "Instalando v{version}, o Airhand será reaberto ao concluir…",
+  "update.installing": "Instalando v{version}, o iRemote será reaberto ao concluir…",
   "update.failedCheck": "Não foi possível verificar atualizações: {reason}",
   "update.failedInstall": "Não foi possível atualizar para v{version}: {reason}",
   "update.prereleaseBadge": "Pré-lançamento",
@@ -171,8 +171,8 @@ const pt: Record<MsgKey, Msg> = {
   "update.download": "Baixar",
   "update.retry": "Tentar novamente",
   "update.notes": "Novidades",
-  "update.restartHint": "O Airhand reinicia para atualizar, encerrando conexões remotas em andamento",
-  "update.manualHint": "Esta cópia do Airhand não pode se atualizar sozinha (não foi instalada pelo instalador); baixe a nova versão na página de lançamentos",
+  "update.restartHint": "O iRemote reinicia para atualizar, encerrando conexões remotas em andamento",
+  "update.manualHint": "Esta cópia do iRemote não pode se atualizar sozinha (não foi instalada pelo instalador); baixe a nova versão na página de lançamentos",
   "update.channel": "Canal",
   "update.channel.stable": "Estável",
   "update.channel.prerelease": "Pré-lançamento",
@@ -183,12 +183,12 @@ const pt: Record<MsgKey, Msg> = {
   "update.problem.network": "não foi possível acessar o GitHub ({detail})",
   "update.problem.corrupted": "o arquivo baixado falhou na verificação e não foi instalado",
   "update.problem.declined": "permissão negada (requer direitos de administrador)",
-  "update.problem.noPermission": "sem permissão para substituir o Airhand; atualize com uma conta de administrador ou baixe na página de lançamentos",
+  "update.problem.noPermission": "sem permissão para substituir o iRemote; atualize com uma conta de administrador ou baixe na página de lançamentos",
   "update.problem.install": "falha na instalação ({detail})",
 
   "confirm.close.title": "Fechar a janela?",
   "confirm.close.body": (p) =>
-    `${p.n} ${plural(p.n, "conexão remota será desconectada", "conexões remotas serão desconectadas")}. O Airhand continua rodando na bandeja, então este computador ainda poderá ser controlado.`,
+    `${p.n} ${plural(p.n, "conexão remota será desconectada", "conexões remotas serão desconectadas")}. O iRemote continua rodando na bandeja, então este computador ainda poderá ser controlado.`,
   "confirm.close.ok": "Desconectar e fechar",
   "confirm.newCode.title": "Alterar o código de controle?",
   "confirm.newCode.body": "O código antigo deixará de funcionar imediatamente, conexões que controlam este computador serão encerradas e dispositivos pareados precisarão do código de pareamento novamente.",
@@ -197,14 +197,14 @@ const pt: Record<MsgKey, Msg> = {
   "confirm.forgetPaired.body": (p) =>
     `${p.n} ${plural(p.n, "dispositivo precisará", "dispositivos precisarão")} informar o código de pareamento novamente na próxima conexão.`,
   "confirm.forgetPaired.ok": "Esquecer todos",
-  "confirm.quit.title": "Sair do Airhand?",
+  "confirm.quit.title": "Sair do iRemote?",
   "confirm.quit.body": "Ao sair, este computador não poderá ser controlado remotamente e todas as conexões remotas em andamento serão encerradas.",
   "confirm.quit.ok": "Sair",
   "confirm.cancel": "Cancelar",
 
   "connect.eyebrow": "Controle remoto",
   "connect.title": "Conectar a outro dispositivo",
-  "connect.hint": "Digite o código de controle de 6 dígitos exibido na tela inicial do Airhand do outro dispositivo",
+  "connect.hint": "Digite o código de controle de 6 dígitos exibido na tela inicial do iRemote do outro dispositivo",
   "connect.prefer": "Prefere {codec}",
   "connect.busy": "Conectando…",
   "connect.waitServer": "Aguardando o servidor…",
@@ -415,10 +415,10 @@ const pt: Record<MsgKey, Msg> = {
   "mic.ready": "Ative o encaminhamento e selecione {device} como entrada no aplicativo remoto. O áudio é enviado enquanto você visualiza esta conexão.",
   "mic.live": "Enviando. Selecione {device} como entrada no aplicativo remoto.",
   "mic.macPermission": "O macOS pode solicitar permissão para o aplicativo usar áudio do sistema.",
-  "mic.noDriver": "O computador remoto precisa do driver usbip-win2 (o mesmo usado pelos controles): execute o instalador do Airhand lá novamente e escolha instalá-lo (ou baixe em github.com/vadimgrn/usbip-win2/releases). Não é preciso reiniciar o Airhand",
-  "mic.preparing": "Criando Airhand Microphone no computador remoto. O envio começará assim que estiver pronto",
+  "mic.noDriver": "O computador remoto precisa do driver usbip-win2 (o mesmo usado pelos controles): execute o instalador do iRemote lá novamente e escolha instalá-lo (ou baixe em github.com/vadimgrn/usbip-win2/releases). Não é preciso reiniciar o iRemote",
+  "mic.preparing": "Criando iRemote Microphone no computador remoto. O envio começará assim que estiver pronto",
   "mic.noDevice": "Ative o encaminhamento para instalar o driver de microfone virtual da Steam no computador remoto",
-  "mic.steamMissing": "Instale a Steam no computador remoto para que o Airhand possa usar o driver de microfone dela",
+  "mic.steamMissing": "Instale a Steam no computador remoto para que o iRemote possa usar o driver de microfone dela",
   "mic.setupFailed": "O microfone virtual da Steam no computador remoto não está pronto ({detail}). Desligue e ligue o encaminhamento para tentar novamente após resolver o problema",
   "mic.busy": "Outro controlador está usando o microfone remoto. Você assumirá quando ele encerrar",
   "mic.failed": "O computador remoto não conseguiu abrir {device} e está tentando novamente ({detail})",
@@ -433,16 +433,16 @@ const pt: Record<MsgKey, Msg> = {
   "privacy.starting": "Ativando: o computador remoto está alternando para o monitor virtual; isso leva alguns segundos",
   "privacy.on": "Ativo: os monitores remotos estão apagados e teclado/mouse físicos desativados. Desliga 30 segundos após desconectar (reconectar a tempo mantém ativo)",
   "privacy.failed": "Não foi possível ativar ({detail}); a tela remota voltou ao normal. Você pode tentar novamente",
-  "privacy.unavailable": "Indisponível no computador remoto: o Airhand precisa estar instalado para todos os usuários junto com o driver de monitor virtual",
+  "privacy.unavailable": "Indisponível no computador remoto: o iRemote precisa estar instalado para todos os usuários junto com o driver de monitor virtual",
   "privacy.notAllowed": "As configurações do computador remoto não permitem o modo privacidade (privacy_mode em config.toml)",
   "privacy.note": "Quem estiver fisicamente no computador remoto pode encerrar o modo privacidade desconectando-o da rede ou reiniciando",
   "privacy.offMac": "Apaga todas as telas do Mac remoto e bloqueia teclado, mouse e trackpad, para que só você veja e controle. Desliga sozinho ao desconectar",
   "privacy.startingMac": "Ativando",
   "gamepad.send": "Conectar controles ao computador remoto",
   "gamepad.ready": "Cada controle conectado aqui aparece no computador remoto como um controle Xbox 360 enquanto você visualiza esta sessão. Jogos também ativam a vibração",
-  "gamepad.noDriverWindows": "O computador remoto precisa do driver de controles usbip-win2: execute o instalador do Airhand lá novamente e escolha instalá-lo (ou baixe em github.com/vadimgrn/usbip-win2/releases). Não é preciso reiniciar o Airhand",
+  "gamepad.noDriverWindows": "O computador remoto precisa do driver de controles usbip-win2: execute o instalador do iRemote lá novamente e escolha instalá-lo (ou baixe em github.com/vadimgrn/usbip-win2/releases). Não é preciso reiniciar o iRemote",
   "gamepad.noDriverLinux": "O computador remoto não tem uinput nem vhci-hcd: execute sudo modprobe uinput lá",
-  "gamepad.noPermission": "O Airhand no computador remoto não tem acesso a /dev/uinput: instale as regras de controle da Steam (steam-devices) ou adicione a regra udev da documentação do Airhand",
+  "gamepad.noPermission": "O iRemote no computador remoto não tem acesso a /dev/uinput: instale as regras de controle da Steam (steam-devices) ou adicione a regra udev da documentação do iRemote",
   "gamepad.failed": "O computador remoto não conseguiu conectar um controle virtual ({detail}). Uma nova tentativa ocorre quando você usar o controle",
   "gamepad.unsupported": "O computador remoto não suporta controles virtuais",
   "gamepad.unsupportedMac": "O dispositivo remoto é um Mac: o macOS não permite controles virtuais",
@@ -450,7 +450,7 @@ const pt: Record<MsgKey, Msg> = {
   "gamepad.pad": "{n}. {name}",
   "gamepad.noRumble": "(sem vibração)",
   "gamepad.note": "Os controles vão para a conexão ativa. Botões de Xbox, PlayStation, Switch Pro e outros são mapeados para o padrão Xbox",
-  "privacy.unavailableMac": "Indisponível no Mac remoto: alguém nesse Mac precisa autorizar o Airhand em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade",
+  "privacy.unavailableMac": "Indisponível no Mac remoto: alguém nesse Mac precisa autorizar o iRemote em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade",
 
   "combo.winStart": "Menu Iniciar (Win)",
   "combo.altTab": "Alternar janelas (Alt + Tab)",
@@ -480,10 +480,10 @@ const pt: Record<MsgKey, Msg> = {
   "notice.audioFailed": "O computador remoto não conseguiu capturar o áudio, tentando novamente: {detail}",
   "notice.missingPermissions": (p) =>
     p.screen && p.input
-      ? "O Mac remoto ainda não autorizou Gravação de Tela e Áudio do Sistema e Acessibilidade para o Airhand, por isso não há imagem, som nem controle. Alguém nesse Mac precisa autorizar ambos em Ajustes do Sistema → Privacidade e Segurança e reabrir o Airhand"
+      ? "O Mac remoto ainda não autorizou Gravação de Tela e Áudio do Sistema e Acessibilidade para o iRemote, por isso não há imagem, som nem controle. Alguém nesse Mac precisa autorizar ambos em Ajustes do Sistema → Privacidade e Segurança e reabrir o iRemote"
       : p.input
-        ? "O Mac remoto ainda não autorizou Acessibilidade para o Airhand, por isso teclado e mouse não podem ser controlados. Alguém nesse Mac precisa autorizar o Airhand em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade"
-        : "O Mac remoto ainda não autorizou Gravação de Tela e Áudio do Sistema para o Airhand, por isso não há imagem nem som. Alguém nesse Mac precisa autorizar em Ajustes do Sistema → Privacidade e Segurança → Gravação de Tela e Áudio do Sistema e reabrir o Airhand",
+        ? "O Mac remoto ainda não autorizou Acessibilidade para o iRemote, por isso teclado e mouse não podem ser controlados. Alguém nesse Mac precisa autorizar o iRemote em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade"
+        : "O Mac remoto ainda não autorizou Gravação de Tela e Áudio do Sistema para o iRemote, por isso não há imagem nem som. Alguém nesse Mac precisa autorizar em Ajustes do Sistema → Privacidade e Segurança → Gravação de Tela e Áudio do Sistema e reabrir o iRemote",
   "notice.awdl":
     "O Mac remoto está no Wi-Fi e recursos como AirDrop/AirPlay usam a placa sem fio, podendo causar engasgos periódicos. Conecte-o por cabo de rede ou ative “Pausar AirDrop durante o controle remoto” em Configurações → Este dispositivo nesse Mac",
   "notice.windowsToGo":
@@ -492,7 +492,7 @@ const pt: Record<MsgKey, Msg> = {
   "notice.codecFallback": "Este computador não consegue decodificar vídeo {codec}. Alterado para {to}",
   "notice.noOpus": "Este computador não consegue decodificar áudio Opus, portanto o som remoto não pode ser reproduzido",
   "notice.fileError": "Não foi possível transferir “{name}”: {reason}",
-  "notice.filesUnsupported": "A versão do Airhand no computador remoto é antiga demais para transferir arquivos pela área de transferência",
+  "notice.filesUnsupported": "A versão do iRemote no computador remoto é antiga demais para transferir arquivos pela área de transferência",
   "notice.gamepadUnavailable": "O controle não está sendo enviado ao computador remoto: {reason}",
   "fileError.notFound": "arquivo não encontrado (excluído ou renomeado)",
   "fileError.denied": "permissão negada",
@@ -506,7 +506,7 @@ const pt: Record<MsgKey, Msg> = {
   "fileError.closed": "a conexão foi perdida",
   "notice.iosViewOnly": "O dispositivo remoto é um iPhone / iPad: o iOS não permite que outros apps o controlem, somente visualização",
   "notice.androidNoInput":
-    "O controle remoto (serviço de acessibilidade do Airhand) está desligado no celular remoto; você pode visualizar, mas não controlar. O dono do celular pode ativá-lo em Airhand → Compartilhar tela",
+    "O controle remoto (serviço de acessibilidade do iRemote) está desligado no celular remoto; você pode visualizar, mas não controlar. O dono do celular pode ativá-lo em iRemote → Compartilhar tela",
 
   "web.insecure.title": "Abra esta página via HTTPS",
   "web.insecure.body":
@@ -521,7 +521,7 @@ const pt: Record<MsgKey, Msg> = {
   "problem.certMismatch": "O certificado do servidor não corresponde à impressão digital fixada (ou memorizada na primeira conexão). Alguém pode estar interceptando a conexão. Se o servidor realmente trocou de certificado, informe a nova impressão digital (em Configurações → Servidor, ou apague [server_trust] em config.toml; AIRHAND_SERVER_FP / server-trust.txt no console web)",
   "problem.incompatible": (p) =>
     Number(p.server) > Number(p.client)
-      ? "Incompatível com o servidor: o servidor é mais recente, atualize o Airhand"
+      ? "Incompatível com o servidor: o servidor é mais recente, atualize o iRemote"
       : "Incompatível com o servidor: o servidor é mais antigo, atualize o servidor",
   "problem.serverLost": "Conexão perdida com o servidor: {detail}",
   "problem.notConnected": "Ainda não conectado ao servidor; tente novamente em instantes",
@@ -534,14 +534,14 @@ const pt: Record<MsgKey, Msg> = {
   "problem.serverTimeout": "O servidor não respondeu a tempo",
   "problem.hostOffline": "O computador remoto está offline",
   "problem.hostKeyChanged":
-    "A identidade do dispositivo remoto mudou desde a última conexão: o Airhand pode ter sido reinstalado ou alguém pode estar se passando por ele. Após confirmar que foi reinstalado, digite o código de pareamento atual para parear novamente",
-  "problem.pairingRequired": "Primeira conexão com este dispositivo: informe o código de pareamento exibido nele (na tela inicial do Airhand no computador, ou em Compartilhar tela no celular)",
+    "A identidade do dispositivo remoto mudou desde a última conexão: o iRemote pode ter sido reinstalado ou alguém pode estar se passando por ele. Após confirmar que foi reinstalado, digite o código de pareamento atual para parear novamente",
+  "problem.pairingRequired": "Primeira conexão com este dispositivo: informe o código de pareamento exibido nele (na tela inicial do iRemote no computador, ou em Compartilhar tela no celular)",
   "problem.pairingFailed": "Código de pareamento incorreto; verifique o código exibido no dispositivo remoto",
   "problem.pairingUnavailable": "O dispositivo remoto pausou o pareamento (muitos códigos incorretos): peça ao usuário para gerar um novo código de pareamento",
   "problem.peerIncompatible": (p) =>
     Number(p.peer) > Number(p.ours)
-      ? "Incompatível com o computador remoto: ele é mais recente, atualize o Airhand neste computador"
-      : "Incompatível com o computador remoto: ele é mais antigo, peça para atualizar o Airhand lá",
+      ? "Incompatível com o computador remoto: ele é mais recente, atualize o iRemote neste computador"
+      : "Incompatível com o computador remoto: ele é mais antigo, peça para atualizar o iRemote lá",
   "problem.terminalUnavailable": "O dispositivo remoto não permite terminal remoto (o usuário pode ativar “Permitir terminal remoto” em Configurações → Este dispositivo) ou não suporta (celulares)",
   "problem.hostEnded": "O computador remoto encerrou a sessão",
   "problem.hostUnresponsive": "O computador remoto parou de responder",
@@ -551,7 +551,7 @@ const pt: Record<MsgKey, Msg> = {
   "problem.noSession": "Sessão não encontrada",
   "problem.noClipboardText": "Não há texto na área de transferência local",
   "problem.failed": "Erro: {detail}",
-  "problem.consoleLost": "Conexão perdida com o serviço controlador do Airhand",
+  "problem.consoleLost": "Conexão perdida com o serviço controlador do iRemote",
   "problem.clipboardBlocked":
     "O navegador não permitiu ler a área de transferência. Permita o acesso nas configurações do site (barra de endereço)",
 
@@ -576,6 +576,21 @@ const pt: Record<MsgKey, Msg> = {
   "connect.unattendedHint": "Informe a senha configurada no servidor para acessar sem precisar do código de autorização da estação cliente",
   "connect.rememberPassword": "Lembrar senha para sempre acessar",
   "session.unlockAndReconnect": "Liberar e reconectar",
+  "connect.modeCode": "Código",
+  "connect.modeHost": "IP / Hostname",
+  "connect.hostLabel": "IP local, hostname, nome (AD) ou estação",
+  "connect.hostPlaceholder": "Ex.: 10.172.5.36, SRV-TS01 ou Maria Silva…",
+  "connect.hostHint": "Conecte diretamente pelo IP local, hostname (incluindo estações do Windows Server) ou nome do usuário no AD",
+  "connect.pickStation": "Múltiplas estações encontradas — escolha em qual conectar:",
+  "connect.hostNotFound": "Nenhum computador ou estação online encontrado para esse endereço/nome",
+  "directory.ldapActive": "LDAP / AD ativo",
+  "directory.ldapPasswordPlaceholder": "Senha do servidor ou usuario:senha do AD",
+  "directory.filterAll": "Todos",
+  "directory.filterRds": "Windows Server / RDS",
+  "directory.filterActive": "Em uso",
+  "directory.copyIp": "Copiar IP",
+  "devices.pin": "Fixar favorito",
+  "devices.unpin": "Remover dos favoritos",
 };
 
 export default pt;

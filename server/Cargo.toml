@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 airhand-proto = { path = "../crates/airhand-proto" }
+airhand-ldap = { path = "../crates/airhand-ldap" }
 # 只用它的 wire 模块（从流里读写长度前缀帧：协议库只做编解码，不碰 IO）。关掉默认的 client：
 # 服务器不用把 Noise、SPAKE2 这些客户端才用的库编译进去（Docker 构建的 `cargo build -p airhand-server` 也是）
 airhand-link = { path = "../crates/airhand-link", default-features = false }

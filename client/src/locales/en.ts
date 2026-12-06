@@ -4,7 +4,7 @@ import type { Msg, MsgKey, Params } from "../lib/i18n.ts";
 const plural = (n: Params[string], one: string, many: string) => (Number(n) === 1 ? one : many);
 
 const en: Record<MsgKey, Msg> = {
-  "app.title": "Airemoten",
+  "app.title": "iRemote",
 
   "common.connecting": "Connecting…",
   "common.disconnected": "Disconnected",
@@ -26,7 +26,7 @@ const en: Record<MsgKey, Msg> = {
   "window.minimize": "Minimize",
   "window.maximize": "Maximize",
   "window.restore": "Restore down",
-  "window.close": "Close the window (Airhand keeps running in the tray)",
+  "window.close": "Close the window (iRemote keeps running in the tray)",
   "server.title": "Relay server",
   "server.connected": "Server connected",
   "server.connecting": "Connecting to server…",
@@ -34,7 +34,7 @@ const en: Record<MsgKey, Msg> = {
   "server.short.connected": "Online",
   "server.short.connecting": "Connecting",
   "server.short.offline": "Offline",
-  "server.hint": "Airhand finds remote computers and sets up connections through this server. When the two computers can reach each other directly, the screen doesn't pass through it",
+  "server.hint": "iRemote finds remote computers and sets up connections through this server. When the two computers can reach each other directly, the screen doesn't pass through it",
   "server.address": "Server address",
   "server.retrying": "Retrying automatically…",
   "server.retryLater": "Will retry automatically",
@@ -46,7 +46,7 @@ const en: Record<MsgKey, Msg> = {
   "server.fingerprintPlaceholder": "SHA-256 fingerprint printed in the server log",
   "server.invalidAddress": "Use host:port, e.g. relay.example.com:4433 (put IPv6 addresses in brackets)",
   "server.invalidFingerprint": "The fingerprint must be 64 hex digits (colons and spaces are allowed)",
-  "server.pinnedHint": "Only this certificate is accepted: if the server's certificate doesn't match, Airhand refuses to connect, so nobody can impersonate the server",
+  "server.pinnedHint": "Only this certificate is accepted: if the server's certificate doesn't match, iRemote refuses to connect, so nobody can impersonate the server",
   "server.unpinnedEditHint": "Empty: the server's certificate is remembered on the first connection, and a different one is refused later",
   "server.remembered": "Certificate remembered on the first connection",
   "server.pinRemembered": "Pin it",
@@ -72,7 +72,7 @@ const en: Record<MsgKey, Msg> = {
   "host.newPairing": "Change the pairing code",
   "host.pairingLocked": "Pairing is paused after too many wrong pairing codes. A new pairing code resumes it",
   "host.pairingLockedAction": "New pairing code",
-  "host.share": "Give the control code to the other person: entering it in Airhand lets them control this computer. The first time, they also need the pairing code.",
+  "host.share": "Give the control code to the other person: entering it in iRemote lets them control this computer. The first time, they also need the pairing code.",
   "host.controlledBy": (p) => `${p.n} ${plural(p.n, "device is", "devices are")} controlling this computer`,
   "host.kickAll": "Disconnect all",
   "host.unknownDevice": "Unknown device",
@@ -82,9 +82,9 @@ const en: Record<MsgKey, Msg> = {
   "host.stopped": "The host service isn't running, so this computer can't be controlled right now.",
   "host.startService": "Start the service",
   "host.starting": "Starting the host service…",
-  "host.elsewhere": "The host runs for the other user at the screen (fast user switching or Remote Desktop); the control code is in that user's Airhand.",
+  "host.elsewhere": "The host runs for the other user at the screen (fast user switching or Remote Desktop); the control code is in that user's iRemote.",
   "host.perm.title": "Allow these two permissions so this Mac can be controlled",
-  "host.perm.screen": "Screen & System Audio Recording: lets the other side see the screen and hear the sound (reopen Airhand after allowing it)",
+  "host.perm.screen": "Screen & System Audio Recording: lets the other side see the screen and hear the sound (reopen iRemote after allowing it)",
   "host.perm.input": "Accessibility: lets the other side use the keyboard and mouse",
   "host.perm.open": "Open Settings",
   "host.windowsToGo": "Windows is marked as Windows To Go, so there's no hardware encoding and the remote picture has a low frame rate. Not booting from a USB drive? Set PortableOperatingSystem in HKLM\\SYSTEM\\CurrentControlSet\\Control to 0, then restart.",
@@ -108,11 +108,11 @@ const en: Record<MsgKey, Msg> = {
   "theme.systemNow.dark": "Follows the system setting, dark right now",
   "settings.startup": "Startup",
   "autostart.service": "Start with Windows",
-  "autostart.serviceHint": "This computer can be controlled right after it starts (before anyone signs in), and Airhand runs in the tray after signing in",
+  "autostart.serviceHint": "This computer can be controlled right after it starts (before anyone signs in), and iRemote runs in the tray after signing in",
   "autostart.user": "Start when you sign in",
-  "autostart.userHint": "Airhand runs in the tray after you sign in, so this computer can be controlled",
-  "autostart.macHint": "Airhand runs in the menu bar after you log in, so this Mac can be controlled",
-  "autostart.notInstalled": "Move Airhand to the Applications folder first",
+  "autostart.userHint": "iRemote runs in the tray after you sign in, so this computer can be controlled",
+  "autostart.macHint": "iRemote runs in the menu bar after you log in, so this Mac can be controlled",
+  "autostart.notInstalled": "Move iRemote to the Applications folder first",
   "autostart.needsApproval": "Needs to be allowed in System Settings: click the switch to open it",
   "settings.remote": "While being controlled",
   "lockOnEnd.title": "Lock the screen when remote control ends",
@@ -140,9 +140,9 @@ const en: Record<MsgKey, Msg> = {
   "about.desktop": "Desktop v{version}",
   "about.web": "Web console v{version}",
   "about.tagline": "High-performance, low-latency remote desktop",
-  "about.uninstall": "Uninstall Airhand…",
-  "about.uninstallHint": "Removes Airhand and all its data from this Mac",
-  "about.quit": "Quit Airhand",
+  "about.uninstall": "Uninstall iRemote…",
+  "about.uninstallHint": "Removes iRemote and all its data from this Mac",
+  "about.quit": "Quit iRemote",
   "about.quitHint": "The host stops too, so this computer can't be controlled anymore",
   "menu.config": "Config file",
   "menu.configHint": "Settings and My devices are saved in this file",
@@ -159,10 +159,10 @@ const en: Record<MsgKey, Msg> = {
   "update.badge": "Update available: v{version}",
   "update.idle": "Not checked yet",
   "update.checking": "Checking for updates…",
-  "update.upToDate": "Airhand is up to date",
+  "update.upToDate": "iRemote is up to date",
   "update.available": "v{version} is available",
   "update.downloading": "Downloading v{version}… {pct}%",
-  "update.installing": "Installing v{version}, Airhand reopens when it's done…",
+  "update.installing": "Installing v{version}, iRemote reopens when it's done…",
   "update.failedCheck": "Couldn't check for updates: {reason}",
   "update.failedInstall": "Couldn't update to v{version}: {reason}",
   "update.prereleaseBadge": "Pre-release",
@@ -171,8 +171,8 @@ const en: Record<MsgKey, Msg> = {
   "update.download": "Download",
   "update.retry": "Retry",
   "update.notes": "What's new",
-  "update.restartHint": "Airhand restarts to update, which ends the remote connections in progress",
-  "update.manualHint": "This copy of Airhand can't update itself (it wasn't installed with the installer); download the new version from the release page",
+  "update.restartHint": "iRemote restarts to update, which ends the remote connections in progress",
+  "update.manualHint": "This copy of iRemote can't update itself (it wasn't installed with the installer); download the new version from the release page",
   "update.channel": "Channel",
   "update.channel.stable": "Stable",
   "update.channel.prerelease": "Pre-release",
@@ -183,12 +183,12 @@ const en: Record<MsgKey, Msg> = {
   "update.problem.network": "can't reach GitHub ({detail})",
   "update.problem.corrupted": "the download failed verification and wasn't installed",
   "update.problem.declined": "permission wasn't granted (needs administrator rights)",
-  "update.problem.noPermission": "no permission to replace Airhand; update from an administrator account or download it from the release page",
+  "update.problem.noPermission": "no permission to replace iRemote; update from an administrator account or download it from the release page",
   "update.problem.install": "installation failed ({detail})",
 
   "confirm.close.title": "Close the window?",
   "confirm.close.body": (p) =>
-    `${p.n} remote ${plural(p.n, "connection", "connections")} will be disconnected. Airhand keeps running in the tray, so this computer can still be controlled.`,
+    `${p.n} remote ${plural(p.n, "connection", "connections")} will be disconnected. iRemote keeps running in the tray, so this computer can still be controlled.`,
   "confirm.close.ok": "Disconnect and close",
   "confirm.newCode.title": "Change the control code?",
   "confirm.newCode.body": "The old code stops working right away, connections controlling this computer end, and paired devices need the pairing code again.",
@@ -197,14 +197,14 @@ const en: Record<MsgKey, Msg> = {
   "confirm.forgetPaired.body": (p) =>
     `${p.n} ${plural(p.n, "device needs", "devices need")} the pairing code again next time ${plural(p.n, "it connects", "they connect")} to this computer.`,
   "confirm.forgetPaired.ok": "Forget all",
-  "confirm.quit.title": "Quit Airhand?",
+  "confirm.quit.title": "Quit iRemote?",
   "confirm.quit.body": "After quitting, this computer can't be controlled remotely, and remote connections in progress end.",
   "confirm.quit.ok": "Quit",
   "confirm.cancel": "Cancel",
 
   "connect.eyebrow": "Remote control",
   "connect.title": "Connect to another device",
-  "connect.hint": "Enter the 6-digit control code shown on the home page of the other device's Airhand",
+  "connect.hint": "Enter the 6-digit control code shown on the home page of the other device's iRemote",
   "connect.prefer": "Prefers {codec}",
   "connect.busy": "Connecting…",
   "connect.waitServer": "Waiting for the server…",
@@ -214,7 +214,7 @@ const en: Record<MsgKey, Msg> = {
   "connect.quality": "Quality",
   "connect.clear": "Clear",
   "connect.pairing": "Pairing code",
-  "connect.pairingHint": "The 6-digit pairing code shown on the remote device (on Airhand's home page on a computer, under Share screen in Airhand on a phone). Once paired, it remembers this computer",
+  "connect.pairingHint": "The 6-digit pairing code shown on the remote device (on iRemote's home page on a computer, under Share screen in iRemote on a phone). Once paired, it remembers this computer",
   "connect.customQuality": "Custom quality",
   "connect.terminal": "Terminal",
   "connect.terminalTip": "Open a command-line terminal on the remote computer, without the screen (for running programs like claude, codex or pi)",
@@ -358,7 +358,7 @@ const en: Record<MsgKey, Msg> = {
   "session.reconnect": "Reconnect",
   "session.pairAndReconnect": "Pair and reconnect",
   "session.safety": "Safety code {code}",
-  "session.safetyHint": "End-to-end encrypted. If the remote device shows the same safety code (under “controlling this computer” on Airhand's home page on a computer, under Share screen on a phone), nobody is in between",
+  "session.safetyHint": "End-to-end encrypted. If the remote device shows the same safety code (under “controlling this computer” on iRemote's home page on a computer, under Share screen on a phone), nobody is in between",
   "session.close": "Close",
   "session.reconnecting": "Reconnecting…",
   "session.connecting": "Connecting…",
@@ -415,11 +415,11 @@ const en: Record<MsgKey, Msg> = {
   "mic.ready": "Turn on forwarding, then choose {device} as the input in the remote app. Audio is sent while you’re viewing this connection.",
   "mic.live": "Sending. Choose {device} as the input in the remote app.",
   "mic.macPermission": "macOS may ask you to allow the app using this device to record system audio.",
-  "mic.noDriver": "The remote computer needs the driver usbip-win2 (the one gamepads use too): run the Airhand installer there again and choose to install it (or get it from github.com/vadimgrn/usbip-win2/releases). No need to restart Airhand",
-  "mic.preparing": "Creating Airhand Microphone on the remote computer. Forwarding will start when it’s ready",
+  "mic.noDriver": "The remote computer needs the driver usbip-win2 (the one gamepads use too): run the iRemote installer there again and choose to install it (or get it from github.com/vadimgrn/usbip-win2/releases). No need to restart iRemote",
+  "mic.preparing": "Creating iRemote Microphone on the remote computer. Forwarding will start when it’s ready",
   // Older Windows hosts, which use Steam Streaming Microphone
   "mic.noDevice": "Turn on forwarding to install the virtual microphone driver included with Steam on the remote computer",
-  "mic.steamMissing": "Install Steam on the remote computer so Airhand can use its microphone driver",
+  "mic.steamMissing": "Install Steam on the remote computer so iRemote can use its microphone driver",
   "mic.setupFailed": "The Steam virtual microphone on the remote computer isn’t ready ({detail}). Turn forwarding off and on to retry after addressing the issue",
   "mic.busy": "Another controller is using the remote microphone. You'll take over when it stops",
   "mic.failed": "The remote computer can’t open {device} and is retrying ({detail})",
@@ -434,7 +434,7 @@ const en: Record<MsgKey, Msg> = {
   "privacy.starting": "Turning on: the remote computer is switching to a virtual display, this takes a few seconds",
   "privacy.on": "On: the remote computer's monitors are blank and its keyboard and mouse don't work. Turns off 30 seconds after you disconnect (reconnecting in time keeps it on)",
   "privacy.failed": "Couldn't turn it on ({detail}), the remote screen is back to normal. You can try again",
-  "privacy.unavailable": "Not available on the remote computer: Airhand has to be installed for all users, together with the virtual display driver",
+  "privacy.unavailable": "Not available on the remote computer: iRemote has to be installed for all users, together with the virtual display driver",
   "privacy.notAllowed": "The remote computer's settings don't allow privacy mode (privacy_mode in config.toml)",
   "privacy.note": "Someone at the remote computer can end privacy mode by disconnecting it from the network or restarting it",
   // The remote computer is a Mac: its displays are blanked and covered, no virtual display (see client/src-tauri/src/host/virtual_display/curtain.rs)
@@ -442,9 +442,9 @@ const en: Record<MsgKey, Msg> = {
   "privacy.startingMac": "Turning on",
   "gamepad.send": "Plug gamepads into the remote computer",
   "gamepad.ready": "Each gamepad connected here shows up on the remote computer as an Xbox 360 controller while you're viewing this connection. Games can make it vibrate",
-  "gamepad.noDriverWindows": "The remote computer needs the gamepad driver usbip-win2: run the Airhand installer there again and choose to install it (or get it from github.com/vadimgrn/usbip-win2/releases). No need to restart Airhand",
+  "gamepad.noDriverWindows": "The remote computer needs the gamepad driver usbip-win2: run the iRemote installer there again and choose to install it (or get it from github.com/vadimgrn/usbip-win2/releases). No need to restart iRemote",
   "gamepad.noDriverLinux": "The remote computer has neither uinput nor vhci-hcd: run sudo modprobe uinput there",
-  "gamepad.noPermission": "Airhand on the remote computer can't use /dev/uinput: install Steam's controller rules (steam-devices) or add the udev rule from the Airhand docs",
+  "gamepad.noPermission": "iRemote on the remote computer can't use /dev/uinput: install Steam's controller rules (steam-devices) or add the udev rule from the iRemote docs",
   "gamepad.failed": "The remote computer couldn't plug in a virtual gamepad ({detail}). It tries again when you use the gamepad",
   "gamepad.unsupported": "The remote computer can't take gamepads",
   "gamepad.unsupportedMac": "The remote is a Mac: macOS doesn't allow virtual gamepads",
@@ -452,7 +452,7 @@ const en: Record<MsgKey, Msg> = {
   "gamepad.pad": "{n}. {name}",
   "gamepad.noRumble": "(can't vibrate)",
   "gamepad.note": "Gamepads go to the connection you're viewing. Buttons of Xbox, PlayStation, Switch Pro and other gamepads map to the Xbox positions",
-  "privacy.unavailableMac": "Not available on the remote Mac: someone at that Mac has to allow Airhand in System Settings → Privacy & Security → Accessibility first (it's needed to block its keyboard and mouse)",
+  "privacy.unavailableMac": "Not available on the remote Mac: someone at that Mac has to allow iRemote in System Settings → Privacy & Security → Accessibility first (it's needed to block its keyboard and mouse)",
 
   "combo.winStart": "Start menu (Win)",
   "combo.altTab": "Switch windows (Alt + Tab)",
@@ -482,19 +482,19 @@ const en: Record<MsgKey, Msg> = {
   "notice.audioFailed": "The remote computer can't capture sound, retrying: {detail}",
   "notice.missingPermissions": (p) =>
     p.screen && p.input
-      ? "The remote Mac hasn't allowed Airhand Screen & System Audio Recording and Accessibility, so there's no picture or sound and it can't be controlled. Someone at that Mac needs to allow both in System Settings → Privacy & Security, then reopen Airhand"
+      ? "The remote Mac hasn't allowed iRemote Screen & System Audio Recording and Accessibility, so there's no picture or sound and it can't be controlled. Someone at that Mac needs to allow both in System Settings → Privacy & Security, then reopen iRemote"
       : p.input
-        ? "The remote Mac hasn't allowed Airhand Accessibility, so its keyboard and mouse can't be controlled. Someone at that Mac needs to allow Airhand in System Settings → Privacy & Security → Accessibility"
-        : "The remote Mac hasn't allowed Airhand Screen & System Audio Recording, so there's no picture or sound. Someone at that Mac needs to allow Airhand in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen Airhand",
+        ? "The remote Mac hasn't allowed iRemote Accessibility, so its keyboard and mouse can't be controlled. Someone at that Mac needs to allow iRemote in System Settings → Privacy & Security → Accessibility"
+        : "The remote Mac hasn't allowed iRemote Screen & System Audio Recording, so there's no picture or sound. Someone at that Mac needs to allow iRemote in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen iRemote",
   "notice.awdl":
-    "The remote Mac is on Wi-Fi, and AirDrop, AirPlay and similar features keep borrowing its wireless card, so the picture may stutter now and then. Plug it into Ethernet, or turn on “Pause AirDrop during remote control” in Airhand's Settings → This device on that Mac",
+    "The remote Mac is on Wi-Fi, and AirDrop, AirPlay and similar features keep borrowing its wireless card, so the picture may stutter now and then. Plug it into Ethernet, or turn on “Pause AirDrop during remote control” in iRemote's Settings → This device on that Mac",
   "notice.windowsToGo":
     "The remote computer's Windows is marked as Windows To Go, so Windows won't let apps use the graphics card to encode: the picture is software-encoded, with a low frame rate and high CPU use. If it doesn't boot from a USB drive (setup tools and cloned systems often leave this mark), set PortableOperatingSystem under HKLM\\SYSTEM\\CurrentControlSet\\Control to 0 in that computer's registry, then restart it",
   "notice.h264Undecodable": "This computer can't decode the H.264 video",
   "notice.codecFallback": "This computer can't decode {codec} video. Switched to {to}",
   "notice.noOpus": "This computer can't decode Opus, so remote sound can't be played",
   "notice.fileError": "Couldn't transfer “{name}”: {reason}",
-  "notice.filesUnsupported": "The remote Airhand is too old to transfer files through the clipboard",
+  "notice.filesUnsupported": "The remote iRemote is too old to transfer files through the clipboard",
   "notice.gamepadUnavailable": "The gamepad isn't sent to the remote computer: {reason}",
   "fileError.notFound": "it's gone (deleted or renamed)",
   "fileError.denied": "permission denied",
@@ -508,7 +508,7 @@ const en: Record<MsgKey, Msg> = {
   "fileError.closed": "the connection was lost",
   "notice.iosViewOnly": "The remote is an iPhone / iPad: iOS doesn't let other apps control it, so you can only watch",
   "notice.androidNoInput":
-    "Remote control (Airhand's accessibility service) is off on the remote phone, so you can watch but not control it. The phone's owner can turn it on in Airhand → Share screen",
+    "Remote control (iRemote's accessibility service) is off on the remote phone, so you can watch but not control it. The phone's owner can turn it on in iRemote → Share screen",
 
   "web.insecure.title": "Open this page over HTTPS",
   "web.insecure.body":
@@ -523,7 +523,7 @@ const en: Record<MsgKey, Msg> = {
   "problem.certMismatch": "The server certificate doesn't match the pinned fingerprint (or the one remembered on the first connection). Someone may be intercepting the connection. If the server really got a new certificate, enter its new fingerprint (on the desktop, in Settings → Server, or delete the remembered [server_trust] in config.toml; AIRHAND_SERVER_FP / server-trust.txt for the web console)",
   "problem.incompatible": (p) =>
     Number(p.server) > Number(p.client)
-      ? "Incompatible with the server: the server is newer, please update Airhand"
+      ? "Incompatible with the server: the server is newer, please update iRemote"
       : "Incompatible with the server: the server is older, please update the server",
   "problem.serverLost": "Lost connection to the server: {detail}",
   "problem.notConnected": "Not connected to the server yet, please try again shortly",
@@ -536,15 +536,15 @@ const en: Record<MsgKey, Msg> = {
   "problem.serverTimeout": "The server didn't respond in time",
   "problem.hostOffline": "The remote computer is offline",
   "problem.hostKeyChanged":
-    "The remote device's identity differs from the last connection: it may have reinstalled Airhand, or someone may be impersonating it. Once you've confirmed it was reinstalled, enter its current pairing code to pair again",
-  "problem.pairingRequired": "First connection to this device: enter its pairing code, shown on that device (on Airhand's home page on a computer, under Share screen in Airhand on a phone)",
+    "The remote device's identity differs from the last connection: it may have reinstalled iRemote, or someone may be impersonating it. Once you've confirmed it was reinstalled, enter its current pairing code to pair again",
+  "problem.pairingRequired": "First connection to this device: enter its pairing code, shown on that device (on iRemote's home page on a computer, under Share screen in iRemote on a phone)",
   "problem.pairingFailed": "Wrong pairing code, check the one shown on the remote device",
   "problem.pairingUnavailable": "The remote device paused pairing (too many wrong codes): ask its user to pick a new pairing code",
   "problem.peerIncompatible": (p) =>
     Number(p.peer) > Number(p.ours)
-      ? "Incompatible with the remote computer: it's newer, please update Airhand on this computer"
-      : "Incompatible with the remote computer: it's older, ask its user to update Airhand",
-  "problem.terminalUnavailable": "The remote device doesn't offer a remote terminal (its user can turn on “Allow remote terminal” in Airhand's Settings → This device), or it can't (phones)",
+      ? "Incompatible with the remote computer: it's newer, please update iRemote on this computer"
+      : "Incompatible with the remote computer: it's older, ask its user to update iRemote",
+  "problem.terminalUnavailable": "The remote device doesn't offer a remote terminal (its user can turn on “Allow remote terminal” in iRemote's Settings → This device), or it can't (phones)",
   "problem.hostEnded": "The remote computer ended the session",
   "problem.hostUnresponsive": "The remote computer stopped responding",
   "problem.kicked": "The remote user disconnected you",
@@ -553,7 +553,7 @@ const en: Record<MsgKey, Msg> = {
   "problem.noSession": "Session not found",
   "problem.noClipboardText": "No text on the local clipboard",
   "problem.failed": "Error: {detail}",
-  "problem.consoleLost": "Lost connection to the Airhand controller service",
+  "problem.consoleLost": "Lost connection to the iRemote controller service",
   "problem.clipboardBlocked":
     "The browser didn't allow reading the clipboard. Allow clipboard access in the site settings (address bar)",
 
@@ -578,6 +578,21 @@ const en: Record<MsgKey, Msg> = {
   "connect.unattendedHint": "Enter the password configured on the server to connect without needing the remote client's pairing code",
   "connect.rememberPassword": "Remember password for future access",
   "session.unlockAndReconnect": "Unlock & reconnect",
+  "connect.modeCode": "Code",
+  "connect.modeHost": "IP / Hostname",
+  "connect.hostLabel": "Local IP, hostname, AD name or station",
+  "connect.hostPlaceholder": "e.g. 10.172.5.36, SRV-TS01 or user name…",
+  "connect.hostHint": "Connect directly by LAN IP, computer hostname (including Windows Server stations) or AD display name",
+  "connect.pickStation": "Multiple matching stations found — choose which one to connect:",
+  "connect.hostNotFound": "No matching online computer or station was found",
+  "directory.ldapActive": "LDAP / AD active",
+  "directory.ldapPasswordPlaceholder": "Server password or AD user:password",
+  "directory.filterAll": "All",
+  "directory.filterRds": "Windows Server / RDS",
+  "directory.filterActive": "In use",
+  "directory.copyIp": "Copy IP",
+  "devices.pin": "Pin to top",
+  "devices.unpin": "Unpin",
 };
 
 export default en;

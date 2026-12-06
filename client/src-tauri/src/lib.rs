@@ -325,7 +325,7 @@ fn show_console_window(app: &AppHandle) {
 }
 
 fn console_title() -> String {
-    "Airemoten".into()
+    "iRemote".into()
 }
 
 /// 主窗口里换了外观：窗口本身跟着换（macOS 的标题栏、窗口的底色），记进 config.toml

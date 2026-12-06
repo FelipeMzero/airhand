@@ -186,6 +186,8 @@ fn test_config(db: Option<std::path::PathBuf>) -> Config {
         connects_per_minute: 1000,
         file_limit: Some(Config::DEFAULT_FILE_LIMIT),
         unattended_password: None,
+        ldap: None,
+        audit_log: None,
     }
 }
 
@@ -318,6 +320,7 @@ async fn the_client_reports_the_servers_signal_version() {
                 version,
                 file_limit: None,
                 unattended_enabled: false,
+                ldap_enabled: false,
             },
         )
         .await

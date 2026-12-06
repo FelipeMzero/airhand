@@ -11,6 +11,7 @@ license = "MIT"
 [dependencies]
 airhand-link = { path = "../crates/airhand-link", features = ["console"] }
 airhand-proto = { path = "../crates/airhand-proto" }
+airhand-ldap = { path = "../crates/airhand-ldap" }
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 base64 = "0.22"

@@ -1,190 +1,165 @@
-<p align="center"><img src="assets/icon.svg" width="96" alt="Airhand"></p>
+# iRemote — Acesso Remoto Corporativo de Baixa Latência
 
-<h1 align="center">Airhand</h1>
-
-<p align="center"><b>High-performance, low-latency remote desktop</b><br>QUIC transport · hardware encoding and decoding · up to 120 fps<br>Windows · macOS · Linux · Android · iOS · browser</p>
-
-<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
+O **iRemote** é uma solução de acesso remoto de alto desempenho baseada em **QUIC (UDP)** com criptografia ponta a ponta **Noise**, codificação por hardware (**AV1 / HEVC / H.264**), áudio, transferência de arquivos pela área de transferência, terminal remoto e suporte nativo a ambientes corporativos **Windows & Windows Server (RDS / Terminal Services)** com integração **LDAP / Active Directory**.
 
 ---
 
-Airhand is a **high-performance, low-latency** remote desktop: the screen is encoded on the GPU (AV1 / HEVC / H.264) at up to 120 fps and sent over QUIC; when the network slows down it skips to the latest frame instead of letting lag pile up; and the mouse pointer is drawn locally, so it moves without delay.
+## Principais Recursos
 
-The same program is both the **host** (the device being controlled) and the **controller** (the device you control it from). The two sides meet through a **relay server** that you deploy yourself. It's small, and Docker Compose deploys it with one command. Enter the other side's 6-digit **control code** to connect.
+- **Conexão por Código, IP Local ou Hostname**:
+  - Conecte digitando o **código de 6 dígitos**, o **IP local** (`10.172.5.36`), o **hostname / FQDN** (`SRV-TS01` / `srv-ts01.empresa.local`) ou o **nome completo do usuário no Active Directory**.
+  - Quando o alvo é um **Windows Server com múltiplas estações RDS**, o iRemote exibe um seletor instantâneo com cada sessão ativa (`Console`, `RDP-Tcp#1 · DOMINIO\usuario`, etc.).
+- **Acesso Não Supervisionado Centralizado + Escolha de Autorização**:
+  - Defina a senha global no servidor (`AIRHAND_UNATTENDED_PASSWORD`) ou use credenciais do **Active Directory (`usuario:senha`)** para conectar sem precisar do código de pareamento exibido na máquina cliente.
+  - Opção **"Lembrar senha para sempre acessar"** ou alternância imediata para o **código de pareamento de 6 dígitos** fornecido pelo usuário remoto.
+- **Integração LDAP / Active Directory (Pure-Rust LDAPv3 / LDAPS)**:
+  - Autenticação administrativa de técnicos via **Active Directory** (com restrição opcional a um grupo do AD, ex.: `TI-Admins` ou `Domain Admins`), tanto no servidor relay quanto no **Console Web**.
+  - Sincronização em cache de **computadores e usuários do AD** (`displayName`, `department`, `OU`, `dNSHostName`, `description`) para busca instantânea por **nome real da pessoa, setor ou descrição do equipamento**.
+- **Suporte Multi-Estação para Windows Server (RDS / Terminal Services)**:
+  - O Serviço do Windows (`iRemote`) supervisiona um agente independente para a sessão de **Console** e para **cada sessão RDP/RDS ativa** (`WTSEnumerateSessionsW`), com mutex e named pipe por sessão, trava entre processos para `config.toml` e códigos persistentes individuais em `[session_codes]`.
+  - **Fallback automático de captura GDI (`BitBlt`)** quando o DXGI Desktop Duplication não está disponível em sessões RDP do Windows Server.
+- **Teclado Automático na Área Remota (Hover Focus)**:
+  - Ao mover o mouse para dentro da tela remota, o teclado responde automaticamente dentro da máquina controlada (incluindo `Keyboard Lock` para `Win` / `Alt+Tab` em tela cheia).
+  - Ao sair com o mouse da área remota, o iRemote libera teclas pressionadas e devolve imediatamente o teclado para o sistema local.
+- **Produtividade, Filtros, Favoritos e Auditoria**:
+  - Filtros rápidos no diretório (**Todos**, **Windows Server / RDS**, **Em uso**), botão de **Copiar IP** em 1 clique e **Favoritos (★)** fixados no topo de *Meus dispositivos*.
+  - Log estruturado de auditoria em **JSONL** (`AIRHAND_AUDIT_LOG=/data/audit.jsonl`) registrando acessos não supervisionados, buscas no diretório, ator (AD ou senha global), IP e falhas.
+- **Instalador Windows PT-BR (NSIS e MSI)**:
+  - Totalmente em **Português (Brasil)**, pré-configurado para `10.172.2.181:4433` com impressão digital TLS SHA-256 fixada e regras automáticas no Windows Defender Firewall.
 
-> [!NOTE]
-> **Work in progress.** Build the relay, clients and web service from the same v10 revision; earlier builds cannot be mixed. Video uses one QUIC stream per frame. [Protocol versions](docs/development.md#protocol-versions)
+---
 
-## Performance
+## Downloads (Windows x64 — PT-BR)
 
-Every stage from capture to display is built for low latency:
+Baixe os instaladores compilados automaticamente na aba [Releases (`windows-msi-ptbr`)](https://github.com/FelipeMzero/airhand/releases/tag/windows-msi-ptbr):
 
-- **Hardware encoding and decoding**: the host encodes on the GPU (Windows Media Foundation NVENC / Quick Sync / AMF, macOS VideoToolbox, Linux GStreamer VA-API / NVENC, Android MediaCodec) in low-latency mode without B-frames; the controller decodes on the GPU (WebCodecs / MediaCodec). Measured with a 4K screen streamed at 1080p, hardware AV1 encoding takes about 7 ms per frame (RTX graphics card)
-- **The best format**: AV1 > HEVC > H.264, automatically picking the most efficient format both sides support; scaling and color conversion use SIMD, and all buffers are reused
-- **No lag build-up**: the host limits the bytes in flight (≈ bitrate × (RTT + 50 ms)) and skips to the latest frame on a slow network; the bitrate follows the measured queueing delay and bandwidth on every acknowledgement, backing off within a few hundred milliseconds and recovering gradually
-- **Direct path**: besides the relay, the two ends punch a direct path through their NATs (on the same LAN, or whenever the NAT isn't symmetric), so video and audio stop detouring through the server; the lower-latency path is picked automatically, and if the direct path breaks the session falls back to the relay without dropping
-- **QUIC + BBR**: BBR congestion control is steadier than Cubic on lossy networks such as Wi-Fi or long-distance links; control messages, audio and video are queued separately, so mouse input and pings never wait behind a large frame; the relay only forwards bytes and never parses the video
-- **Loss doesn't stall the picture**: each frame travels on its own QUIC stream, so a lost packet only holds up that frame. A frame that keeps not arriving is abandoned (no more retransmitting stale data) and the encoder continues from a long-term reference frame the controller already has (reference invalidation) instead of sending a large keyframe (Windows H.264, NVIDIA AV1; other encoders send a keyframe)
-- **Decode and show**: the decoder runs in low-latency mode, and each frame is drawn to a desynchronized canvas as soon as it's decoded, without waiting for vsync
-- **Local pointer**: the remote cursor's shape is mirrored locally, and moving it happens locally
-- **Low bandwidth**: no frames are sent while the screen is still, so an idle desktop uses almost nothing; sessions that aren't on screen drop to 5 fps
+- **Instalador completo (NSIS `.exe`):** `iRemote_0.4.2_x64-setup.exe`
+- **Instalador corporativo / GPO (MSI `.msi`):** `iRemote_0.4.2_x64_pt-BR.msi`
 
-See [How it works → Video](docs/architecture.md#video) for details.
+Consulte [docs/instalador-windows.md](docs/instalador-windows.md) para parâmetros de implantação silenciosa (`/S /AllUsers /SERVER=... /VDD /NOUSBIP`).
 
-## Features
+---
 
-- **Windows system service**: the lock screen, the sign-in screen and UAC prompts can be seen and controlled, and the computer can be reached after boot, before anyone signs in
-- **Works with the monitor off** (Windows): when the host's monitor is switched off (or there's none), a virtual display fills in automatically; while a controller is connected the screen doesn't turn off and the computer doesn't sleep. On a Mac the same goes for a closed laptop lid (on a power adapter) or a Mac mini with no display
-- **Smooth on a Mac's Wi-Fi** (macOS): AirDrop's Wi-Fi peer-to-peer link (AWDL) keeps borrowing a Mac's wireless card, which makes remote control over Wi-Fi stutter now and then. The controller says so when it happens, and an option in the menu pauses AWDL while a remote session runs on Wi-Fi (as host or controller) and resumes it afterwards
-- **Privacy mode** (Windows, macOS): with one click the remote computer's monitors all go blank and its keyboard and mouse stop working, so only you can see and control it; it ends by itself after you disconnect, with the remote screen locked first
-- **Fixed control codes**: they survive restarts, upgrades and even server restarts until you change them yourself
-- **One window for both directions**: the home page shows this computer's control code, pairing code and who is controlling it (one click disconnects them all) right next to the box for connecting to another device; light and dark appearance (or follow the system). Browser-style tabs control several computers at once, plus a multi-screen overview to watch them all. Computers you've connected to are saved and reconnect with one click; if one is offline, it connects as soon as it comes back
-- **Web console**: the controller can also run in Docker and be used from a browser, with nothing to install on the computer you control from
-- **Remote terminal**: when you only want to run command-line programs such as `claude`, `codex` or `pi` on the other computer, open just a terminal there instead of the screen (Windows / macOS / Linux hosts, running as the signed-in user), from the desktop app or from a phone (Android / iOS): next to no bandwidth, and after a dropped connection you get the same terminal back with its programs still running. [Details](docs/usage.md#remote-terminal)
-- **Android**: control computers and phones from a phone as a trackpad or touchscreen, or share your own screen to get help (a device needs the pairing code shown on the phone the first time, and you're notified whenever one connects); watch on a TV with the remote
-- **iPhone / iPad**: the same remote control as on Android (trackpad / touch gestures, keyboard, mouse with pointer lock on iPad, game controls), or share the screen through the system screen broadcast (view only: iOS doesn't let apps be controlled)
-- **Audio**: the host's system audio plays on the controller (Opus + adaptive jitter buffer), with optional A/V sync for watching videos. The other way, the controller can send its microphone to meeting apps and voice typing on Windows, macOS 14.2+ and Linux (PipeWire) hosts, where it's the recording device **Airhand Microphone**: on Windows a virtual USB microphone plugged through [airhand-dock](https://github.com/sqlpxc/airhand-dock) and usbip-win2, like gamepads. [Details](docs/usage.md#microphone)
-- **Gamepads**: gamepads on the controller (desktop and web consoles, Android phones and TVs, iPhone / iPad) are plugged into Windows and Linux hosts as wired Xbox 360 controllers through [airhand-dock](https://github.com/sqlpxc/airhand-dock), so every game sees a real gamepad, and games make your gamepad vibrate. Game keys on phones can be an on-screen gamepad too. Windows hosts need the [usbip-win2](https://github.com/vadimgrn/usbip-win2) driver, which the Airhand installer includes and offers to install. [Details](docs/usage.md#gamepads)
-- **Handy tools**: two-way clipboard sync (text, plus files and folders, sent when you paste), typing the clipboard as keystrokes, system shortcuts (Win, Alt+Tab, Ctrl+Shift+Esc…), multiple monitors (switch between them, show and control several at once, or give each its own window to put on your own screens in full screen), keyboard lock in fullscreen, quality presets
-- **Secure by default**: sessions are end-to-end encrypted, so the relay server can't see the screen or keystrokes; the first connection needs the pairing code shown on the other computer's Airhand home page (it never goes through the server), and its identity is recognized afterwards; TLS 1.3 with certificate pinning, brute-force protection for control codes; the host always sees who is connected and can disconnect them with one click
-- **Leaves nothing behind**: when the window is closed the host is just a tray icon and doesn't keep a WebView running; everything worth keeping is in one `config.toml`, other runtime files are deleted on exit, and nothing is left after [uninstalling](docs/usage.md#uninstalling) (Windows has an uninstaller, where you choose whether the virtual display driver goes too; macOS has "Uninstall Airhand…" in Settings → About, Linux takes two commands)
-- **Automatic updates**: released builds check GitHub Releases for new versions, on the stable (default) or pre-release channel; computers download, verify and install them with one click (Windows, macOS, Linux), Android hands them to the system installer, iOS opens the download page. [Details](docs/usage.md#updates)
-- **English and Chinese**: follows the system language; notices from the other computer and the server also appear in **your** language
+## Configuração do Servidor Docker + LDAP / Active Directory
 
-## Platforms
+### 1. Servidor Relay (`docker-compose.yml` + `.env`)
 
-| Platform | Host | Controller | Notes |
-|---|:-:|:-:|---|
-| Windows 10 / 11 | ✅ | ✅ | Installed; for all users the host runs as a system service |
-| macOS 13+ | ✅ | ✅ | The host needs the Screen & System Audio Recording and Accessibility permissions |
-| Linux | ✅ | ✅ | The host supports X11 desktops only; hardware encoding via GStreamer VA-API / NVENC with OpenH264 fallback |
-| Android 7+ phones / tablets | ✅ | ✅ | Can only be watched until the accessibility service is turned on; the controller connects to one device at a time |
-| Android TV / Google TV | — | View only | Operated entirely with the remote |
-| iOS / iPadOS 17+ | View only | ✅ | Sharing uses the system screen broadcast; iOS doesn't allow controlling the device |
-| Browser (web console) | — | ✅ | Chrome / Edge, Safari 16.4+, Firefox 130+ |
+No diretório do servidor (ex.: `/opt/airhand`), configure o arquivo `.env`:
 
-See [Known limitations](docs/limitations.md) for platform-specific caveats.
+```env
+AIRHAND_VERSION=0.4.2
 
-## How it works
+# Senha global de acesso não supervisionado e busca de estações
+AIRHAND_UNATTENDED_PASSWORD=SuaSenhaForteAqui
 
-```mermaid
-flowchart LR
-    host["Host<br>Windows / macOS / Linux / Android / iOS"]
-    relay["Relay server<br>airhand-server (Docker)"]
-    ctrl["Controller<br>desktop console / web console / Android / iOS"]
-    host <-->|"QUIC · UDP 4433"| relay
-    relay <-->|"QUIC · UDP 4433"| ctrl
-    host -. "direct (when possible)" .- ctrl
+# ── Integração LDAP / Active Directory (Windows Server) ──
+# Use ldap://IP_DO_AD:389 ou ldaps://dc01.empresa.local:636
+AIRHAND_LDAP_URL=ldap://10.172.2.10:389
+AIRHAND_LDAP_BASE_DN=DC=empresa,DC=local
+# Conta administrativa ou de serviço do Windows Server para busca por nome/setor/FQDN
+AIRHAND_LDAP_BIND_DN=EMCNET\Administrator
+AIRHAND_LDAP_BIND_PASSWORD=SenhaDoAdministradorAD
+# Domínio padrão (NetBIOS ou DNS) para completar logins curtos
+AIRHAND_LDAP_DOMAIN=EMCNET
+# Grupo do AD autorizado a acessar/pesquisar (opcional; vazio = qualquer usuário válido do AD)
+AIRHAND_LDAP_ALLOWED_GROUP=TI-Admins
+# Defina true para aceitar certificados LDAPS autoassinados internos
+AIRHAND_LDAP_INSECURE_TLS=false
+
+# Log de auditoria em JSONL
+AIRHAND_AUDIT_LOG=/data/audit.jsonl
 ```
 
-The host connects to the relay server and gets a 6-digit control code; the controller uses that code to find it. The server only registers codes, pairs sessions and forwards bytes; sessions are end-to-end encrypted, so it can't see their content. Both the host and the controller connect out to the server, so neither needs an open port or a public IP. Once a session starts, the two ends also try to punch a direct path; when that works, the video no longer goes through the server (otherwise it stays on the relay). See [How it works](docs/architecture.md) for details.
+> **Resolução de hostnames (DNS interno no Docker):**
+> Caso aponte `AIRHAND_LDAP_URL` para um hostname (ex.: `ldaps://dc01.empresa.local:636`), adicione o DNS do seu Active Directory no `docker-compose.override.yml`:
+> ```yaml
+> services:
+>   airhand:
+>     dns:
+>       - 10.172.2.10
+> ```
 
-## Quick start
-
-You need:
-
-- A machine both sides can reach, with Docker and **UDP 4433** open
-- Rust, Node.js 20+ and CMake to build the client (per-platform requirements in [Building](docs/building.md#requirements))
-
-### 1. Deploy the relay server
+Suba ou atualize o servidor preservando os certificados em `./data/`:
 
 ```bash
-git clone https://github.com/sqlpxc/airhand.git
-cd airhand
 docker compose up -d
-docker compose logs airhand | grep fingerprint   # note the certificate's SHA-256 fingerprint
+docker compose logs -f airhand-server
 ```
 
-The certificate and the control-code database live in `data/`. **Keep that directory**: with a new certificate, clients you've already built can no longer connect. Server settings are in [Deployment](docs/deploy.md#relay-server).
+### 2. Console Web (`web/docker-compose.yml` + `web/.env`)
 
-### 2. Build the client
+No diretório `web/` (ex.: `/opt/airhand/web`), configure `web/.env`:
 
-Compile in the server address and the fingerprint from step 1.
+```env
+AIRHAND_SERVER=10.172.2.181:4433
+AIRHAND_SERVER_FP=<sha256-do-log-do-servidor>
+AIRHAND_NAME=iRemote Web
+AIRHAND_WEB_PORT=80
+# Senha local de contingência (opcional se usar LDAP)
+AIRHAND_WEB_PASSWORD=SuaSenhaWeb
+# Pré-autoriza busca e acesso não supervisionado no console web
+AIRHAND_UNATTENDED_PASSWORD=SuaSenhaForteAqui
+AIRHAND_WEB_CERT_NAMES=localhost,10.172.2.181
 
-Windows (PowerShell):
-
-```powershell
-cd client
-npm install
-$env:AIRHAND_SERVER    = "relay.example.com:4433"
-$env:AIRHAND_SERVER_FP = "<fingerprint from step 1>"
-npm run tauri build
+# Opcional: login no Console Web com usuário e senha do Active Directory
+AIRHAND_LDAP_URL=ldap://10.172.2.10:389
+AIRHAND_LDAP_BASE_DN=DC=empresa,DC=local
+AIRHAND_LDAP_DOMAIN=EMCNET
+AIRHAND_LDAP_ALLOWED_GROUP=TI-Admins
+AIRHAND_LDAP_INSECURE_TLS=false
 ```
 
-macOS / Linux:
+Suba o console web:
 
 ```bash
-cd client
-npm install
-export AIRHAND_SERVER=relay.example.com:4433
-export AIRHAND_SERVER_FP=<fingerprint from step 1>
-npm run tauri build
+cd web && docker compose up -d
 ```
 
-The packages are under `client/src-tauri/target/release/bundle/`:
+Acesse via navegador em `https://10.172.2.181`.
 
-| System | Package |
+---
+
+## Acesso Externo (Fora da Rede Local)
+
+Como o relay usa **QUIC sobre UDP porta `4433`** e o console web usa **HTTPS TCP `443`**:
+
+1. **IP Público + DDNS + Port Forward (clientes externos sem VPN):**
+   - Encaminhe **`UDP 4433` → `10.172.2.181:4433`** (obrigatório para o relay) e opcionalmente **`TCP 443` → `10.172.2.181:443`** (console web).
+   - Inclua seu domínio externo em `AIRHAND_CERT_NAMES` (ex.: `airhand,localhost,10.172.2.181,remoto.suaempresa.com.br`).
+2. **VPN Mesh (Tailscale / ZeroTier / WireGuard):**
+   - Instale no servidor Docker e nos equipamentos externos para trafegar `UDP 4433` e `HTTPS 443` criptografados sem abrir portas no roteador.
+3. **VPS externa (para redes em CGNAT):**
+   - Execute o container `airhand-server` em uma VPS com porta `UDP 4433` aberta.
+
+---
+
+## Estrutura do Projeto
+
+| Caminho | Descrição |
 |---|---|
-| Windows | `nsis/Airhand_<version>_x64-setup.exe` |
-| macOS | `macos/Airhand.app`, `dmg/Airhand_<version>_<arch>.dmg` |
-| Linux | `deb/Airhand_<version>_amd64.deb` |
+| `crates/airhand-proto` | Protocolo CBOR v10 (sinalização, diretório de estações, mídia, terminal, arquivos) |
+| `crates/airhand-ldap` | Cliente LDAPv3 / LDAPS puro em Rust (Bind AD, validação de grupo, sincronização de computadores e usuários) |
+| `crates/airhand-link` | Camada de transporte QUIC, criptografia ponta a ponta Noise, console WebSocket |
+| `server/` | Servidor relay QUIC, controle de acesso, busca enriquecida AD e auditoria JSONL |
+| `web/` | Console Web HTTPS/WSS com login local e Active Directory |
+| `client/` | Aplicativo Desktop Tauri v2 + React (Windows Service multi-estação RDS, captura DXGI + GDI, teclado hover) |
+| `docs/instalador-windows.md` | Guia detalhado de compilação e implantação silenciosa no Windows |
 
-The server address and fingerprint can also be changed later in the app (Settings → Server; it takes effect right away) or in [`config.toml`](docs/usage.md#configuration-file). For the Android APK, see [Building → Android](docs/building.md#android-apk).
+---
 
-### 3. Connect
-
-1. Install Airhand on both computers (on Windows run the installer: installing for all users needs administrator rights, installing just for yourself doesn't but can't control the lock screen and UAC prompts; on macOS grant the permissions it asks for the first time)
-2. On the computer **to be controlled**, open Airhand: its 6-digit **control code** is on the home page (also on the first line of the tray menu)
-3. On **your** computer, open Airhand and enter that code under "Connect to another device" on the home page (this computer can still be controlled meanwhile). The first time you connect to that computer, also enter the 6-digit **pairing code** shown under its control code; after that it isn't needed
-
-The full guide is in [Usage](docs/usage.md).
-
-### Without installing a client: the web console
-
-Start the web console on any machine with Docker and use it from a browser:
+## Testes
 
 ```bash
-cd web
-AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<fingerprint> docker compose up -d
+# Protocolo, LDAP (com mock AD TCP), Link e Servidor Relay
+cargo test --workspace
+
+# Console Web
+cargo test --manifest-path web/Cargo.toml
+
+# Frontend (TypeScript, i18n pt/en/zh, input hover, console e build)
+cd client && npm test && npm run build
 ```
 
-Open `http://localhost:8080` on that machine, or `https://<its address>:8080` from other computers. For the access password, the HTTPS certificate and reverse proxies, see [Deployment → Web console](docs/deploy.md#web-console-docker).
+## Licença
 
-## Documentation
-
-| Document | Contents |
-|---|---|
-| [Usage](docs/usage.md) | Host, Windows installation, configuration file, uninstalling, console, quality, language |
-| [Deployment](docs/deploy.md) | Relay server settings, web console, reverse proxies |
-| [Android](docs/android.md) | Controlling from a phone, sharing the phone, gestures, TVs |
-| [iOS](docs/ios.md) | iPhone / iPad: controlling, sharing the screen, building the IPA |
-| [Building](docs/building.md) | Per-platform requirements and packages, signing, APK |
-| [How it works](docs/architecture.md) | Architecture, source layout, Windows service, video and audio pipelines, A/V sync, files on disk |
-| [Security](docs/security.md) | Encryption and pinning, brute-force protection, control codes and resume tokens |
-| [Known limitations](docs/limitations.md) | Known issues by platform |
-| [Development](docs/development.md) | Tests, debugging tools, project conventions |
-
-## Security notes
-
-- Everything runs over TLS 1.3 (QUIC), and clients verify the server by its certificate fingerprint. A client built without a fingerprint remembers the server's certificate on its first connection and refuses a different one later, so only that first connection is unprotected; pin the fingerprint for releases
-- **End-to-end encryption**: the picture, sound, keyboard and mouse input and the clipboard are encrypted between the host and the controller, so the relay server can neither read nor alter them; it only knows who connected to whom, when, and how much traffic flowed. The web console is where end-to-end encryption ends, so the machine running it can see the picture
-- **Control code + pairing code**: the server knows every control code, so the first connection also needs the pairing code shown in the host's Airhand window (it never goes through the server, and pairing pauses after 5 wrong codes); the host then remembers that controller. The Windows host runs as SYSTEM, so whoever can connect controls the computer with administrator rights; the host's Airhand home page always shows who is connected and lets you disconnect them or change the control code or pairing code (the tray menu also shows when someone is connected)
-
-See [Security](docs/security.md) for details.
-
-## Contributing
-
-| Directory | Contents |
-|---|---|
-| `crates/` | The protocol (`airhand-proto`), the client-to-relay link (`airhand-link`) and the phone core shared by Android and iOS (`airhand-mobile`) |
-| `server/` | Relay server |
-| `web/` | Web console service |
-| `client/` | Desktop client: Tauri (Rust) + React UI, which the web console uses too |
-| `android/` | Android app (Kotlin + Jetpack Compose) and its JNI wrapper of the phone core |
-| `ios/` | iOS / iPadOS app (SwiftUI + UIKit), screen broadcast extension and the C ABI wrapper of the phone core |
-
-How to run the tests, the debugging tools and the project conventions (PR titles, protocol versions, UI strings…) are in [Development](docs/development.md).
-
-## License
-
-[MIT](LICENSE)
+MIT

@@ -661,6 +661,10 @@ impl Console {
                         "unattendedPreconfigured".into(),
                         Value::Bool(self.unattended_password.is_some()),
                     );
+                    obj.insert(
+                        "ldapEnabled".into(),
+                        Value::Bool(self.svc.ldap_enabled()),
+                    );
                 }
                 Ok(info)
             }
@@ -1242,7 +1246,8 @@ mod tests {
                 "ok": {
                     "version": "1",
                     "unattendedEnabled": false,
-                    "unattendedPreconfigured": false
+                    "unattendedPreconfigured": false,
+                    "ldapEnabled": false
                 }
             })
         );

@@ -1,4 +1,4 @@
-﻿; Ganchos do instalador Windows (NSIS) do Airhand — Tauri v2 (bundle.windows.nsis.installerHooks).
+; Ganchos do instalador Windows (NSIS) do Airhand — Tauri v2 (bundle.windows.nsis.installerHooks).
 ;
 ; Idioma: Português (Brasil) — LCID 1046 (correspondente a "PortugueseBR" em tauri.windows.conf.json).
 ; Servidor padrão compilado no cliente: 10.172.2.181:4433 (UDP / QUIC).
@@ -29,7 +29,7 @@
 ; diretamente; já os macros NSIS_HOOK_* são expandidos dentro das seções finais, onde tudo está disponível.
 
 !define AIRHAND_DEFAULT_SERVER "10.172.2.181:4433"
-!define AIRHAND_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Airemoten"
+!define AIRHAND_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\iRemote"
 !define AIRHAND_RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define AIRHAND_USERKEY "Software\Airhand"
 !define AIRHAND_STARTUPKEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
@@ -58,18 +58,18 @@ Var AirhandInstallArgs
 
 ; ───────────────────────────── Textos em Português (Brasil) — 1046 ─────────────────────────────
 
-LangString AirhandWelcomeTitle 1046 "Bem-vindo ao instalador do Airemoten"
-LangString AirhandWelcomeText 1046 "Este assistente instalará o Airemoten no seu computador.$\r$\n$\r$\nConfiguração padrão desta instalação:$\r$\n• Servidor: ${AIRHAND_DEFAULT_SERVER}$\r$\n• Idioma da interface: Português (Brasil)$\r$\n• Inicialização automática com o Windows: Ativada$\r$\n$\r$\nVocê poderá alterar o servidor e demais preferências a qualquer momento em Configurações dentro do Airemoten.$\r$\n$\r$\nClique em Próximo para continuar."
+LangString AirhandWelcomeTitle 1046 "Bem-vindo ao instalador do iRemote"
+LangString AirhandWelcomeText 1046 "Este assistente instalará o iRemote no seu computador.$\r$\n$\r$\nConfiguração padrão desta instalação:$\r$\n• Servidor: ${AIRHAND_DEFAULT_SERVER}$\r$\n• Idioma da interface: Português (Brasil)$\r$\n• Inicialização automática com o Windows: Ativada$\r$\n$\r$\nVocê poderá alterar o servidor e demais preferências a qualquer momento em Configurações dentro do iRemote.$\r$\n$\r$\nClique em Próximo para continuar."
 !define MUI_WELCOMEPAGE_TITLE "$(AirhandWelcomeTitle)"
 !define MUI_WELCOMEPAGE_TEXT "$(AirhandWelcomeText)"
 
-LangString AirhandFinishTitle 1046 "Instalação do Airemoten concluída"
-LangString AirhandFinishText 1046 "O Airemoten foi instalado e configurado no seu computador.$\r$\n$\r$\n• Servidor configurado: ${AIRHAND_DEFAULT_SERVER}$\r$\n• O Airemoten fica disponível no ícone da bandeja do sistema (perto do relógio).$\r$\n$\r$\nClique em Concluir para fechar o instalador."
+LangString AirhandFinishTitle 1046 "Instalação do iRemote concluída"
+LangString AirhandFinishText 1046 "O iRemote foi instalado e configurado no seu computador.$\r$\n$\r$\n• Servidor configurado: ${AIRHAND_DEFAULT_SERVER}$\r$\n• O iRemote fica disponível no ícone da bandeja do sistema (perto do relógio).$\r$\n$\r$\nClique em Concluir para fechar o instalador."
 !define MUI_FINISHPAGE_TITLE "$(AirhandFinishTitle)"
 !define MUI_FINISHPAGE_TEXT "$(AirhandFinishText)"
 
 ; Página de modo de instalação (MultiUser.nsh)
-LangString AirhandModeTop 1046 "Para todos os usuários (recomendado): o Airhand roda como serviço do Windows, permitindo controlar a tela de bloqueio, a tela de login e os avisos de UAC — mesmo antes de alguém entrar na conta. Também configura o Firewall do Windows automaticamente.$\r$\n$\r$\nApenas para mim: não exige permissão de administrador, mas não controla a tela de login, tela de bloqueio nem janelas executadas como administrador."
+LangString AirhandModeTop 1046 "Para todos os usuários (recomendado): o iRemote roda como serviço do Windows, permitindo controlar a tela de bloqueio, a tela de login e os avisos de UAC — mesmo antes de alguém entrar na conta. Também configura o Firewall do Windows automaticamente.$\r$\n$\r$\nApenas para mim: não exige permissão de administrador, mas não controla a tela de login, tela de bloqueio nem janelas executadas como administrador."
 LangString AirhandModeAllUsers 1046 "Instalar para todos os usuários (recomendado)"
 LangString AirhandModeCurrentUser 1046 "Instalar apenas para mim"
 !define MULTIUSER_INSTALLMODEPAGE_TEXT_TOP "$(AirhandModeTop)"
@@ -78,43 +78,43 @@ LangString AirhandModeCurrentUser 1046 "Instalar apenas para mim"
 !define MULTIUSER_PAGE_CUSTOMFUNCTION_PRE AirhandModePagePre
 
 ; Página de escolha da pasta de instalação
-LangString AirhandDirTop 1046 "Ao instalar para todos os usuários, o Airhand deve ficar em Arquivos de Programas (Program Files), pois o serviço do sistema roda como SYSTEM. Ao instalar apenas para você, escolha uma pasta fora de Arquivos de Programas e Windows, onde sua conta tenha permissão de gravação."
+LangString AirhandDirTop 1046 "Ao instalar para todos os usuários, o iRemote deve ficar em Arquivos de Programas (Program Files), pois o serviço do sistema roda como SYSTEM. Ao instalar apenas para você, escolha uma pasta fora de Arquivos de Programas e Windows, onde sua conta tenha permissão de gravação."
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$(AirhandDirTop)"
 
 ; Diálogos de elevação, instalação e erros
-LangString AirhandAskAllUsers 1046 "Deseja instalar o Airhand para todos os usuários deste computador?$\r$\n$\r$\nPara todos os usuários (recomendado): o Airhand roda como serviço do Windows, permitindo controlar a tela de bloqueio, tela de login e avisos de UAC. Exige permissão de administrador.$\r$\n$\r$\nApenas para você: não exige administrador, mas esses recursos ficam indisponíveis e janelas administrativas só podem ser visualizadas.$\r$\n$\r$\nClique em $\"Sim$\" para instalar para todos os usuários, ou $\"Não$\" para instalar apenas para você."
-LangString AirhandUpgradeNeedsAdmin 1046 "O Airhand já está instalado para todos os usuários neste computador. Atualizar ou reinstalar requer permissão de administrador.$\r$\n$\r$\nClique em OK e confirme a solicitação de administrador do Windows."
+LangString AirhandAskAllUsers 1046 "Deseja instalar o iRemote para todos os usuários deste computador?$\r$\n$\r$\nPara todos os usuários (recomendado): o iRemote roda como serviço do Windows, permitindo controlar a tela de bloqueio, tela de login e avisos de UAC. Exige permissão de administrador.$\r$\n$\r$\nApenas para você: não exige administrador, mas esses recursos ficam indisponíveis e janelas administrativas só podem ser visualizadas.$\r$\n$\r$\nClique em $\"Sim$\" para instalar para todos os usuários, ou $\"Não$\" para instalar apenas para você."
+LangString AirhandUpgradeNeedsAdmin 1046 "O iRemote já está instalado para todos os usuários neste computador. Atualizar ou reinstalar requer permissão de administrador.$\r$\n$\r$\nClique em OK e confirme a solicitação de administrador do Windows."
 LangString AirhandNoAdmin 1046 "Permissão de administrador não concedida. O instalador será encerrado."
-LangString AirhandUninstallNeedsAdmin 1046 "Desinstalar o Airhand instalado para todos os usuários requer permissão de administrador."
-LangString AirhandUserFailed 1046 "Não foi possível concluir a configuração do Airhand para este usuário (código $0). O Airhand pode não iniciar corretamente."
-LangString AirhandServiceFailed 1046 "Não foi possível instalar o serviço do Airhand no Windows (código $0). Este computador não poderá ser controlado remotamente."
+LangString AirhandUninstallNeedsAdmin 1046 "Desinstalar o iRemote instalado para todos os usuários requer permissão de administrador."
+LangString AirhandUserFailed 1046 "Não foi possível concluir a configuração do iRemote para este usuário (código $0). O iRemote pode não iniciar corretamente."
+LangString AirhandServiceFailed 1046 "Não foi possível instalar o serviço do iRemote no Windows (código $0). Este computador não poderá ser controlado remotamente."
 
 ; Driver de monitor virtual (MttVDD)
-LangString AirhandAskVdd 1046 "Deseja instalar o driver de monitor virtual (MttVDD)?$\r$\n$\r$\nCom ele instalado:$\r$\n• Este computador pode ser controlado remotamente mesmo com o monitor desligado ou sem monitor conectado;$\r$\n• O controlador pode ativar o modo privacidade (apaga os monitores físicos e bloqueia teclado e mouse locais).$\r$\n$\r$\nO driver é do projeto de código aberto Virtual Display Driver (licença MIT) e permanece desativado até ser necessário. O Windows pode perguntar se deseja instalar software de dispositivo da $\"SignPath Foundation$\": clique em Instalar.$\r$\n$\r$\nVocê também pode instalá-lo depois executando airhand.exe --install-vdd como administrador e removê-lo ao desinstalar o Airhand."
+LangString AirhandAskVdd 1046 "Deseja instalar o driver de monitor virtual (MttVDD)?$\r$\n$\r$\nCom ele instalado:$\r$\n• Este computador pode ser controlado remotamente mesmo com o monitor desligado ou sem monitor conectado;$\r$\n• O controlador pode ativar o modo privacidade (apaga os monitores físicos e bloqueia teclado e mouse locais).$\r$\n$\r$\nO driver é do projeto de código aberto Virtual Display Driver (licença MIT) e permanece desativado até ser necessário. O Windows pode perguntar se deseja instalar software de dispositivo da $\"SignPath Foundation$\": clique em Instalar.$\r$\n$\r$\nVocê também pode instalá-lo depois executando airhand.exe --install-vdd como administrador e removê-lo ao desinstalar o iRemote."
 LangString AirhandVddFailed 1046 "Não foi possível instalar o driver de monitor virtual: o controle com monitor desligado e o modo privacidade ficarão indisponíveis.$\r$\n$\r$\nVocê pode tentar novamente depois executando airhand.exe --install-vdd como administrador."
-LangString AirhandVddForeign 1046 "Este computador já possui o Virtual Display Driver usado por outro programa (como Sunshine). O Airhand não o modificará, portanto o modo privacidade e o controle com monitor desligado não serão usados pelo Airhand."
+LangString AirhandVddForeign 1046 "Este computador já possui o Virtual Display Driver usado por outro programa (como Sunshine). O iRemote não o modificará, portanto o modo privacidade e o controle com monitor desligado não serão usados pelo iRemote."
 LangString AirhandVddPageTitle 1046 "Driver de monitor virtual"
 LangString AirhandVddPageSubtitle 1046 "Escolha se deseja removê-lo também"
-LangString AirhandVddPageText 1046 "O driver de monitor virtual (Virtual Display Driver) foi instalado junto com o Airhand para permitir controle com monitor desligado e modo privacidade.$\r$\n$\r$\nEle permanece desativado e invisível quando fora de uso. Mantendo-o instalado, futuras reinstalações do Airhand não precisarão instalá-lo novamente; você também pode removê-lo depois em $\"Adaptadores de vídeo$\" no Gerenciador de Dispositivos."
+LangString AirhandVddPageText 1046 "O driver de monitor virtual (Virtual Display Driver) foi instalado junto com o iRemote para permitir controle com monitor desligado e modo privacidade.$\r$\n$\r$\nEle permanece desativado e invisível quando fora de uso. Mantendo-o instalado, futuras reinstalações do iRemote não precisarão instalá-lo novamente; você também pode removê-lo depois em $\"Adaptadores de vídeo$\" no Gerenciador de Dispositivos."
 LangString AirhandVddRemove 1046 "Remover também o driver de monitor virtual"
 
 ; Driver de controles e microfone (usbip-win2)
-LangString AirhandAskUsbip 1046 "Deseja instalar o driver de controles e microfone (usbip-win2)?$\r$\n$\r$\nCom ele instalado, controles (gamepads) conectados no dispositivo controlador aparecem neste computador como controles Xbox 360 com suporte a vibração, e o microfone remoto aparece como o dispositivo de gravação $\"Airhand Microphone$\" para reuniões e ditado por voz.$\r$\n$\r$\nO usbip-win2 é um driver USB/IP gratuito e de código aberto (licença BSD, assinado pela Microsoft), instalado como programa separado (removível em Configurações → Aplicativos). Durante a instalação, dispositivos USB (teclado, mouse…) podem desconectar por 1 ou 2 segundos; recomenda-se reiniciar o computador depois.$\r$\n$\r$\nSe pular agora, basta executar o instalador do Airhand novamente no futuro."
+LangString AirhandAskUsbip 1046 "Deseja instalar o driver de controles e microfone (usbip-win2)?$\r$\n$\r$\nCom ele instalado, controles (gamepads) conectados no dispositivo controlador aparecem neste computador como controles Xbox 360 com suporte a vibração, e o microfone remoto aparece como o dispositivo de gravação $\"iRemote Microphone$\" para reuniões e ditado por voz.$\r$\n$\r$\nO usbip-win2 é um driver USB/IP gratuito e de código aberto (licença BSD, assinado pela Microsoft), instalado como programa separado (removível em Configurações → Aplicativos). Durante a instalação, dispositivos USB (teclado, mouse…) podem desconectar por 1 ou 2 segundos; recomenda-se reiniciar o computador depois.$\r$\n$\r$\nSe pular agora, basta executar o instalador do iRemote novamente no futuro."
 LangString AirhandUsbipNeedsAdmin 1046 "A instalação deste driver exige permissão de administrador: o Windows solicitará sua confirmação."
-LangString AirhandUsbipFailed 1046 "Não foi possível instalar o usbip-win2 (código $0). Este computador não receberá controles nem microfone remoto por enquanto.$\r$\n$\r$\nVocê pode executar o instalador do Airhand novamente depois ou baixar o driver em github.com/vadimgrn/usbip-win2/releases."
+LangString AirhandUsbipFailed 1046 "Não foi possível instalar o usbip-win2 (código $0). Este computador não receberá controles nem microfone remoto por enquanto.$\r$\n$\r$\nVocê pode executar o instalador do iRemote novamente depois ou baixar o driver em github.com/vadimgrn/usbip-win2/releases."
 
 ; Mensagens de progresso (DetailPrint)
-LangString AirhandDetailStopping 1046 "Encerrando instância anterior do Airemoten…"
+LangString AirhandDetailStopping 1046 "Encerrando instância anterior do iRemote…"
 LangString AirhandDetailUpdatingVdd 1046 "Atualizando driver de monitor virtual…"
 LangString AirhandDetailInstallingVdd 1046 "Instalando driver de monitor virtual…"
 LangString AirhandDetailInstallingUsbip 1046 "Instalando driver usbip-win2 (controles e microfone)…"
 LangString AirhandDetailUsbipDone 1046 "Driver usbip-win2 instalado com sucesso."
 LangString AirhandDetailUsbipCancelled 1046 "Instalação do usbip-win2 cancelada pelo usuário."
 LangString AirhandDetailUsbipFailed 1046 "Falha ao instalar o driver usbip-win2 ($0)."
-LangString AirhandDetailFirewall 1046 "Configurando regras do Firewall do Windows para o Airemoten…"
-LangString AirhandDetailInstallUser 1046 "Configurando o Airemoten para o usuário atual…"
-LangString AirhandDetailInstallService 1046 "Instalando e iniciando o serviço do Airemoten no Windows…"
-LangString AirhandDetailRemoving 1046 "Removendo serviço e registros do Airemoten…"
+LangString AirhandDetailFirewall 1046 "Configurando regras do Firewall do Windows para o iRemote…"
+LangString AirhandDetailInstallUser 1046 "Configurando o iRemote para o usuário atual…"
+LangString AirhandDetailInstallService 1046 "Instalando e iniciando o serviço do iRemote no Windows…"
+LangString AirhandDetailRemoving 1046 "Removendo serviço e registros do iRemote…"
 LangString AirhandDetailRemovingVdd 1046 "Removendo driver de monitor virtual…"
 
 ; ───────────────────────────── Instalador ─────────────────────────────
@@ -541,9 +541,9 @@ FunctionEnd
       DetailPrint "$(AirhandDetailFirewall)"
       nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all program="$INSTDIR\${MAINBINARYNAME}.exe"'
       Pop $0
-      nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Airhand (UDP Entrada)" dir=in action=allow program="$INSTDIR\${MAINBINARYNAME}.exe" protocol=UDP enable=yes'
+      nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="iRemote (UDP Entrada)" dir=in action=allow program="$INSTDIR\${MAINBINARYNAME}.exe" protocol=UDP enable=yes'
       Pop $0
-      nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Airhand (UDP Saida)" dir=out action=allow program="$INSTDIR\${MAINBINARYNAME}.exe" protocol=UDP enable=yes'
+      nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="iRemote (UDP Saida)" dir=out action=allow program="$INSTDIR\${MAINBINARYNAME}.exe" protocol=UDP enable=yes'
       Pop $0
     ${EndIf}
   ${EndIf}

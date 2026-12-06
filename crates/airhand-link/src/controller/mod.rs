@@ -391,6 +391,8 @@ struct Live {
     file_limit: Option<u64>,
     /// 服务器是否启用了无人值守访问密码
     unattended_enabled: bool,
+    /// 服务器是否启用了 LDAP / Active Directory
+    ldap_enabled: bool,
 }
 
 struct SessionHandle {
@@ -910,6 +912,16 @@ impl ControllerService {
             .is_some_and(|l| l.unattended_enabled)
     }
 
+    /// 当前连接的服务器是否启用了 LDAP / Active Directory 认证与目录同步
+    pub fn ldap_enabled(&self) -> bool {
+        self.inner
+            .live
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|l| l.ldap_enabled)
+    }
+
     /// 按局域网 IP、主机名、用户名、工作站或控制码搜索在线被控端（需要服务器配置的无人值守访问密码）。
     pub async fn search_hosts(
         &self,
@@ -1038,6 +1050,7 @@ async fn connect_once(inner: &Arc<Inner>, report: &Report) -> Result<()> {
         pending_search: pending_search.clone(),
         file_limit: sig.file_limit,
         unattended_enabled: sig.unattended_enabled,
+        ldap_enabled: sig.ldap_enabled,
     });
     report(ServerState::Connected);
     info!("controller connected to the server");

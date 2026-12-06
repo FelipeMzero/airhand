@@ -200,6 +200,27 @@ async fn main() -> Result<()> {
         info!("unattended access & host directory search: disabled (set AIRHAND_UNATTENDED_PASSWORD to enable)");
     }
 
+    let ldap = airhand_ldap::LdapConfig::from_env().map(|cfg| {
+        info!(
+            url = %cfg.url,
+            base_dn = %cfg.base_dn,
+            domain = ?cfg.domain,
+            allowed_group = ?cfg.allowed_group,
+            "Active Directory / LDAP integration: enabled"
+        );
+        let svc = Arc::new(airhand_ldap::LdapService::new(cfg));
+        svc.spawn_sync();
+        svc
+    });
+    let audit_log = std::env::var("AIRHAND_AUDIT_LOG")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    if let Some(p) = &audit_log {
+        info!(path = %p.display(), "audit JSONL log enabled");
+    }
+
     let broker = broker::Broker::new(broker::Config {
         max_sessions_per_host: max_sessions,
         db: Some(db_path),
@@ -208,6 +229,8 @@ async fn main() -> Result<()> {
         connects_per_minute,
         file_limit,
         unattended_password,
+        ldap,
+        audit_log,
     })?;
     tokio::spawn(broker.clone().janitor());
     {

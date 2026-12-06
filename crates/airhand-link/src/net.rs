@@ -213,6 +213,8 @@ pub struct Signal {
     pub file_limit: Option<u64>,
     /// 服务器是否启用了无人值守访问密码（来自 `ServerHello`）
     pub unattended_enabled: bool,
+    /// 服务器是否启用了 LDAP / Active Directory（来自 `ServerHello`）
+    pub ldap_enabled: bool,
     /// 连服务器的 endpoint：直连也用它（同一个 socket，见模块说明的"直连"）
     pub endpoint: Endpoint,
     /// 从这个 socket 发打洞包
@@ -468,6 +470,7 @@ async fn handshake(
         recv,
         file_limit: resp.file_limit,
         unattended_enabled: resp.unattended_enabled,
+        ldap_enabled: resp.ldap_enabled,
         endpoint,
         punch,
     })

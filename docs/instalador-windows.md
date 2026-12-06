@@ -1,6 +1,6 @@
-# Instalador Windows do Airhand (Português - Brasil)
+# Instalador Windows do iRemote (Português - Brasil)
 
-Esta edição do instalador foi otimizada **exclusivamente para Windows (x64)** com todas as telas, configurações e o aplicativo em **Português (Brasil)**, apontando por padrão para o servidor de retransmissão **`10.172.2.181:4433`** (QUIC / UDP).
+Esta edição do instalador foi otimizada **exclusivamente para Windows (x64)** com todas as telas, configurações e o aplicativo **iRemote** em **Português (Brasil)**, apontando por padrão para o servidor de retransmissão **`10.172.2.181:4433`** (QUIC / UDP).
 
 ## Principais melhorias incluídas
 
@@ -15,10 +15,12 @@ Esta edição do instalador foi otimizada **exclusivamente para Windows (x64)** 
   - Na instalação para **todos os usuários**, cria automaticamente regras UDP de entrada e saída no Windows Defender Firewall para o `airhand.exe` (removidas automaticamente na desinstalação).
 - **Suporte completo a implantação silenciosa e personalizada**:
   - Parâmetros de linha de comando para configurar servidor, impressão digital SHA-256, inicialização automática, bloqueio de tela, terminal remoto, driver de monitor virtual (MttVDD) e driver `usbip-win2`.
-- **Acesso não supervisionado centralizado no servidor + busca por IP local / hostname**:
-  - Defina `AIRHAND_UNATTENDED_PASSWORD` no `airhand-server` (e opcionalmente no `airhand-web` para pré-autorizar o console web).
-  - Na tela inicial do Airhand (desktop ou console web `https://10.172.2.181`), pesquise máquinas e estações online por **IP local**, **hostname**, **usuário logado**, **estação RDS** ou **código de controle** e conecte em 1 clique sem precisar de código de pareamento local (criptografia ponta a ponta Noise mantida).
+- **Acesso não supervisionado centralizado no servidor + LDAP / Active Directory + busca por código, IP ou hostname**:
+  - Defina `AIRHAND_UNATTENDED_PASSWORD` e/ou `AIRHAND_LDAP_*` no `airhand-server` (e opcionalmente no `airhand-web`).
+  - Conecte diretamente por **código de 6 dígitos**, **IP local**, **hostname / FQDN** ou **nome completo do usuário no Active Directory**, com seletor de estações para Windows Server RDS.
   - Para desabilitar o acesso não supervisionado em uma máquina específica, defina `unattended_access = false` no `config.toml` local.
+- **Teclado automático ao passar o mouse na tela remota**:
+  - Ao mover o mouse para dentro da tela remota, o teclado responde automaticamente na máquina controlada; ao sair, libera teclas pressionadas e devolve o teclado ao sistema local.
 - **Suporte multi-estação para Windows Server (RDS / Terminal Services)**:
   - O serviço Windows (`Airhand`) supervisiona automaticamente um agente independente para a sessão de console e para **cada sessão RDS/RDP ativa** (`WTSEnumerateSessionsW`), sem colisão de mutex, named pipe ou `config.toml` (trava entre processos e códigos dedicados por estação em `[session_codes]`).
   - Fallback automático de captura de tela via **GDI (`BitBlt`)** quando o DXGI Desktop Duplication não está disponível em sessões RDP do Windows Server.
@@ -56,7 +58,8 @@ Para fixar também a impressão digital SHA-256 do certificado do servidor `10.1
 O instalador final será gerado em:
 
 ```text
-client\src-tauri\target\release\bundle\nsis\Airhand_<versão>_x64-setup.exe
+client\src-tauri\target\release\bundle\nsis\iRemote_<versão>_x64-setup.exe
+client\src-tauri\target\release\bundle\msi\iRemote_<versão>_x64_pt-BR.msi
 ```
 
 ---
@@ -83,11 +86,11 @@ client\src-tauri\target\release\bundle\nsis\Airhand_<versão>_x64-setup.exe
 Instalação silenciosa padrão corporativa (todos os usuários, servidor `10.172.2.181:4433`, firewall automático, com monitor virtual e sem `usbip-win2`):
 
 ```powershell
-.\Airhand_0.4.2_x64-setup.exe /S /AllUsers /VDD /NOUSBIP
+.\iRemote_0.4.2_x64-setup.exe /S /AllUsers /VDD /NOUSBIP
 ```
 
 Instalação silenciosa apontando para outro endereço ou fixando certificado:
 
 ```powershell
-.\Airhand_0.4.2_x64-setup.exe /S /AllUsers /SERVER=10.172.2.181:4433 /SERVER_FP=<sha256> /NOVDD /NOUSBIP
+.\iRemote_0.4.2_x64-setup.exe /S /AllUsers /SERVER=10.172.2.181:4433 /SERVER_FP=<sha256> /NOVDD /NOUSBIP
 ```

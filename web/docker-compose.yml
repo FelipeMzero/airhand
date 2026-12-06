@@ -30,12 +30,20 @@ services:
       # （data/server-trust.txt），之后证书变了就拒绝连接；服务器确实换了证书时删掉那个文件
       AIRHAND_SERVER_FP: ${AIRHAND_SERVER_FP:-}
       # Nome exibido no cliente remoto ao controlar via console web
-      AIRHAND_NAME: ${AIRHAND_NAME:-Airemoten Web}
+      AIRHAND_NAME: ${AIRHAND_NAME:-iRemote Web}
       # 访问密码（浏览器弹出登录框，用户名随意）。留空则任何能访问这个端口的人都能使用控制台
       AIRHAND_WEB_PASSWORD: ${AIRHAND_WEB_PASSWORD:-}
       # Senha de acesso não supervisionado configurada no airhand-server (opcional; quando definida,
       # pré-autoriza busca de computadores/estações e acesso sem supervisão a partir do console web)
       AIRHAND_UNATTENDED_PASSWORD: ${AIRHAND_UNATTENDED_PASSWORD:-}
+      # Integração LDAP / Active Directory para login de técnicos no console web
+      AIRHAND_LDAP_URL: ${AIRHAND_LDAP_URL:-}
+      AIRHAND_LDAP_BASE_DN: ${AIRHAND_LDAP_BASE_DN:-}
+      AIRHAND_LDAP_BIND_DN: ${AIRHAND_LDAP_BIND_DN:-}
+      AIRHAND_LDAP_BIND_PASSWORD: ${AIRHAND_LDAP_BIND_PASSWORD:-}
+      AIRHAND_LDAP_DOMAIN: ${AIRHAND_LDAP_DOMAIN:-}
+      AIRHAND_LDAP_ALLOWED_GROUP: ${AIRHAND_LDAP_ALLOWED_GROUP:-}
+      AIRHAND_LDAP_INSECURE_TLS: ${AIRHAND_LDAP_INSECURE_TLS:-false}
       # 自动生成 HTTPS 证书时写入的域名 / IP（逗号分隔）
       AIRHAND_WEB_CERT_NAMES: ${AIRHAND_WEB_CERT_NAMES:-localhost}
       RUST_LOG: info

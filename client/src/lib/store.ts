@@ -100,6 +100,8 @@ interface State {
   unattendedPassword: string;
   /** Lembrar senha de acesso não supervisionado neste computador para sempre acessar */
   rememberUnattended: boolean;
+  /** Códigos de dispositivos fixados/favoritos (exibidos primeiro em Meus dispositivos) */
+  favorites: string[];
 }
 
 const MAX_RECENT = 8;
@@ -108,6 +110,18 @@ const LOCAL_CURSOR_KEY = "airhand.localCursor";
 const SCROLL_STYLE_KEY = "airhand.scrollStyle";
 const UNATTENDED_PW_KEY = "airhand.unattendedPassword";
 const UNATTENDED_REM_KEY = "airhand.rememberUnattended";
+const FAVORITES_KEY = "iremote.favorites";
+
+function loadFavorites(): string[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(FAVORITES_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 function loadRememberUnattended(): boolean {
   try {
@@ -217,6 +231,7 @@ let state: State = {
   scrollStyle: loadScrollStyle(),
   unattendedPassword: loadUnattendedPassword(),
   rememberUnattended: loadRememberUnattended(),
+  favorites: loadFavorites(),
 };
 
 const listeners = new Set<() => void>();
@@ -305,6 +320,16 @@ export const store = {
   setRememberUnattended: (rememberUnattended: boolean) => {
     persistUnattended(state.unattendedPassword, rememberUnattended);
     set({ rememberUnattended });
+  },
+  toggleFavorite: (code: string) => {
+    const has = state.favorites.includes(code);
+    const favorites = has ? state.favorites.filter((c) => c !== code) : [code, ...state.favorites];
+    try {
+      globalThis.localStorage?.setItem(FAVORITES_KEY, JSON.stringify(favorites));
+    } catch {
+      // storage indisponível
+    }
+    set({ favorites });
   },
   setHost: (host: HostState) => set({ host }),
   setUpdate: (update: UpdateStatus) => set({ update }),

@@ -65,7 +65,7 @@
     <CustomAction
       Id="AirhandFirewallAddIn"
       Directory="INSTALLDIR"
-      ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall add rule name=&quot;Airemoten (UDP Entrada)&quot; dir=in action=allow protocol=UDP program=&quot;[INSTALLDIR]airhand.exe&quot; enable=yes"
+      ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall add rule name=&quot;iRemote (UDP Entrada)&quot; dir=in action=allow protocol=UDP program=&quot;[INSTALLDIR]airhand.exe&quot; enable=yes"
       Execute="deferred"
       Impersonate="no"
       Return="ignore" />
@@ -73,7 +73,7 @@
     <CustomAction
       Id="AirhandFirewallAddOut"
       Directory="INSTALLDIR"
-      ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall add rule name=&quot;Airemoten (UDP Saida)&quot; dir=out action=allow protocol=UDP program=&quot;[INSTALLDIR]airhand.exe&quot; enable=yes"
+      ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall add rule name=&quot;iRemote (UDP Saida)&quot; dir=out action=allow protocol=UDP program=&quot;[INSTALLDIR]airhand.exe&quot; enable=yes"
       Execute="deferred"
       Impersonate="no"
       Return="ignore" />
