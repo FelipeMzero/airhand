@@ -17,13 +17,21 @@ pub fn load(path: Option<&Path>) -> Identity {
         );
         return Identity::generate();
     };
-    if let Ok(text) = std::fs::read_to_string(path) {
-        match unhex32(&text) {
+    match std::fs::read_to_string(path) {
+        Ok(text) => match unhex32(&text) {
             Some(k) => return Identity::from_private(k),
             None => warn!(
                 "{} isn't a valid identity, creating a new one",
                 path.display()
             ),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            warn!(
+                "can't read {} ({e}); using a temporary identity without overwriting the file",
+                path.display()
+            );
+            return Identity::generate();
         }
     }
     let id = Identity::generate();

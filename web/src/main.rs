@@ -32,17 +32,29 @@ mod trust;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use airhand_link::LinkConfig;
 use anyhow::{Context, Result, bail, ensure};
 use tracing::{info, warn};
 
-fn env(key: &str) -> Option<String> {
-    std::env::var(key).ok().filter(|v| !v.trim().is_empty())
+fn env(suffix: &str) -> Option<String> {
+    let iremote = format!("IREMOTE_{suffix}");
+    let airhand = format!("AIRHAND_{suffix}");
+    std::env::var(&iremote)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| std::env::var(&airhand).ok().filter(|v| !v.trim().is_empty()))
 }
 
-fn env_or(key: &str, default: &str) -> String {
-    env(key).unwrap_or_else(|| default.to_string())
+fn env_or(suffix: &str, default: &str) -> String {
+    env(suffix).unwrap_or_else(|| default.to_string())
+}
+
+fn env_bool(suffix: &str) -> bool {
+    env(suffix)
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false)
 }
 
 #[tokio::main]
@@ -54,56 +66,56 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let server = env_or("AIRHAND_SERVER", "127.0.0.1:4433");
-    let fingerprint = env("AIRHAND_SERVER_FP").unwrap_or_default();
-    let name = env_or("AIRHAND_NAME", "iRemote Web");
+    let server = env_or("SERVER", "127.0.0.1:4433");
+    let fingerprint = env("SERVER_FP").unwrap_or_default();
+    let name = env_or("NAME", "iRemote Web");
     let os = format!("{} (web console)", std::env::consts::OS);
     let mut link = LinkConfig::new(server.trim(), &fingerprint, name, os)
-        .context("invalid AIRHAND_SERVER_FP")?;
+        .context("invalid IREMOTE_SERVER_FP / AIRHAND_SERVER_FP")?;
     if !link.pinned() {
-        let trust_file = env("AIRHAND_SERVER_TRUST").map(PathBuf::from).or_else(|| {
-            env("AIRHAND_WEB_CERT")
+        let trust_file = env("SERVER_TRUST").map(PathBuf::from).or_else(|| {
+            env("WEB_CERT")
                 .and_then(|c| Some(Path::new(&c).parent()?.join("server-trust.txt")))
         });
         match trust_file {
             Some(path) => {
                 info!(
-                    "AIRHAND_SERVER_FP is not set: the relay server's certificate is remembered on the first connection ({}) and a different one is refused later",
+                    "SERVER_FP is not set: the relay server's certificate is remembered on the first connection ({}) and a different one is refused later",
                     path.display()
                 );
                 link = link.with_store(Arc::new(trust::FileTrust::new(path)));
             }
             None => warn!(
-                "AIRHAND_SERVER_FP is not set: the relay server's certificate is remembered on the first connection, but only until restart (set AIRHAND_SERVER_TRUST to keep it, or AIRHAND_SERVER_FP to pin it)"
+                "SERVER_FP is not set: the relay server's certificate is remembered on the first connection, but only until restart (set AIRHAND_SERVER_TRUST to keep it, or AIRHAND_SERVER_FP to pin it)"
             ),
         }
     }
 
-    let listen: SocketAddr = env_or("AIRHAND_WEB_LISTEN", "0.0.0.0:8080")
+    let listen: SocketAddr = env_or("WEB_LISTEN", "0.0.0.0:8080")
         .parse()
-        .context("invalid AIRHAND_WEB_LISTEN")?;
-    let root = PathBuf::from(env_or("AIRHAND_WEB_ROOT", "../client/dist"));
+        .context("invalid IREMOTE_WEB_LISTEN / AIRHAND_WEB_LISTEN")?;
+    let root = PathBuf::from(env_or("WEB_ROOT", "../client/dist"));
     ensure!(
         root.join("index.html").is_file(),
         "the console isn't built: {} has no index.html (run `npm run build` in client/, or set AIRHAND_WEB_ROOT)",
         root.display()
     );
 
-    let names: Vec<String> = env_or("AIRHAND_WEB_CERT_NAMES", "localhost")
+    let names: Vec<String> = env_or("WEB_CERT_NAMES", "localhost")
         .split(',')
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
-    let tls = match (env("AIRHAND_WEB_CERT"), env("AIRHAND_WEB_KEY")) {
+    let tls = match (env("WEB_CERT"), env("WEB_KEY")) {
         (Some(cert), Some(key)) => {
             tls::load_or_generate(Path::new(&cert), Path::new(&key), &names)?
         }
         (None, None) => tls::generate(&names)?,
-        _ => bail!("set both AIRHAND_WEB_CERT and AIRHAND_WEB_KEY, or neither"),
+        _ => bail!("set both WEB_CERT and WEB_KEY, or neither"),
     };
     info!("HTTPS certificate SHA-256 fingerprint: {}", tls.fingerprint);
 
-    let password = env("AIRHAND_WEB_PASSWORD");
+    let password = env("WEB_PASSWORD");
     let ldap = airhand_ldap::LdapConfig::from_env().map(|cfg| {
         info!(
             url = %cfg.url,
@@ -113,26 +125,42 @@ async fn main() -> Result<()> {
         );
         Arc::new(airhand_ldap::LdapService::new(cfg))
     });
+    let session_ttl = env("WEB_SESSION_HOURS")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|h| Duration::from_secs(h.clamp(1, 168) * 3600))
+        .unwrap_or_else(|| Duration::from_secs(12 * 3600));
+    let allow_http = env_bool("WEB_ALLOW_HTTP");
     if password.is_none() && ldap.is_none() {
-        info!(
-            "AIRHAND_WEB_PASSWORD and AIRHAND_LDAP_URL are not set: anyone who can reach this port can use the console"
+        warn!(
+            "WEB_PASSWORD and LDAP_URL are not set: anyone who can reach this port can use the console"
         );
     }
-    let identity_file = env("AIRHAND_WEB_IDENTITY").map(PathBuf::from).or_else(|| {
-        env("AIRHAND_WEB_CERT")
+    let identity_file = env("WEB_IDENTITY").map(PathBuf::from).or_else(|| {
+        env("WEB_CERT")
             .and_then(|c| Some(Path::new(&c).parent()?.join("controller-key.txt")))
     });
-    let unattended_password = env("AIRHAND_UNATTENDED_PASSWORD");
+    let raw_unattended = env("UNATTENDED_PASSWORD").map(|v| v.trim().to_string());
     let auth = if password.is_some() || ldap.is_some() {
-        Some(auth::Auth::with_ldap(password, ldap))
+        Some(auth::Auth::with_ldap(password, ldap, session_ttl))
     } else {
         None
+    };
+    let unattended_password = match raw_unattended {
+        Some(pw) if auth.is_some() || env_bool("WEB_ALLOW_UNAUTH_UNATTENDED") => Some(pw),
+        Some(_) => {
+            warn!(
+                "UNATTENDED_PASSWORD was ignored on iRemote Web because neither WEB_PASSWORD nor LDAP_URL is configured (set WEB_PASSWORD / LDAP_URL first, or IREMOTE_WEB_ALLOW_UNAUTH_UNATTENDED=true to override)"
+            );
+            None
+        }
+        None => None,
     };
     let app = Arc::new(http::App {
         link: Arc::new(link),
         auth,
         identity: identity::load(identity_file.as_deref()),
         unattended_password,
+        allow_http,
     });
     let router = http::router(app.clone(), &root);
     let listener = tokio::net::TcpListener::bind(listen)

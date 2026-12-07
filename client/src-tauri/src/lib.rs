@@ -617,14 +617,27 @@ fn set_autostart(app: &AppHandle, on: bool) {
     }
 }
 
-/// 退出 Airhand。Windows 安装版：被控端也停止（和直接运行时一样，退出后本机不能再被控制）
+/// 退出 iRemote。Windows 安装版：仅在单用户控制台模式停止全局服务；在多用户 RDS 会话下只关闭当前用户的托盘，
+/// 避免普通用户断开服务器上其他人的远程会话。
 fn quit(app: &AppHandle) {
     let state = app.state::<AppState>();
     #[cfg(windows)]
-    if state.service_mode
-        && let Err(e) = winsvc::stop()
-    {
-        warn!("can't stop the Airhand service: {e:#}");
+    if state.service_mode {
+        let sid = winsvc::ipc::my_session();
+        let is_console = winsvc::wts::is_console_session(sid);
+        let multi_session = winsvc::wts::active_sessions().len() > 1;
+        if is_console && !multi_session {
+            if let Err(e) = winsvc::stop() {
+                warn!("can't stop the iRemote service: {e:#}");
+            }
+        } else {
+            info!(
+                session = sid,
+                is_console,
+                multi_session,
+                "closing tray without stopping the shared iRemote Windows service"
+            );
+        }
     }
     let mut sv = state.services.lock().unwrap();
     sv.host = None;
@@ -720,7 +733,7 @@ async fn devices_save(
                 Ok(())
             }
             _ => Err(Problem::failed(
-                "the Airhand service isn't reachable from this session",
+                "the iRemote service isn't reachable from this session",
             )),
         };
     }
@@ -728,6 +741,26 @@ async fn devices_save(
         .await
         .map_err(Problem::failed)?
         .map_err(|e| Problem::failed(format!("{e:#}")))
+}
+
+/// Carrega a senha não supervisionada/AD salva de forma segura (criptografada via DPAPI no Windows).
+#[tauri::command]
+async fn unattended_password_load() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(config::load_saved_unattended_password)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Salva ou remove a senha não supervisionada/AD de forma segura (criptografada via DPAPI por usuário no Windows).
+#[tauri::command]
+async fn unattended_password_save(password: Option<String>) -> Result<(), Problem> {
+    tauri::async_runtime::spawn_blocking(move || {
+        config::save_saved_unattended_password(password.as_deref())
+    })
+    .await
+    .map_err(Problem::failed)?
+    .map_err(|e| Problem::failed(format!("{e:#}")))
 }
 
 /// 中转服务器的设置（控制台的服务器详情里显示、修改）
@@ -767,7 +800,7 @@ async fn set_server_config(
                 }
                 _ => {
                     return Err(Problem::failed(
-                        "the Airhand service isn't reachable from this session",
+                        "the iRemote service isn't reachable from this session",
                     ));
                 }
             }
@@ -778,7 +811,7 @@ async fn set_server_config(
             Ok(Ok(_))
         ) {
             return Err(Problem::failed(
-                "the Airhand service didn't apply the new server settings (see its log)",
+                "the iRemote service didn't apply the new server settings (see its log)",
             ));
         }
         return server_config().await;
@@ -1055,6 +1088,8 @@ pub fn run() {
             popout_close,
             devices_load,
             devices_save,
+            unattended_password_load,
+            unattended_password_save,
             server_config,
             set_server_config,
             update_status,

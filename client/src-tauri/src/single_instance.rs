@@ -73,6 +73,9 @@ impl Guard {
     pub fn release(self) {
         use windows::Win32::Foundation::{CloseHandle, HANDLE};
         let _ = unsafe { CloseHandle(HANDLE(self.handle as _)) };
+        if let Some(ev) = self.activate {
+            let _ = unsafe { CloseHandle(HANDLE(ev as _)) };
+        }
     }
 
     /// 别的实例请这一个打开主窗口时调用 `f`（在单独的线程上）

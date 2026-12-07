@@ -7,15 +7,19 @@ use airhand_proto::session::MAX_DIRECT_ADDRS;
 use if_addrs::Interface;
 use tracing::debug;
 
-/// 枚举本机活动网卡的可用局域网 IP 地址（非环回、非链路本地 IPv6，普通网卡优先于点对点隧道，IPv4 优先）。
+/// 枚举本机活动网卡的可用局域网 IP 地址（优先放默认路由出口 IP，其次非环回、非链路本地地址，普通网卡优先于点对点隧道，IPv4 优先）。
 pub fn local_ips() -> Vec<String> {
-    let Ok(interfaces) = if_addrs::get_if_addrs() else {
-        return Vec::new();
-    };
-    collect_local_ips(&interfaces)
+    let preferred = super::route_ip(super::PUBLIC_V4)
+        .or_else(|| super::route_ip(super::PUBLIC_V6))
+        .map(|ip| ip.to_canonical());
+    let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
+    collect_local_ips_with_preferred(&interfaces, preferred)
 }
 
-fn collect_local_ips(interfaces: &[Interface]) -> Vec<String> {
+fn collect_local_ips_with_preferred(
+    interfaces: &[Interface],
+    preferred: Option<std::net::IpAddr>,
+) -> Vec<String> {
     let mut ranked: Vec<(bool, bool, String, std::net::IpAddr)> = Vec::new();
     for iface in interfaces.iter().filter(|i| i.is_oper_up()) {
         let ip = iface.ip().to_canonical();
@@ -33,6 +37,14 @@ fn collect_local_ips(interfaces: &[Interface]) -> Vec<String> {
     ranked.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3)));
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
+    if let Some(ip) = preferred
+        && !ip.is_loopback()
+        && super::usable_ip(ip)
+        && !matches!(ip, std::net::IpAddr::V4(v4) if v4.is_link_local())
+        && seen.insert(ip)
+    {
+        out.push(ip.to_string());
+    }
     for (_, _, _, ip) in ranked {
         if seen.insert(ip) {
             out.push(ip.to_string());

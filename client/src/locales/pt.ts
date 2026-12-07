@@ -54,7 +54,7 @@ const pt: Record<MsgKey, Msg> = {
   "server.useDefault": "Restaurar padrão",
   "server.useDefaultHint": "Preencher o endereço e a impressão digital padrão compilados no programa",
   "server.save": "Salvar",
-  "server.webHint": "O servidor do console web é definido na implantação (AIRHAND_SERVER) e não pode ser alterado aqui",
+  "server.webHint": "O servidor do console web é definido na implantação (IREMOTE_SERVER) e não pode ser alterado aqui",
 
   "host.title": "Este dispositivo",
   "host.status.online": "Pronto para ser controlado",
@@ -100,7 +100,7 @@ const pt: Record<MsgKey, Msg> = {
   "settings.language": "Idioma",
   "settings.name": "Nome do dispositivo",
   "settings.nameHint": "Nome que outros computadores veem para este dispositivo (nome do computador)",
-  "settings.nameHintWeb": "Nome que os computadores remotos veem para este console (AIRHAND_NAME)",
+  "settings.nameHintWeb": "Nome que os computadores remotos veem para este console (IREMOTE_NAME)",
   "theme.system": "Sistema",
   "theme.light": "Claro",
   "theme.dark": "Escuro",
@@ -518,7 +518,7 @@ const pt: Record<MsgKey, Msg> = {
     "O console precisa de decodificação de vídeo WebCodecs. Use uma versão recente do Chrome, Edge, Safari ou Firefox.",
 
   "problem.serverUnreachable": "Não foi possível conectar ao servidor: {detail}",
-  "problem.certMismatch": "O certificado do servidor não corresponde à impressão digital fixada (ou memorizada na primeira conexão). Alguém pode estar interceptando a conexão. Se o servidor realmente trocou de certificado, informe a nova impressão digital (em Configurações → Servidor, ou apague [server_trust] em config.toml; AIRHAND_SERVER_FP / server-trust.txt no console web)",
+  "problem.certMismatch": "O certificado do servidor não corresponde à impressão digital fixada (ou memorizada na primeira conexão). Alguém pode estar interceptando a conexão. Se o servidor realmente trocou de certificado, informe a nova impressão digital (em Configurações → Servidor, ou apague [server_trust] em config.toml; IREMOTE_SERVER_FP / server-trust.txt no console web)",
   "problem.incompatible": (p) =>
     Number(p.server) > Number(p.client)
       ? "Incompatível com o servidor: o servidor é mais recente, atualize o iRemote"
@@ -569,17 +569,18 @@ const pt: Record<MsgKey, Msg> = {
   "directory.prompt": "Informe a senha de acesso não supervisionado e clique em Buscar para listar computadores e estações do Windows Server online",
   "directory.session": "Sessão #{id}",
   "directory.activeSessions": "{n} em uso",
-  "directory.disabled": "O servidor de retransmissão não possui senha não supervisionada configurada (AIRHAND_UNATTENDED_PASSWORD)",
+  "directory.disabled": "O servidor de retransmissão não possui senha não supervisionada configurada (IREMOTE_UNATTENDED_PASSWORD)",
   "connect.authPassword": "Senha do servidor",
   "connect.authPairing": "Código do cliente",
   "connect.unattendedPassword": "Senha de acesso remoto",
   "connect.unattendedHint": "Informe a senha configurada no servidor para acessar sem precisar do código de autorização da estação cliente",
   "connect.rememberPassword": "Lembrar senha para sempre acessar",
+  "connect.forgetPassword": "Esquecer senha salva",
   "session.unlockAndReconnect": "Liberar e reconectar",
   "connect.modeCode": "Código",
   "connect.modeHost": "IP / Hostname",
   "connect.hostLabel": "IP local, hostname, nome (AD) ou estação",
-  "connect.hostPlaceholder": "Ex.: 10.172.5.36, SRV-TS01 ou Maria Silva…",
+  "connect.hostPlaceholder": "Ex.: 192.168.1.50, SRV-TS01 ou Maria Silva…",
   "connect.hostHint": "Conecte diretamente pelo IP local, hostname (incluindo estações do Windows Server) ou nome do usuário no AD",
   "connect.pickStation": "Múltiplas estações encontradas — escolha em qual conectar:",
   "connect.hostNotFound": "Nenhum computador ou estação online encontrado para esse endereço/nome",
@@ -588,9 +589,15 @@ const pt: Record<MsgKey, Msg> = {
   "directory.filterAll": "Todos",
   "directory.filterRds": "Windows Server / RDS",
   "directory.filterActive": "Em uso",
+  "directory.filterFavorites": "Favoritos",
+  "directory.autoRefresh": "Auto-atualizar (15s)",
   "directory.copyIp": "Copiar IP",
+  "directory.copyCode": "Copiar código",
+  "directory.loading": "Carregando computadores online…",
   "devices.pin": "Fixar favorito",
   "devices.unpin": "Remover dos favoritos",
+  "about.webLogout": "Encerrar sessão",
+  "combo.winL": "Win + L (Bloquear tela)",
 };
 
 export default pt;

@@ -116,8 +116,10 @@ pub struct Config {
     pub unattended_password: Option<String>,
     /// Integração opcional com Windows Server LDAP / Active Directory (autenticação + busca por nome/setor/FQDN)
     pub ldap: Option<Arc<airhand_ldap::LdapService>>,
-    /// Caminho opcional de log de auditoria em JSONL (`AIRHAND_AUDIT_LOG`)
+    /// Caminho opcional de log de auditoria em JSONL (`IREMOTE_AUDIT_LOG` / `AIRHAND_AUDIT_LOG`)
     pub audit_log: Option<std::path::PathBuf>,
+    /// Tamanho máximo em bytes antes da rotação automática do arquivo de auditoria (`audit.jsonl` -> `audit.jsonl.1`)
+    pub audit_max_bytes: u64,
 }
 
 impl Config {
@@ -128,6 +130,86 @@ impl Config {
     pub const DEFAULT_CONNECTS_PER_MINUTE: usize = 6;
     /// 剪贴板里的文件经中转的上限：50 MiB（大的走直连，见 `airhand_proto::files` 的"走哪条路"）
     pub const DEFAULT_FILE_LIMIT: u64 = 50 << 20;
+    /// Limite padrão por arquivo de auditoria JSONL antes de rotacionar: 20 MiB
+    pub const DEFAULT_AUDIT_MAX_BYTES: u64 = 20 << 20;
+}
+
+/// Canal assíncrono dedicado de auditoria com rotação por tamanho e drenagem no encerramento.
+pub(super) struct AuditSink {
+    tx: mpsc::Sender<AuditCmd>,
+}
+
+enum AuditCmd {
+    Line(String),
+    Flush(tokio::sync::oneshot::Sender<()>),
+}
+
+impl AuditSink {
+    fn start(path: std::path::PathBuf, max_bytes: u64) -> Self {
+        let (tx, mut rx) = mpsc::channel::<AuditCmd>(2048);
+        tokio::spawn(async move {
+            let max_bytes = max_bytes.max(64 * 1024);
+            if let Some(dir) = path.parent()
+                && !dir.as_os_str().is_empty()
+                && let Err(e) = tokio::fs::create_dir_all(dir).await
+            {
+                warn!(path = %path.display(), "failed to create audit log directory: {e}");
+            }
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    AuditCmd::Line(line) => {
+                        write_audit_line(&path, max_bytes, &line).await;
+                    }
+                    AuditCmd::Flush(done) => {
+                        let _ = done.send(());
+                    }
+                }
+            }
+        });
+        Self { tx }
+    }
+
+    pub(super) fn send(&self, line: String) {
+        if self.tx.try_send(AuditCmd::Line(line)).is_err() {
+            warn!("audit log queue full; dropping audit event");
+        }
+    }
+
+    pub(super) async fn flush(&self) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if self.tx.send(AuditCmd::Flush(tx)).await.is_ok() {
+            let _ = timeout(Duration::from_secs(3), rx).await;
+        }
+    }
+}
+
+async fn write_audit_line(path: &std::path::Path, max_bytes: u64, line: &str) {
+    use tokio::io::AsyncWriteExt;
+    if let Ok(meta) = tokio::fs::metadata(path).await
+        && meta.len() >= max_bytes
+    {
+        let mut rotated = path.as_os_str().to_os_string();
+        rotated.push(".1");
+        let rotated = std::path::PathBuf::from(rotated);
+        let _ = tokio::fs::remove_file(&rotated).await;
+        if let Err(e) = tokio::fs::rename(path, &rotated).await {
+            warn!(path = %path.display(), "failed to rotate audit log: {e}");
+        }
+    }
+    let mut opts = tokio::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    match opts.open(path).await {
+        Ok(mut f) => {
+            if let Err(e) = f.write_all(line.as_bytes()).await {
+                warn!(path = %path.display(), "failed to write audit log: {e}");
+            }
+        }
+        Err(e) => {
+            warn!(path = %path.display(), "failed to open audit log: {e}");
+        }
+    }
 }
 
 /// Bounded signaling output. A non-reading peer is disconnected on overflow,
@@ -168,11 +250,17 @@ pub struct Broker {
     connects: Limiter<(std::net::IpAddr, u32)>,
     /// 新分配的控制码（按 [`limits::registration_key`]）
     new_codes: Limiter,
+    /// 目录搜索限速（每个来源每分钟最多 60 次）
+    searches: Limiter,
+    /// 每个来源正在进行的并发无人值守/LDAP 认证数（防并发绕过失败上限与 AD DoS）
+    inflight_auth: Ranked<HashMap<std::net::IpAddr, usize>>,
     /// 每个来源（[`limiter_key`]）现在有几条连接
     conns: Ranked<HashMap<std::net::IpAddr, usize>>,
     next_conn: AtomicU64,
     /// 启动以来文件流一共转发了多少字节（见 [`relay`]）
     file_bytes: Arc<AtomicU64>,
+    /// 专用审计日志写入通道
+    audit: Option<AuditSink>,
 }
 
 /// 服务器现在的状况（[`Broker::stats`]）
@@ -201,6 +289,10 @@ async fn writer_loop(mut send: SendStream, mut rx: mpsc::Receiver<ServerMsg>) {
 impl Broker {
     pub fn new(cfg: Config) -> Result<Arc<Self>> {
         let bindings = Bindings::open(cfg.db.as_deref())?;
+        let audit = cfg
+            .audit_log
+            .clone()
+            .map(|p| AuditSink::start(p, cfg.audit_max_bytes));
         Ok(Arc::new(Self {
             cfg,
             key: bindings.server_key(),
@@ -212,9 +304,12 @@ impl Broker {
             failures: Limiter::new(Rank::Failures, limits::FAIL_WINDOW),
             connects: Limiter::new(Rank::Connects, limits::CONNECT_WINDOW),
             new_codes: Limiter::new(Rank::NewCodes, limits::NEW_CODE_WINDOW),
+            searches: Limiter::new(Rank::Searches, Duration::from_secs(60)),
+            inflight_auth: Ranked::default_with(Rank::InflightAuth),
             conns: Ranked::default_with(Rank::Conns),
             next_conn: AtomicU64::new(1),
             file_bytes: Arc::default(),
+            audit,
         }))
     }
 
@@ -230,6 +325,7 @@ impl Broker {
             self.failures.cleanup();
             self.connects.cleanup();
             self.new_codes.cleanup();
+            self.searches.cleanup();
             if now >= next_expiry {
                 self.expire_bindings();
                 next_expiry = now + Duration::from_secs(3600);
@@ -252,6 +348,13 @@ impl Broker {
     pub async fn flush_bindings(&self) {
         let barrier = self.bindings.lock().barrier();
         self.persisted(barrier).await;
+    }
+
+    /// Drena eventos pendentes do log de auditoria antes do encerramento do servidor.
+    pub async fn flush_audit(&self) {
+        if let Some(audit) = &self.audit {
+            audit.flush().await;
+        }
     }
 
     /// 服务器现在的状况（定时记进日志）
@@ -390,6 +493,7 @@ impl Broker {
         acceptor.abort();
         datagrams.abort();
         writer.abort();
+        self.end_sessions_for(conn_id);
         if let Some(code) = host_code {
             self.unregister(conn_id, code);
         }

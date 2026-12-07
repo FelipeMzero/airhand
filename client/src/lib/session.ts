@@ -629,14 +629,20 @@ export class RemoteSession implements GamepadTarget {
    */
   pairWith(pairing: string) {
     this.pairing = pairing.replace(/\D/g, "");
+    this.unattendedPassword = null;
     this.reconnect();
   }
 
-  /** Reconectar usando a senha de acesso não supervisionado configurada no servidor */
+  /** Reconectar usando a senha de acesso não supervisionado configurada no servidor (ou AD usuario:senha) */
   unlockWithPassword(password: string) {
     this.pairing = null;
-    this.unattendedPassword = password.trim() || null;
+    this.unattendedPassword = password.trim().length > 0 ? password : null;
     this.reconnect();
+  }
+
+  /** 鼠标是否在远程画面区域内（悬停键盘捕获） */
+  get hovered(): boolean {
+    return this.input.hovered;
   }
 
   /** 手动重连（关闭状态下） */

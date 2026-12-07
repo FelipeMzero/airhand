@@ -6,26 +6,28 @@ O **iRemote** é uma solução de acesso remoto de alto desempenho baseada em **
 
 ## Principais Recursos
 
-- **Conexão por Código, IP Local ou Hostname**:
-  - Conecte digitando o **código de 6 dígitos**, o **IP local** (`10.172.5.36`), o **hostname / FQDN** (`SRV-TS01` / `srv-ts01.empresa.local`) ou o **nome completo do usuário no Active Directory**.
+- **Conexão por Código, IP Local ou Hostname (no app instalado e no Console Web)**:
+  - Conecte digitando o **código de 6 dígitos** do outro usuário, ou pesquise diretamente por **IP local** (`192.168.1.50`), **hostname / FQDN** (`SRV-TS01` / `srv-ts01.empresa.local`), **OU/setor** ou **nome completo do usuário no Active Directory**.
+  - Colar um IP ou hostname na aba de código alterna automaticamente para a busca por **IP / Hostname** (e vice-versa).
   - Quando o alvo é um **Windows Server com múltiplas estações RDS**, o iRemote exibe um seletor instantâneo com cada sessão ativa (`Console`, `RDP-Tcp#1 · DOMINIO\usuario`, etc.).
-- **Acesso Não Supervisionado Centralizado + Escolha de Autorização**:
-  - Defina a senha global no servidor (`AIRHAND_UNATTENDED_PASSWORD`) ou use credenciais do **Active Directory (`usuario:senha`)** para conectar sem precisar do código de pareamento exibido na máquina cliente.
-  - Opção **"Lembrar senha para sempre acessar"** ou alternância imediata para o **código de pareamento de 6 dígitos** fornecido pelo usuário remoto.
+- **Acesso Não Supervisionado Centralizado + Código do Outro Usuário**:
+  - Escolha na hora da conexão entre usar o **código de pareamento de 6 dígitos** exibido na máquina do outro usuário ou a **senha global de acesso não supervisionado** configurada no servidor (`IREMOTE_UNATTENDED_PASSWORD` / `AIRHAND_UNATTENDED_PASSWORD`) ou credenciais do **Active Directory (`usuario:senha`)**, tanto em sessões gráficas quanto no **Terminal Remoto**.
+  - A opção **"Lembrar senha para sempre acessar"** armazena a senha criptografada via **Windows DPAPI** por usuário no aplicativo instalado (nunca em texto puro no `localStorage`), com botão **"Esquecer senha salva"**.
 - **Integração LDAP / Active Directory (Pure-Rust LDAPv3 / LDAPS)**:
-  - Autenticação administrativa de técnicos via **Active Directory** (com restrição opcional a um grupo do AD, ex.: `TI-Admins` ou `Domain Admins`), tanto no servidor relay quanto no **Console Web**.
-  - Sincronização em cache de **computadores e usuários do AD** (`displayName`, `department`, `OU`, `dNSHostName`, `description`) para busca instantânea por **nome real da pessoa, setor ou descrição do equipamento**.
+  - Autenticação administrativa de técnicos via **Active Directory** com suporte a **grupos aninhados** (`LDAP_MATCHING_RULE_IN_CHAIN`), verificação TLS com CAs do sistema ou CA corporativa (`AIRHAND_LDAP_CA_CERT=/data/ad-ca.pem`) e proteção contra brute-force/lockout.
+  - Sincronização em cache paginada (**RFC 2696**, sem limite de 1.000 objetos) de **computadores e usuários do AD** (`displayName`, `department`, `OU`, `dNSHostName`, `operatingSystem`, `title`, `description`) para busca instantânea.
 - **Suporte Multi-Estação para Windows Server (RDS / Terminal Services)**:
-  - O Serviço do Windows (`iRemote`) supervisiona um agente independente para a sessão de **Console** e para **cada sessão RDP/RDS ativa** (`WTSEnumerateSessionsW`), com mutex e named pipe por sessão, trava entre processos para `config.toml` e códigos persistentes individuais em `[session_codes]`.
-  - **Fallback automático de captura GDI (`BitBlt`)** quando o DXGI Desktop Duplication não está disponível em sessões RDP do Windows Server.
+  - O Serviço do Windows supervisiona um agente independente para a sessão de **Console** e para **cada sessão RDP/RDS ativa** (`WTSEnumerateSessionsW`), com desligamento paralelo (<5s), trava rigorosa de `config.toml`, proteção contra parada indevida ou alteração global por usuários RDS sem privilégio de administrador e códigos persistentes individuais em `[session_codes]`.
+  - **Fallback automático de captura GDI (`BitBlt`)** com **suporte a forma real do cursor** (ponteiro, texto I-beam, mão, redimensionamento), captura de janelas em camadas (`CAPTUREBLT`) e detecção completa de mudanças na tela.
 - **Teclado Automático na Área Remota (Hover Focus)**:
-  - Ao mover o mouse para dentro da tela remota, o teclado responde automaticamente dentro da máquina controlada (incluindo `Keyboard Lock` para `Win` / `Alt+Tab` em tela cheia).
-  - Ao sair com o mouse da área remota, o iRemote libera teclas pressionadas e devolve imediatamente o teclado para o sistema local.
-- **Produtividade, Filtros, Favoritos e Auditoria**:
-  - Filtros rápidos no diretório (**Todos**, **Windows Server / RDS**, **Em uso**), botão de **Copiar IP** em 1 clique e **Favoritos (★)** fixados no topo de *Meus dispositivos*.
-  - Log estruturado de auditoria em **JSONL** (`AIRHAND_AUDIT_LOG=/data/audit.jsonl`) registrando acessos não supervisionados, buscas no diretório, ator (AD ou senha global), IP e falhas.
+  - Ao mover o mouse para dentro da tela remota (incluindo margens laterais/letterbox), o teclado responde automaticamente dentro da máquina controlada (com `Keyboard Lock` para `Win` / `Alt+Tab` em tela cheia e atalho `Win+L` para bloqueio).
+  - Ao sair com o mouse da área remota ou abrir diálogos/menus, o iRemote libera teclas pressionadas e devolve imediatamente o teclado para o sistema local.
+- **Produtividade, Diretório Inteligente, Favoritos e Auditoria**:
+  - Diretório de máquinas com **filtro instantâneo enquanto digita**, contadores ao vivo (**Todos**, **Windows Server / RDS**, **Em uso**, **Favoritos**), **atualização automática (15s)**, botão de **Copiar IP** em 1 clique e **Favoritos (★)** sempre visíveis e fixados no topo.
+  - Console Web com **sessões aleatórias de 256 bits por usuário**, redirecionamento automático para HTTPS, limite de tentativas por IP e botão **Encerrar sessão (Logout)**.
+  - Log estruturado de auditoria em **JSONL** (`AIRHAND_AUDIT_LOG=/data/audit.jsonl`) com escape completo RFC 8259, drenagem no shutdown e **rotação automática por tamanho** (`AIRHAND_AUDIT_MAX_MB=20`).
 - **Instalador Windows PT-BR (NSIS e MSI)**:
-  - Totalmente em **Português (Brasil)**, pré-configurado para `10.172.2.181:4433` com impressão digital TLS SHA-256 fixada e regras automáticas no Windows Defender Firewall.
+  - Totalmente em **Português (Brasil)**, pré-configurado para `10.172.2.181:4433` com impressão digital TLS SHA-256 fixada, preservação do idioma em upgrades MSI e regras automáticas no Windows Defender Firewall.
 
 ---
 
@@ -79,11 +81,18 @@ AIRHAND_AUDIT_LOG=/data/audit.jsonl
 >       - 10.172.2.10
 > ```
 
-Suba ou atualize o servidor preservando os certificados em `./data/`:
+Suba ou atualize o servidor preservando os certificados em `./data/` (veja também o guia completo em [docs/atualizacao-docker.md](docs/atualizacao-docker.md)):
 
 ```bash
-docker compose up -d
-docker compose logs -f airhand-server
+# Backup rápido dos certificados e banco de códigos fixos
+cp -a data "../iremote-backup-$(date +%Y%m%d-%H%M%S)"
+
+# Atualizar código e reconstruir a imagem local (sem puxar imagem upstream antiga)
+git pull origin windows-msi-ptbr
+docker stop airhand-server 2>/dev/null || true
+docker rm airhand-server 2>/dev/null || true
+docker compose up -d --build
+docker compose logs -f
 ```
 
 ### 2. Console Web (`web/docker-compose.yml` + `web/.env`)
@@ -94,25 +103,30 @@ No diretório `web/` (ex.: `/opt/airhand/web`), configure `web/.env`:
 AIRHAND_SERVER=10.172.2.181:4433
 AIRHAND_SERVER_FP=<sha256-do-log-do-servidor>
 AIRHAND_NAME=iRemote Web
-AIRHAND_WEB_PORT=80
-# Senha local de contingência (opcional se usar LDAP)
+AIRHAND_WEB_PORT=443
+# Senha local de contingência (opcional se usar LDAP; obrigatória se usar UNATTENDED_PASSWORD sem LDAP)
 AIRHAND_WEB_PASSWORD=SuaSenhaWeb
 # Pré-autoriza busca e acesso não supervisionado no console web
 AIRHAND_UNATTENDED_PASSWORD=SuaSenhaForteAqui
 AIRHAND_WEB_CERT_NAMES=localhost,10.172.2.181
 
 # Opcional: login no Console Web com usuário e senha do Active Directory
-AIRHAND_LDAP_URL=ldap://10.172.2.10:389
+AIRHAND_LDAP_URL=ldaps://dc01.empresa.local:636
 AIRHAND_LDAP_BASE_DN=DC=empresa,DC=local
 AIRHAND_LDAP_DOMAIN=EMCNET
 AIRHAND_LDAP_ALLOWED_GROUP=TI-Admins
+# AIRHAND_LDAP_CA_CERT=/data/ad-ca.pem
 AIRHAND_LDAP_INSECURE_TLS=false
+AIRHAND_WEB_SESSION_HOURS=12
 ```
 
-Suba o console web:
+Suba ou atualize o console web:
 
 ```bash
-cd web && docker compose up -d
+cd web
+docker stop airhand-web 2>/dev/null || true
+docker rm airhand-web 2>/dev/null || true
+docker compose up -d --build
 ```
 
 Acesse via navegador em `https://10.172.2.181`.
@@ -142,8 +156,9 @@ Como o relay usa **QUIC sobre UDP porta `4433`** e o console web usa **HTTPS TCP
 | `crates/airhand-link` | Camada de transporte QUIC, criptografia ponta a ponta Noise, console WebSocket |
 | `server/` | Servidor relay QUIC, controle de acesso, busca enriquecida AD e auditoria JSONL |
 | `web/` | Console Web HTTPS/WSS com login local e Active Directory |
-| `client/` | Aplicativo Desktop Tauri v2 + React (Windows Service multi-estação RDS, captura DXGI + GDI, teclado hover) |
+| `client/` | Aplicativo Desktop Tauri v2 + React (Windows Service multi-estação RDS, captura DXGI + GDI com cursor, teclado hover, DPAPI) |
 | `docs/instalador-windows.md` | Guia detalhado de compilação e implantação silenciosa no Windows |
+| `docs/atualizacao-docker.md` | Passo a passo seguro de atualização do servidor Docker preservando certificado e códigos fixos |
 
 ---
 

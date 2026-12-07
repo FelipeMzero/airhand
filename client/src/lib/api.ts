@@ -154,6 +154,8 @@ export interface AppInfo {
   unattendedPreconfigured?: boolean;
   /** Servidor possui integração LDAP / Active Directory habilitada */
   ldapEnabled?: boolean;
+  /** Usuário autenticado no console web (quando login AD/local está ativo) */
+  authUser?: string | null;
 }
 
 /** Computador ou estação online retornada pela busca por IP local / hostname / usuário / AD */
@@ -669,6 +671,10 @@ export interface Backend {
   loadDevices(): Promise<SavedDevice[] | null>;
   /** 保存整个列表 */
   saveDevices(devices: SavedDevice[]): Promise<void>;
+  /** Carrega a senha não supervisionada/AD criptografada via DPAPI no Windows (desktop) */
+  loadSavedUnattendedPassword?(): Promise<string | null>;
+  /** Salva ou apaga a senha não supervisionada/AD criptografada via DPAPI no Windows (desktop) */
+  saveSavedUnattendedPassword?(password: string | null): Promise<void>;
   /**
    * 剪贴板里的文件（见 files.ts）。这里复制的文件（粘贴到画面上、拖到画面上的）公告给被控端，它粘贴时才来取
    * （由 `files` 读）；桌面版的本机剪贴板由 Rust 端自己同步，只有拖放走这里

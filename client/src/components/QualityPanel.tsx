@@ -55,6 +55,7 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
   const enhance = useStore((st) => st.enhance);
   const [draftKbps, setDraftKbps] = useState(s.settings.bitrateKbps);
   const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
   const adaptiveId = useId();
   const cur = s.settings;
   const preset = matchPreset(cur);

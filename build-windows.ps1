@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-    Compila o instalador Windows (NSIS) do Airhand em Português (Brasil).
+    Compila os instaladores Windows (NSIS e MSI) do iRemote em Português (Brasil).
 
 .DESCRIPTION
     Verifica os pré-requisitos de build no Windows, executa os testes do frontend
-    e gera o instalador NSIS pré-configurado para o servidor informado
+    e gera os instaladores NSIS/MSI pré-configurados para o servidor informado
     (padrão: 10.172.2.181:4433).
 
 .EXAMPLE
@@ -18,6 +18,7 @@ param(
     [string]$Server = "10.172.2.181:4433",
     [string]$Fingerprint = "98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2",
     [string]$UpdateRepo = "",
+    [string]$Bundles = "msi,nsis",
     [switch]$SkipTests,
     [switch]$SkipNpmInstall
 )
@@ -50,7 +51,7 @@ $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ClientDir = Join-Path $RepoRoot "client"
 
 Write-Host "============================================================" -ForegroundColor Green
-Write-Host " Airhand — Compilação do Instalador Windows (PT-BR)" -ForegroundColor Green
+Write-Host " iRemote — Compilação dos Instaladores Windows (PT-BR)" -ForegroundColor Green
 Write-Host " Servidor padrão: $Server" -ForegroundColor Green
 if ($Fingerprint) {
     Write-Host " Impressão digital: $Fingerprint" -ForegroundColor Green
@@ -85,7 +86,11 @@ if (-not $rustcExe -or -not $cargoExe) {
 
 $cmakeExe = Find-Executable "cmake" @(
     "C:\Program Files\CMake\bin\cmake.exe",
-    "C:\Program Files (x86)\CMake\bin\cmake.exe"
+    "C:\Program Files (x86)\CMake\bin\cmake.exe",
+    "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe",
+    "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe",
+    "C:\Program Files\Microsoft Visual Studio\2022\Professional\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe",
+    "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
 )
 if (-not $cmakeExe) {
     $missing += "CMake (winget install Kitware.CMake)"
@@ -93,6 +98,9 @@ if (-not $cmakeExe) {
     $cmakeDir = Split-Path -Parent $cmakeExe
     if ($env:Path -notlike "*$cmakeDir*") {
         $env:Path = "$cmakeDir;$env:Path"
+    }
+    if ($cmakeExe -like "*Visual Studio\2022*" -and -not $env:CMAKE_GENERATOR) {
+        $env:CMAKE_GENERATOR = "Visual Studio 17 2022"
     }
     Write-Host "  CMake: $(& $cmakeExe --version | Select-Object -First 1)"
 }
@@ -177,7 +185,7 @@ try {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 
-    Write-Step "Compilando o instalador Windows NSIS (servidor: $Server)"
+    Write-Step "Compilando os instaladores Windows ($Bundles) do iRemote (servidor: $Server)"
     $env:AIRHAND_SERVER = $Server
     $env:AIRHAND_SERVER_FP = $Fingerprint
     if ($UpdateRepo) {
@@ -186,27 +194,28 @@ try {
         Remove-Item Env:AIRHAND_UPDATE_REPO -ErrorAction SilentlyContinue
     }
 
-    & npx tauri build --bundles nsis
+    & npx tauri build --bundles $Bundles
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    $nsisDir = Join-Path $ClientDir "src-tauri\target\release\bundle\nsis"
-    $setup = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending |
-        Select-Object -First 1
+    $bundleRoot = Join-Path $ClientDir "src-tauri\target\release\bundle"
+    $artifacts = @()
+    $artifacts += Get-ChildItem -Path (Join-Path $bundleRoot "nsis") -Filter "*-setup.exe" -ErrorAction SilentlyContinue
+    $artifacts += Get-ChildItem -Path (Join-Path $bundleRoot "msi") -Filter "*.msi" -ErrorAction SilentlyContinue
 
-    if ($setup) {
-        $hash = (Get-FileHash -Algorithm SHA256 -Path $setup.FullName).Hash.ToLowerInvariant()
-        $sizeMb = [Math]::Round($setup.Length / 1MB, 2)
+    if ($artifacts.Count -gt 0) {
         Write-Host ""
         Write-Host "============================================================" -ForegroundColor Green
-        Write-Host " Instalador Windows gerado com sucesso!" -ForegroundColor Green
-        Write-Host " Arquivo : $($setup.FullName)" -ForegroundColor Green
-        Write-Host " Tamanho : $sizeMb MB" -ForegroundColor Green
-        Write-Host " SHA-256 : $hash" -ForegroundColor Green
+        Write-Host " Instaladores Windows do iRemote gerados com sucesso!" -ForegroundColor Green
+        foreach ($art in $artifacts) {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $art.FullName).Hash.ToLowerInvariant()
+            $sizeMb = [Math]::Round($art.Length / 1MB, 2)
+            Write-Host " Arquivo : $($art.FullName) ($sizeMb MB)" -ForegroundColor Green
+            Write-Host " SHA-256 : $hash" -ForegroundColor Green
+        }
         Write-Host " Servidor: $Server" -ForegroundColor Green
         Write-Host "============================================================" -ForegroundColor Green
     } else {
-        Write-Warn "Build finalizado, mas nenhum arquivo *-setup.exe foi encontrado em $nsisDir."
+        Write-Warn "Build finalizado, mas nenhum instalador foi encontrado em $bundleRoot."
     }
 } finally {
     Pop-Location

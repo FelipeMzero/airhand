@@ -36,13 +36,8 @@ pub fn load_or_generate(cert_path: &Path, key_path: &Path, names: &[String]) -> 
         }
         std::fs::write(cert_path, ck.cert.pem())
             .with_context(|| format!("can't write the certificate: {}", cert_path.display()))?;
-        std::fs::write(key_path, ck.signing_key.serialize_pem())
+        write_private_key(key_path, &ck.signing_key.serialize_pem())
             .with_context(|| format!("can't write the private key: {}", key_path.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(key_path, std::fs::Permissions::from_mode(0o600));
-        }
     }
 
     let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(cert_path)
@@ -84,6 +79,23 @@ fn build(chain: Vec<CertificateDer<'static>>, key: PrivateKeyDer<'static>) -> Re
         acceptor: TlsAcceptor::from(Arc::new(config)),
         fingerprint,
     })
+}
+
+fn write_private_key(path: &Path, pem: &str) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        f.write_all(pem.as_bytes())
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, pem)
 }
 
 #[cfg(test)]

@@ -72,9 +72,17 @@ impl Identity {
     }
 }
 
+fn zeroize_bytes(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        // SAFETY: `b` is a valid, aligned mutable reference to a `u8`.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
 impl Drop for Identity {
     fn drop(&mut self) {
-        self.private = [0; 32];
+        zeroize_bytes(&mut self.private);
     }
 }
 
@@ -223,6 +231,9 @@ impl Opener {
 
     /// 这个计数还没收到过（画面、声音的滑动窗口；控制、大块通道必须正好是下一个）
     pub(crate) fn is_fresh(&self, c: u64) -> bool {
+        if c == u64::MAX {
+            return false;
+        }
         match &self.order {
             Order::Next(n) => c == *n,
             Order::Window(w) => w.fresh(c),
@@ -361,8 +372,8 @@ impl FileKeys {
 
 impl Drop for FileKeys {
     fn drop(&mut self) {
-        self.send = [0; 32];
-        self.recv = [0; 32];
+        zeroize_bytes(&mut self.send);
+        zeroize_bytes(&mut self.recv);
     }
 }
 
@@ -381,8 +392,8 @@ struct KeyMaterial {
 
 impl Drop for KeyMaterial {
     fn drop(&mut self) {
-        self.i2r = [0; 32];
-        self.r2i = [0; 32];
+        zeroize_bytes(&mut self.i2r);
+        zeroize_bytes(&mut self.r2i);
     }
 }
 

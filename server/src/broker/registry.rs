@@ -52,32 +52,17 @@ pub(super) struct HostEntry {
 
 /// 清理并限制被控端上报的目录元数据长度，防止恶意主机占用内存
 fn sanitize_meta(meta: Option<HostMeta>) -> HostMeta {
-    let mut m = meta.unwrap_or_default();
-    let trim_trunc = |s: &mut String, max: usize| {
-        let trimmed = s.trim().to_string();
-        *s = trimmed.chars().take(max).collect();
-    };
-    trim_trunc(&mut m.station, 64);
-    trim_trunc(&mut m.username, 64);
-    m.local_ips = m
-        .local_ips
-        .into_iter()
-        .map(|s| s.trim().chars().take(64).collect::<String>())
-        .filter(|s| !s.is_empty())
-        .take(16)
-        .collect();
-    m
+    meta.map(HostMeta::sanitized).unwrap_or_default()
 }
 
-/// 判断某台主机是否匹配查询条件（支持空格分隔的多关键词，不区分大小写；包含 AD 名称、部门、FQDN、描述）
+/// 判断某台主机是否匹配预分词后的小写查询关键词（包含 IP、主机名、AD 姓名/部门/OU/FQDN/OS/职位/描述、工作站与控制码）
 fn host_matches(
     code: u32,
     h: &HostEntry,
     ad: &airhand_ldap::AdEnrichment,
-    query: &str,
+    tokens: &[String],
 ) -> bool {
-    let q = query.trim();
-    if q.is_empty() {
+    if tokens.is_empty() {
         return true;
     }
     let code_plain = format!("{code:06}");
@@ -89,7 +74,7 @@ fn host_matches(
         .map(|id| format!("#{id} {id}"))
         .unwrap_or_default();
     let hay = format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         h.name,
         h.os,
         peer_ip,
@@ -101,12 +86,33 @@ fn host_matches(
         code_spaced,
         ad.display_name,
         ad.department,
+        ad.ou,
         ad.dns_name,
         ad.description,
+        ad.os,
+        ad.title,
     )
     .to_lowercase();
-    q.split_whitespace()
-        .all(|tok| hay.contains(&tok.to_lowercase()))
+    tokens.iter().all(|tok| hay.contains(tok))
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 pub(super) struct Reserved {
@@ -601,7 +607,7 @@ impl Broker {
                                 // 放慢猜码与密码暴力尝试速度
                                 tokio::time::sleep(Duration::from_millis(400)).await;
                             }
-                            self.write_audit("connect_denied", "-", ctrl.ip, Some(code), denied.describe());
+                            self.write_audit("connect_denied", "-", ctrl.peer.ip(), Some(code), denied.describe());
                             info!(%peer, code, "connect request refused: {}", denied.describe());
                         }
                         let result = result.map_err(Denied::error);
@@ -628,7 +634,7 @@ impl Broker {
                                     self.record_failure(ctrl.ip);
                                     tokio::time::sleep(Duration::from_millis(400)).await;
                                 }
-                                self.write_audit("search_denied", "-", ctrl.ip, None, denied.describe());
+                                self.write_audit("search_denied", "-", ctrl.peer.ip(), None, denied.describe());
                                 info!(%peer, "host search refused: {}", denied.describe());
                                 let _ = tx.send(ServerMsg::SearchResult {
                                     req_id,
@@ -653,8 +659,8 @@ impl Broker {
         result
     }
 
-    /// Registra eventos de auditoria estruturados (log + arquivo JSONL opcional `AIRHAND_AUDIT_LOG`).
-    fn write_audit(
+    /// Registra eventos de auditoria estruturados (log + arquivo JSONL opcional `IREMOTE_AUDIT_LOG` / `AIRHAND_AUDIT_LOG`).
+    pub(super) fn write_audit(
         &self,
         action: &str,
         actor: &str,
@@ -671,32 +677,21 @@ impl Broker {
             detail,
             "audit event"
         );
-        let Some(path) = self.cfg.audit_log.clone() else {
+        let Some(audit) = &self.audit else {
             return;
         };
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ");
         let code_json = code.map_or_else(|| "null".to_string(), |c| c.to_string());
         let line = format!(
             "{{\"ts\":{ts},\"action\":\"{}\",\"actor\":\"{}\",\"ip\":\"{ip}\",\"code\":{code_json},\"detail\":\"{}\"}}\n",
-            esc(action),
-            esc(actor),
-            esc(detail),
+            json_escape(action),
+            json_escape(actor),
+            json_escape(detail),
         );
-        tokio::spawn(async move {
-            use tokio::io::AsyncWriteExt;
-            if let Ok(mut f) = tokio::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-                .await
-            {
-                let _ = f.write_all(line.as_bytes()).await;
-            }
-        });
+        audit.send(line);
     }
 
     /// 核验无人值守访问密码或 Active Directory 凭据（支持全局密码或 `usuario:senha` LDAP Bind）。
@@ -711,22 +706,50 @@ impl Broker {
         if self.failure_count(ip) >= FAIL_LIMIT {
             return Err(Denied::Limited);
         }
-        let Some(provided) = provided.map(str::trim).filter(|s| !s.is_empty()) else {
+        let Some(raw) = provided.filter(|s| !s.trim().is_empty()) else {
             return Err(Denied::InvalidUnattendedPassword);
         };
+
+        // Limit concurrent auth attempts per IP so parallel connections cannot bypass FAIL_LIMIT or DoS the AD DC.
+        struct InflightGuard<'a>(&'a super::lock::Ranked<HashMap<IpAddr, usize>>, IpAddr);
+        impl Drop for InflightGuard<'_> {
+            fn drop(&mut self) {
+                let mut m = self.0.lock();
+                if let Some(n) = m.get_mut(&self.1) {
+                    *n = n.saturating_sub(1);
+                    if *n == 0 {
+                        m.remove(&self.1);
+                    }
+                }
+            }
+        }
+        const MAX_INFLIGHT_AUTH_PER_IP: usize = 2;
+        let _inflight = {
+            let mut m = self.inflight_auth.lock();
+            let count = m.entry(ip).or_default();
+            if *count >= MAX_INFLIGHT_AUTH_PER_IP {
+                return Err(Denied::Limited);
+            }
+            *count += 1;
+            InflightGuard(&self.inflight_auth, ip)
+        };
+
         if let Some(expected) = self.cfg.unattended_password.as_deref() {
+            let trimmed = raw.trim();
             let a: [u8; 32] = Sha256::digest(expected.as_bytes()).into();
-            let b: [u8; 32] = Sha256::digest(provided.as_bytes()).into();
-            if ct_eq(&a, &b) {
+            let b_raw: [u8; 32] = Sha256::digest(raw.as_bytes()).into();
+            let b_trim: [u8; 32] = Sha256::digest(trimmed.as_bytes()).into();
+            if ct_eq(&a, &b_raw) || ct_eq(&a, &b_trim) {
                 return Ok("unattended".to_string());
             }
         }
         if let Some(ldap) = &self.cfg.ldap
-            && let Some((user, pass)) = provided.split_once(':')
+            && let Some((user, pass)) = raw.split_once(':')
             && !user.trim().is_empty()
             && !pass.is_empty()
         {
-            match ldap.authenticate(user, pass).await {
+            // Preserve leading/trailing whitespace in the AD password; only trim the username.
+            match ldap.authenticate(user.trim(), pass).await {
                 Ok(ad_user) => {
                     return Ok(format!("ldap:{}", ad_user.username));
                 }
@@ -738,16 +761,25 @@ impl Broker {
         Err(Denied::InvalidUnattendedPassword)
     }
 
-    /// 搜索在线被控端目录（按 IP、主机名、AD 姓名/部门/FQDN、用户名、工作站或控制码）
+    /// 搜索在线被控端目录（按 IP、主机名、AD 姓名/部门/OU/FQDN/OS/职位、用户名、工作站或控制码）
     async fn search_hosts(
         &self,
         ctrl: &Ctrl<'_>,
         query: &str,
         unattended_password: Option<&str>,
     ) -> Result<Vec<HostDirectoryEntry>, Denied> {
+        const MAX_SEARCHES_PER_MIN: usize = 60;
+        if self.searches.count(ctrl.ip) >= MAX_SEARCHES_PER_MIN {
+            return Err(Denied::Limited);
+        }
         let actor = self
             .authorize_unattended(ctrl.ip, unattended_password)
             .await?;
+        self.searches.hit(ctrl.ip);
+        let tokens: Vec<String> = query
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
         let ad_snap = self.cfg.ldap.as_ref().map(|l| l.snapshot());
         let hosts = self.hosts.lock();
         let mut out: Vec<HostDirectoryEntry> = hosts
@@ -758,7 +790,7 @@ impl Broker {
                     .as_ref()
                     .map(|s| s.enrich(&h.name, &h.meta.username))
                     .unwrap_or_default();
-                if !host_matches(code, h, &ad, query) {
+                if !host_matches(code, h, &ad, &tokens) {
                     return None;
                 }
                 Some(HostDirectoryEntry {
@@ -789,7 +821,7 @@ impl Broker {
         self.write_audit(
             "search",
             &actor,
-            ctrl.ip,
+            ctrl.peer.ip(),
             None,
             &format!("query={query:?} results={}", out.len()),
         );
@@ -807,18 +839,12 @@ impl Broker {
         unattended_password: Option<&str>,
         waiting: &mut Vec<u32>,
     ) -> Result<SessionGrant, Denied> {
-        let actor = if let Some(pw) = unattended_password
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        let actor = if let Some(pw) = unattended_password.filter(|s| !s.trim().is_empty()) {
             Some(self.authorize_unattended(ctrl.ip, Some(pw)).await?)
         } else {
             None
         };
         let unattended = actor.is_some();
-        if let Some(actor) = &actor {
-            self.write_audit("connect_unattended", actor, ctrl.ip, Some(code), "authorized");
-        }
         let hosts = self.hosts.lock();
         let host = match resume {
             Some(token) => {
@@ -895,14 +921,25 @@ impl Broker {
             });
         }
         self.connects.hit(source);
-        info!(session_id, "{label}: session created");
-        Ok(SessionGrant {
+        let grant = SessionGrant {
             session_id,
             host_name: host.name.clone(),
             host_os: host.os.clone(),
             resume: self.resume_token(code, &host.secrets.cur),
             observed: observed(&ctrl.tx.conn),
-        })
+        };
+        drop(hosts);
+        if let Some(actor) = &actor {
+            self.write_audit(
+                "connect_unattended",
+                actor,
+                ctrl.peer.ip(),
+                Some(code),
+                &format!("host={}", grant.host_name),
+            );
+        }
+        info!(session_id, "{label}: session created");
+        Ok(grant)
     }
 
     /// 记下 `ctrl` 在等 `code` 上线（调用方持有 hosts 锁，所以不会错过同时发生的上线）。

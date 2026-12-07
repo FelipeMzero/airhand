@@ -31,6 +31,7 @@ export async function openSession(code: string, settings: QualitySettings, opts:
     store.setView(dup.id);
     if (dup.state === "closed") {
       if (opts.pairing) dup.pairWith(opts.pairing);
+      else if (opts.unattendedPassword && opts.unattendedPassword.trim()) dup.unlockWithPassword(opts.unattendedPassword);
       else dup.reconnect();
     }
     return;
@@ -41,7 +42,7 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   // 我的设备里有：带着上次的重连凭证连（对方不在线时等它上线，而不是报错），连上之前就显示它的名字；
   // 只认记着的对方公钥（带着配对码时认配对码，连上之后记下对方现在的公钥）
   const saved = st.devices.find((d) => d.code === code);
-  const pw = opts.unattendedPassword !== undefined ? opts.unattendedPassword : st.unattendedPassword || null;
+  const pw = opts.unattendedPassword !== undefined ? opts.unattendedPassword : st.unattendedPassword.trim() ? st.unattendedPassword : null;
   const s = new RemoteSession(code, settings, saved, opts.pairing, pw);
   pending = s;
   try {
@@ -80,7 +81,7 @@ export async function openTerminal(code: string, opts: OpenOptions = {}): Promis
   let s: TerminalSession;
   try {
     const { TerminalSession } = await import("./terminal");
-    const pw = opts.unattendedPassword !== undefined ? opts.unattendedPassword : st.unattendedPassword || null;
+    const pw = opts.unattendedPassword !== undefined ? opts.unattendedPassword : st.unattendedPassword.trim() ? st.unattendedPassword : null;
     s = new TerminalSession(code, saved, opts.pairing, pw);
   } catch (e) {
     store.patchDraft({ busy: false, error: toProblem(e) });
@@ -214,7 +215,10 @@ function rememberInputSettings(s: RemoteSession) {
 
 export const renameDevice = (code: string, name: string) =>
   setDevices(devices.renameDevice(store.get().devices, code, name));
-export const forgetDevice = (code: string) => setDevices(devices.forgetDevice(store.get().devices, code));
+export const forgetDevice = (code: string) => {
+  store.removeFavorite(code);
+  setDevices(devices.forgetDevice(store.get().devices, code));
+};
 export const restoreDevice = (d: SavedDevice) => setDevices(devices.restoreDevice(store.get().devices, d));
 
 /** 等正在保存的存完（关闭窗口之前） */
@@ -281,9 +285,13 @@ const WEB_FULLSCREEN = !(api.frame && OS === "mac");
 /** 进入 / 退出全屏（网页全屏 + 键盘锁定 + 窗口全屏）。可以重复调用 */
 export async function applyFullscreen(on: boolean) {
   if (WEB_FULLSCREEN && on) {
-    // 先进入网页全屏（Keyboard Lock 的前提），再让窗口全屏
+    // Entra em tela cheia do navegador; o Keyboard Lock é ativado automaticamente quando o mouse entra na tela remota
     if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.().catch(() => {});
-    await keyboardApi()?.lock?.().catch(() => {});
+    const st = store.get();
+    const active = st.sessions.find((s) => s.id === st.view);
+    if (active && isDesktop(active) && active.hovered) {
+      await keyboardApi()?.lock?.().catch(() => {});
+    }
   } else if (WEB_FULLSCREEN) {
     keyboardApi()?.unlock?.();
     if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});

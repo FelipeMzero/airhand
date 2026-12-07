@@ -33,9 +33,9 @@ use super::{Format, Output, Sample, Status};
 /// 录音设备的名字（USB 的产品名），程序里看到的是"麦克风 (Airhand Microphone)"。测试用另一个，不碰这台电脑上
 /// 正在用的那个
 pub(super) const NAME: &str = if cfg!(test) {
-    "Airhand Test Microphone"
+    "iRemote Test Microphone"
 } else {
-    "Airhand Microphone"
+    "iRemote Microphone"
 };
 /// USB 的厂商、产品 ID（airhand-dock 默认的那一对，Linux 的 USB 声卡 gadget 也用它）。和序列号一起就是
 /// Windows 认设备的依据：设备实例 `USB\VID_1D6B&PID_0101\<序列号>`

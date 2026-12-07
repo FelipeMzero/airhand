@@ -9,16 +9,18 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use airhand_proto::session::{CursorVisibility, DisplayInfo};
+use airhand_proto::session::{CursorShape, CursorVisibility, DisplayInfo};
 use anyhow::{Context, Result, anyhow};
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetMonitorInfoW, HBITMAP,
-    HDC, HGDIOBJ, HMONITOR, MONITORINFOEXW, ReleaseDC, SRCCOPY, SelectObject,
+    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC,
+    CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC,
+    GetDIBits, GetMonitorInfoW, GetObjectW, HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITORINFOEXW,
+    ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CURSOR_SHOWING, CURSORINFO, DI_NORMAL, DrawIconEx, GetCursorInfo, GetIconInfo, HICON, ICONINFO,
+    CURSOR_SHOWING, CURSORINFO, DI_NORMAL, DrawIconEx, GetCursorInfo, GetIconInfo, HCURSOR, HICON,
+    ICONINFO,
 };
 use windows_core::BOOL;
 
@@ -78,9 +80,15 @@ fn enumerate_monitors() -> Vec<MonitorDesc> {
 
 /// Enumerate displays using GDI (`EnumDisplayMonitors`), matching DXGI ordering
 /// (primary display first, then left-to-right, top-to-bottom).
+/// Runs `desktop::follow()` on a short-lived dedicated thread so Tokio blocking pool threads are not mutated.
 pub fn displays() -> Vec<DisplayInfo> {
-    crate::host::desktop::follow();
-    enumerate_monitors()
+    let monitors = std::thread::spawn(|| {
+        crate::host::desktop::follow();
+        enumerate_monitors()
+    })
+    .join()
+    .unwrap_or_else(|_| enumerate_monitors());
+    monitors
         .into_iter()
         .enumerate()
         .map(|(i, m)| DisplayInfo {
@@ -106,6 +114,7 @@ pub struct GdiCapturer {
     bits: *const u8,
     last_hash: Option<u64>,
     last_drawn_hash: Option<u64>,
+    last_cursor: Option<isize>,
     last_geo_check: Instant,
 }
 
@@ -197,6 +206,7 @@ impl GdiCapturer {
                 bits: bits_ptr.cast(),
                 last_hash: None,
                 last_drawn_hash: None,
+                last_cursor: None,
                 last_geo_check: Instant::now(),
             })
         }
@@ -219,7 +229,7 @@ impl GdiCapturer {
                 Some(screen_dc),
                 self.rect.left,
                 self.rect.top,
-                SRCCOPY,
+                SRCCOPY | CAPTUREBLT,
             )
             .context("BitBlt");
             let _ = ReleaseDC(None, screen_dc);
@@ -278,27 +288,186 @@ impl GdiCapturer {
         let mut frame = pool.checkout(self.width, self.height);
         let m = Arc::get_mut(&mut frame).expect("unique");
         m.captured = Instant::now();
-        let dst = m.pixels_mut();
-        dst.copy_from_slice(self.buffer());
-        // Force opaque alpha channel (GDI BitBlt can leave alpha=0 in some RDS surfaces).
-        for px in dst.chunks_exact_mut(4) {
-            px[3] = 0xFF;
-        }
+        // Downstream fast_image_resize (use_alpha=false) and yuvutils_rs ignore alpha,
+        // so copying directly avoids a redundant full-frame scalar pass on every RDS frame.
+        m.pixels_mut().copy_from_slice(self.buffer());
         pool.keep(&frame);
         frame
     }
 }
 
-/// Fast sampled FNV-1a hash over the BGRA buffer to avoid re-encoding identical idle frames.
+/// Extract a 32-bpp unpremultiplied RGBA cursor bitmap from a Win32 `HCURSOR` (color or monochrome).
+fn extract_cursor_shape(cursor: HCURSOR) -> Option<CursorShape> {
+    if cursor.is_invalid() {
+        return None;
+    }
+    unsafe {
+        let mut ii = ICONINFO::default();
+        if GetIconInfo(HICON(cursor.0), &mut ii).is_err() {
+            return None;
+        }
+        struct IconBitmaps(HBITMAP, HBITMAP);
+        impl Drop for IconBitmaps {
+            fn drop(&mut self) {
+                unsafe {
+                    if !self.0.is_invalid() {
+                        let _ = DeleteObject(HGDIOBJ(self.0.0));
+                    }
+                    if !self.1.is_invalid() {
+                        let _ = DeleteObject(HGDIOBJ(self.1.0));
+                    }
+                }
+            }
+        }
+        let _guard = IconBitmaps(ii.hbmColor, ii.hbmMask);
+        let ref_bmp = if !ii.hbmColor.is_invalid() {
+            ii.hbmColor
+        } else if !ii.hbmMask.is_invalid() {
+            ii.hbmMask
+        } else {
+            return None;
+        };
+        let mut bm = BITMAP::default();
+        if GetObjectW(
+            HGDIOBJ(ref_bmp.0),
+            std::mem::size_of::<BITMAP>() as i32,
+            Some(&mut bm as *mut _ as *mut _),
+        ) == 0
+        {
+            return None;
+        }
+        let is_mono = ii.hbmColor.is_invalid();
+        let w = bm.bmWidth.max(0) as u32;
+        let h = if is_mono {
+            (bm.bmHeight.max(0) / 2) as u32
+        } else {
+            bm.bmHeight.max(0) as u32
+        };
+        if w == 0 || h == 0 || w > 256 || h > 256 {
+            return None;
+        }
+        let screen_dc = GetDC(None);
+        if screen_dc.is_invalid() {
+            return None;
+        }
+        let mem_dc = CreateCompatibleDC(Some(screen_dc));
+        let _ = ReleaseDC(None, screen_dc);
+        if mem_dc.is_invalid() {
+            return None;
+        }
+        let read_bgra = |bmp: HBITMAP, rows: u32| -> Option<Vec<u8>> {
+            let mut bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w as i32,
+                    biHeight: -(rows as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut buf = vec![0u8; (w * rows * 4) as usize];
+            let got = GetDIBits(
+                mem_dc,
+                bmp,
+                0,
+                rows,
+                Some(buf.as_mut_ptr().cast()),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+            (got > 0).then_some(buf)
+        };
+
+        let rgba = if !is_mono {
+            let color = read_bgra(ii.hbmColor, h);
+            let mask = if !ii.hbmMask.is_invalid() {
+                read_bgra(ii.hbmMask, h)
+            } else {
+                None
+            };
+            let _ = DeleteDC(mem_dc);
+            let mut buf = color?;
+            let has_alpha = buf.chunks_exact(4).any(|px| px[3] != 0);
+            for (idx, px) in buf.chunks_exact_mut(4).enumerate() {
+                let (b, g, r, a) = (px[0], px[1], px[2], px[3]);
+                let alpha = if has_alpha {
+                    a
+                } else if let Some(m) = &mask {
+                    let m_off = idx * 4;
+                    if m[m_off] == 0 { 0xFF } else { 0x00 }
+                } else {
+                    0xFF
+                };
+                px[0] = r;
+                px[1] = g;
+                px[2] = b;
+                px[3] = alpha;
+            }
+            buf
+        } else {
+            let mask = read_bgra(ii.hbmMask, h * 2);
+            let _ = DeleteDC(mem_dc);
+            let mask = mask?;
+            let plane = (w * h * 4) as usize;
+            let and_plane = &mask[..plane];
+            let xor_plane = &mask[plane..plane * 2];
+            let mut out = vec![0u8; plane];
+            for i in (0..plane).step_by(4) {
+                let and_set = and_plane[i] != 0;
+                let xor_set = xor_plane[i] != 0;
+                match (and_set, xor_set) {
+                    (false, false) => {
+                        // Opaque black
+                        out[i + 3] = 0xFF;
+                    }
+                    (false, true) => {
+                        // Opaque white
+                        out[i] = 0xFF;
+                        out[i + 1] = 0xFF;
+                        out[i + 2] = 0xFF;
+                        out[i + 3] = 0xFF;
+                    }
+                    (true, true) => {
+                        // Inverted (e.g. I-beam cursor): render crisp dark pixel with white halo readability
+                        out[i] = 0x10;
+                        out[i + 1] = 0x10;
+                        out[i + 2] = 0x10;
+                        out[i + 3] = 0xFF;
+                    }
+                    (true, false) => {
+                        // Transparent
+                    }
+                }
+            }
+            out
+        };
+
+        Some(CursorShape {
+            width: w as u16,
+            height: h as u16,
+            hot_x: (ii.xHotspot as u16).min(w as u16 - 1),
+            hot_y: (ii.yHotspot as u16).min(h as u16 - 1),
+            rgba,
+        })
+    }
+}
+
+/// Full-coverage 64-bit word FNV-1a hash over the BGRA buffer (no skipped columns, so 1px carets always update).
 fn frame_hash(buf: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    // Sample every 16 bytes (4 pixels) plus every row boundary for speed + sensitivity.
-    let mut i = 0;
-    while i + 8 <= buf.len() {
-        let v = u64::from_ne_bytes(buf[i..i + 8].try_into().unwrap());
+    let chunks = buf.chunks_exact(8);
+    let rem = chunks.remainder();
+    for chunk in chunks {
+        let v = u64::from_ne_bytes(chunk.try_into().unwrap());
         h ^= v;
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        i += 16;
+    }
+    for &b in rem {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
 }
@@ -350,12 +519,18 @@ impl Capturer for GdiCapturer {
                 } else {
                     CursorVisibility::Hidden
                 });
-                update.cursor_here = Some(
-                    pt.x >= self.rect.left
-                        && pt.x < self.rect.right
-                        && pt.y >= self.rect.top
-                        && pt.y < self.rect.bottom,
-                );
+                let here = pt.x >= self.rect.left
+                    && pt.x < self.rect.right
+                    && pt.y >= self.rect.top
+                    && pt.y < self.rect.bottom;
+                update.cursor_here = Some(here);
+                if visible && here && !ci.hCursor.is_invalid() {
+                    let key = ci.hCursor.0 as isize;
+                    if self.last_cursor != Some(key) {
+                        self.last_cursor = Some(key);
+                        update.cursor_shape = extract_cursor_shape(ci.hCursor);
+                    }
+                }
             }
         }
 

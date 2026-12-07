@@ -78,6 +78,18 @@ function Main() {
     const unUpdate = api.updates?.onChanged(store.setUpdate);
     void api.updates?.status().then(store.setUpdate);
     void loadDevices();
+    if (api.saveSavedUnattendedPassword) {
+      const savePw = api.saveSavedUnattendedPassword.bind(api);
+      store.setSecurePasswordSaver((pw) => void savePw(pw).catch(() => {}));
+      // Migra eventual senha antiga do sessionStorage para o armazenamento DPAPI criptografado
+      const migrated = store.get().unattendedPassword;
+      if (migrated && store.get().rememberUnattended) {
+        void savePw(migrated).catch(() => {});
+      }
+    }
+    void api.loadSavedUnattendedPassword?.().then((pw) => {
+      if (pw) store.hydrateUnattendedPassword(pw);
+    }).catch(() => {});
     void supportedDecoders().then(store.setDecoders);
     const unStatus = api.onServerStatus(store.setServer);
     const unOnline = api.onHostOnline(store.hostOnline);

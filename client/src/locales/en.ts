@@ -54,7 +54,7 @@ const en: Record<MsgKey, Msg> = {
   "server.useDefault": "Restore defaults",
   "server.useDefaultHint": "Fill in the server address and fingerprint built into the program",
   "server.save": "Save",
-  "server.webHint": "The web console's server is set when it's deployed (AIRHAND_SERVER) and can't be changed here",
+  "server.webHint": "The web console's server is set when it's deployed (IREMOTE_SERVER) and can't be changed here",
 
   "host.title": "This device",
   "host.status.online": "Ready to be controlled",
@@ -100,7 +100,7 @@ const en: Record<MsgKey, Msg> = {
   "settings.language": "Language",
   "settings.name": "Device name",
   "settings.nameHint": "The name other computers see for this one (the computer name)",
-  "settings.nameHintWeb": "The name remote computers see for this console (AIRHAND_NAME)",
+  "settings.nameHintWeb": "The name remote computers see for this console (IREMOTE_NAME)",
   "theme.system": "System",
   "theme.light": "Light",
   "theme.dark": "Dark",
@@ -520,7 +520,7 @@ const en: Record<MsgKey, Msg> = {
     "The console needs WebCodecs video decoding. Please use a recent version of Chrome, Edge, Safari or Firefox.",
 
   "problem.serverUnreachable": "Can't connect to the server: {detail}",
-  "problem.certMismatch": "The server certificate doesn't match the pinned fingerprint (or the one remembered on the first connection). Someone may be intercepting the connection. If the server really got a new certificate, enter its new fingerprint (on the desktop, in Settings → Server, or delete the remembered [server_trust] in config.toml; AIRHAND_SERVER_FP / server-trust.txt for the web console)",
+  "problem.certMismatch": "The server certificate doesn't match the pinned fingerprint (or the one remembered on the first connection). Someone may be intercepting the connection. If the server really got a new certificate, enter its new fingerprint (on the desktop, in Settings → Server, or delete the remembered [server_trust] in config.toml; IREMOTE_SERVER_FP / server-trust.txt for the web console)",
   "problem.incompatible": (p) =>
     Number(p.server) > Number(p.client)
       ? "Incompatible with the server: the server is newer, please update iRemote"
@@ -571,17 +571,18 @@ const en: Record<MsgKey, Msg> = {
   "directory.prompt": "Enter the unattended password and click Search to browse online computers and Windows Server stations",
   "directory.session": "Session #{id}",
   "directory.activeSessions": "{n} active",
-  "directory.disabled": "The relay server has no unattended password configured (AIRHAND_UNATTENDED_PASSWORD), so unattended access and host search are disabled",
+  "directory.disabled": "The relay server has no unattended password configured (IREMOTE_UNATTENDED_PASSWORD), so unattended access and host search are disabled",
   "connect.authPassword": "Server password",
   "connect.authPairing": "Client code",
   "connect.unattendedPassword": "Remote access password",
   "connect.unattendedHint": "Enter the password configured on the server to connect without needing the remote client's pairing code",
   "connect.rememberPassword": "Remember password for future access",
+  "connect.forgetPassword": "Forget saved password",
   "session.unlockAndReconnect": "Unlock & reconnect",
   "connect.modeCode": "Code",
   "connect.modeHost": "IP / Hostname",
   "connect.hostLabel": "Local IP, hostname, AD name or station",
-  "connect.hostPlaceholder": "e.g. 10.172.5.36, SRV-TS01 or user name…",
+  "connect.hostPlaceholder": "e.g. 192.168.1.50, SRV-TS01 or user name…",
   "connect.hostHint": "Connect directly by LAN IP, computer hostname (including Windows Server stations) or AD display name",
   "connect.pickStation": "Multiple matching stations found — choose which one to connect:",
   "connect.hostNotFound": "No matching online computer or station was found",
@@ -590,9 +591,15 @@ const en: Record<MsgKey, Msg> = {
   "directory.filterAll": "All",
   "directory.filterRds": "Windows Server / RDS",
   "directory.filterActive": "In use",
+  "directory.filterFavorites": "Favorites",
+  "directory.autoRefresh": "Auto-refresh (15s)",
   "directory.copyIp": "Copy IP",
+  "directory.copyCode": "Copy code",
+  "directory.loading": "Loading online computers…",
   "devices.pin": "Pin to top",
   "devices.unpin": "Unpin",
+  "about.webLogout": "Sign out",
+  "combo.winL": "Win + L (Lock screen)",
 };
 
 export default en;

@@ -362,6 +362,14 @@ export class TerminalSession {
   /** 带着用户输入的配对码重新连（见 session.ts 的 pairWith） */
   pairWith(pairing: string) {
     this.pairing = pairing.replace(/\D/g, "");
+    this.unattendedPassword = null;
+    this.reconnect();
+  }
+
+  /** Reconectar ao terminal remoto usando a senha não supervisionada do servidor ou AD (usuario:senha) */
+  unlockWithPassword(password: string) {
+    this.pairing = null;
+    this.unattendedPassword = password.trim().length > 0 ? password : null;
     this.reconnect();
   }
 
@@ -409,7 +417,7 @@ export class TerminalSession {
     this.openTimer = window.setTimeout(() => {
       if (this.termId !== term || this.termState !== "opening" || this.sid === null) return;
       this.termState = "failed";
-      this.termError = { error: "unavailable", detail: "no answer (the remote Airhand may be too old for terminals)" };
+      this.termError = { error: "unavailable", detail: "no answer (the remote iRemote may be too old for terminals)" };
       this.emit();
     }, OPEN_TIMEOUT_MS);
   }

@@ -206,8 +206,8 @@ where
     F: Future<Output = ()> + Send + 'static,
 {
     let mut meta = meta_rx
-        .as_deref()
-        .map(|rx| rx.borrow().clone())
+        .as_deref_mut()
+        .map(|rx| rx.borrow_and_update().clone())
         .unwrap_or_else(|| link.host_meta.clone());
     if meta.local_ips.is_empty() {
         meta.local_ips = tokio::task::spawn_blocking(crate::direct::local_ips)
@@ -371,14 +371,16 @@ where
                     return Ok(());
                 }
             }
-            Ok(()) = async {
+            changed = async {
                 match meta_rx.as_mut() {
                     Some(rx) => rx.changed().await,
                     None => std::future::pending().await,
                 }
             } => {
-                if let Some(rx) = meta_rx.as_ref() {
-                    let mut next = rx.borrow().clone();
+                if changed.is_err() {
+                    meta_rx = None;
+                } else if let Some(rx) = meta_rx.as_deref_mut() {
+                    let mut next = rx.borrow_and_update().clone();
                     if next.local_ips.is_empty() {
                         next.local_ips = tokio::task::spawn_blocking(crate::direct::local_ips)
                             .await

@@ -643,9 +643,9 @@ fn put_trust(doc: &mut DocumentMut, server: &str, fp: &[u8; 32]) {
 /// 写在 `[server_trust]` 前面的说明
 fn trust_comment() -> String {
     tr!(
-        "# 第一次连上中转服务器时记下的证书指纹（没有设置 server_fp 时使用）：之后服务器的证书变了就拒绝连接，防止有人冒充服务器。\n# 服务器确实换了证书时，删掉这一段（或者写上新的 server_fp），然后重新启动 Airhand\n",
-        "# Certificate fingerprint remembered on the first connection to the relay server (used when server_fp isn't set): if the server's certificate changes later, Airhand refuses to connect, so nobody can impersonate the server.\n# If the server really got a new certificate, delete this section (or set the new server_fp) and restart Airhand\n",
-        "# Impressão digital do certificado memorizada na primeira conexão ao servidor (usada quando server_fp está vazio): se o certificado mudar depois, o Airhand recusa a conexão.\n# Se o servidor realmente trocou de certificado, apague esta seção (ou defina o novo server_fp) e reinicie o Airhand\n"
+        "# 第一次连上中转服务器时记下的证书指纹（没有设置 server_fp 时使用）：之后服务器的证书变了就拒绝连接，防止有人冒充服务器。\n# 服务器确实换了证书时，删掉这一段（或者写上新的 server_fp），然后重新启动 iRemote\n",
+        "# Certificate fingerprint remembered on the first connection to the relay server (used when server_fp isn't set): if the server's certificate changes later, iRemote refuses to connect, so nobody can impersonate the server.\n# If the server really got a new certificate, delete this section (or set the new server_fp) and restart iRemote\n",
+        "# Impressão digital do certificado memorizada na primeira conexão ao servidor (usada quando server_fp está vazio): se o certificado mudar depois, o iRemote recusa a conexão.\n# Se o servidor realmente trocou de certificado, apague esta seção (ou defina o novo server_fp) e reinicie o iRemote\n"
     )
 }
 
@@ -677,9 +677,9 @@ fn template() -> String {
 #[cfg(windows)]
 fn template_windows(server: &str, fp: &str) -> String {
     tr!(
-        r#"# Airhand 配置文件。修改后要重新启动 Airhand 才生效（托盘菜单"退出 Airhand"，然后再打开 Airhand）。
-# 这个文件由 Airhand 维护（保存控制码、开机自动启动、界面语言、主窗口的"我的设备"），手动修改的内容和注释都会保留。
-# 不小心删掉了也没关系：Airhand 会按默认配置重新生成，控制码和我的设备不会丢。
+        r#"# iRemote 配置文件。修改后要重新启动 iRemote 才生效（托盘菜单"退出 iRemote"，然后再打开 iRemote）。
+# 这个文件由 iRemote 维护（保存控制码、开机自动启动、界面语言、主窗口的"我的设备"），手动修改的内容和注释都会保留。
+# 不小心删掉了也没关系：iRemote 会按默认配置重新生成，控制码和我的设备不会丢。
 
 # 中转服务器地址 host:port（UDP）。不设置时使用编译进程序的地址：{server}
 # 服务器地址和下面的证书指纹也可以在主窗口的设置 → 服务器里修改，马上生效
@@ -690,17 +690,17 @@ fn template_windows(server: &str, fp: &str) -> String {
 # server_fp = ""
 
 # 开机自动启动。为所有用户安装时：开机后被控端服务自动运行（登录之前也能被控制），登录后显示托盘图标；
-# 仅为当前用户安装时：这个用户登录后自动在托盘里打开 Airhand。主窗口的设置 → 本机里也可以切换
+# 仅为当前用户安装时：这个用户登录后自动在托盘里打开 iRemote。主窗口的设置 → 本机里也可以切换
 autostart = true
 
 # 控制码：第一次连上服务器时由服务器分配，之后一直使用同一个（重启、掉线、升级都不变）。
 # 主窗口主页上的"更换控制码"会换一个新的；删掉 code 和 secret 则下次启动时重新分配。
-# secret 是取回这个控制码的凭据，用 Windows DPAPI 加密过，只有这台电脑上的 Airhand 能解开
+# secret 是取回这个控制码的凭据，用 Windows DPAPI 加密过，只有这台电脑上的 iRemote 能解开
 [code]
 "#,
-        r#"# Airhand configuration. Restart Airhand after editing it (tray menu "Quit Airhand", then open Airhand again).
-# Airhand maintains this file (it saves the control code, the autostart setting, the UI language and the main window's "My devices"); your edits and comments are kept.
-# If it gets deleted by accident, Airhand recreates it with the default settings, keeping the control code and your devices.
+        r#"# iRemote configuration. Restart iRemote after editing it (tray menu "Quit iRemote", then open iRemote again).
+# iRemote maintains this file (it saves the control code, the autostart setting, the UI language and the main window's "My devices"); your edits and comments are kept.
+# If it gets deleted by accident, iRemote recreates it with the default settings, keeping the control code and your devices.
 
 # Relay server address host:port (UDP). Without it the address built into the program is used: {server}
 # The address and the certificate fingerprint below can also be changed in the main window's Settings → Server, taking effect right away
@@ -711,17 +711,17 @@ autostart = true
 # server_fp = ""
 
 # Start with Windows. Installed for all users: the host service runs after boot (the computer can be controlled before anyone signs in),
-# and the tray icon shows up after signing in. Installed just for one user: Airhand starts in the tray when that user signs in. Can also be changed in the main window's Settings → This device
+# and the tray icon shows up after signing in. Installed just for one user: iRemote starts in the tray when that user signs in. Can also be changed in the main window's Settings → This device
 autostart = true
 
 # Control code: assigned by the server the first time, then always the same (across restarts, disconnects and upgrades).
 # "Change control code" on the main window's home page gets a new one; delete code and secret to get a new one at the next start.
-# secret proves to the server that this computer owns the code. It's encrypted with Windows DPAPI, only Airhand on this computer can read it
+# secret proves to the server that this computer owns the code. It's encrypted with Windows DPAPI, only iRemote on this computer can read it
 [code]
 "#,
-        r#"# Airhand — configuração. Reinicie o Airhand após editar este arquivo (no ícone da bandeja clique em "Sair do Airhand" e abra novamente).
-# Este arquivo é mantido pelo Airhand (salva o código de controle, inicialização automática, idioma e "Meus dispositivos"); suas edições e comentários são preservados.
-# Se for apagado por engano, o Airhand recria o arquivo com os padrões mantendo o código de controle e seus dispositivos.
+        r#"# iRemote — configuração. Reinicie o iRemote após editar este arquivo (no ícone da bandeja clique em "Sair do iRemote" e abra novamente).
+# Este arquivo é mantido pelo iRemote (salva o código de controle, inicialização automática, idioma e "Meus dispositivos"); suas edições e comentários são preservados.
+# Se for apagado por engano, o iRemote recria o arquivo com os padrões mantendo o código de controle e seus dispositivos.
 
 # Endereço do servidor de retransmissão host:porta (UDP). Se não definido, usa o padrão compilado no programa: {server}
 # O endereço e a impressão digital do certificado também podem ser alterados em Configurações → Servidor, com efeito imediato
@@ -737,7 +737,7 @@ autostart = true
 
 # Código de controle: atribuído pelo servidor na primeira conexão e mantido igual (em reinicializações, quedas e atualizações).
 # "Alterar código de controle" na tela inicial gera um novo; apagar code e secret obtém um novo na próxima inicialização.
-# secret comprova ao servidor que este computador é dono do código. É criptografado com Windows DPAPI e só pode ser lido pelo Airhand neste computador
+# secret comprova ao servidor que este computador é dono do código. É criptografado com Windows DPAPI e só pode ser lido pelo iRemote neste computador
 [code]
 "#
     )
@@ -748,21 +748,21 @@ autostart = true
 fn template_user(server: &str, fp: &str) -> String {
     let quit = if cfg!(target_os = "macos") {
         tr!(
-            "菜单栏图标的菜单里选\"退出 Airhand\"",
-            "\"Quit Airhand\" in the menu bar icon's menu",
-            "\"Sair do Airhand\" no menu da barra de menus"
+            "菜单栏图标的菜单里选\"退出 iRemote\"",
+            "\"Quit iRemote\" in the menu bar icon's menu",
+            "\"Sair do iRemote\" no menu da barra de menus"
         )
     } else {
         tr!(
-            "托盘菜单\"退出 Airhand\"",
-            "tray menu \"Quit Airhand\"",
-            "menu da bandeja \"Sair do Airhand\""
+            "托盘菜单\"退出 iRemote\"",
+            "tray menu \"Quit iRemote\"",
+            "menu da bandeja \"Sair do iRemote\""
         )
     };
     tr!(
-        r#"# Airhand 配置文件。修改后要重新启动 Airhand 才生效（{quit}，然后再打开 Airhand）。
-# 这个文件由 Airhand 维护（保存控制码、界面语言和主窗口的"我的设备"），手动修改的内容和注释都会保留。
-# 不小心删掉了也没关系：Airhand 会按默认配置重新生成，控制码和我的设备不会丢。
+        r#"# iRemote 配置文件。修改后要重新启动 iRemote 才生效（{quit}，然后再打开 iRemote）。
+# 这个文件由 iRemote 维护（保存控制码、界面语言和主窗口的"我的设备"），手动修改的内容和注释都会保留。
+# 不小心删掉了也没关系：iRemote 会按默认配置重新生成，控制码和我的设备不会丢。
 # 里面的控制码能用来控制电脑，所以只有你的账户能读写这个文件（权限 600），不要发给别人。
 
 # 中转服务器地址 host:port（UDP）。不设置时使用编译进程序的地址：{server}
@@ -778,9 +778,9 @@ fn template_user(server: &str, fp: &str) -> String {
 # secret 是取回这个控制码的凭据
 [code]
 "#,
-        r#"# Airhand configuration. Restart Airhand after editing it ({quit}, then open Airhand again).
-# Airhand maintains this file (it saves the control code, the UI language and the main window's "My devices"); your edits and comments are kept.
-# If it gets deleted by accident, Airhand recreates it with the default settings, keeping the control code and your devices.
+        r#"# iRemote configuration. Restart iRemote after editing it ({quit}, then open iRemote again).
+# iRemote maintains this file (it saves the control code, the UI language and the main window's "My devices"); your edits and comments are kept.
+# If it gets deleted by accident, iRemote recreates it with the default settings, keeping the control code and your devices.
 # The control codes in it can be used to control computers, so only your account can read and write it (mode 600). Don't share it.
 
 # Relay server address host:port (UDP). Without it the address built into the program is used: {server}
@@ -796,9 +796,9 @@ fn template_user(server: &str, fp: &str) -> String {
 # secret proves to the server that this computer owns the code
 [code]
 "#,
-        r#"# Airhand — configuração. Reinicie o Airhand após editar ({quit} e abra o Airhand novamente).
-# Este arquivo é mantido pelo Airhand (salva código de controle, idioma e "Meus dispositivos"); suas edições e comentários são preservados.
-# Se for apagado por engano, o Airhand recria o arquivo com os padrões mantendo o código de controle e seus dispositivos.
+        r#"# iRemote — configuração. Reinicie o iRemote após editar ({quit} e abra o iRemote novamente).
+# Este arquivo é mantido pelo iRemote (salva código de controle, idioma e "Meus dispositivos"); suas edições e comentários são preservados.
+# Se for apagado por engano, o iRemote recria o arquivo com os padrões mantendo o código de controle e seus dispositivos.
 # Os códigos aqui permitem controlar computadores; apenas sua conta pode ler e gravar este arquivo (permissão 600). Não compartilhe.
 
 # Endereço do servidor de retransmissão host:porta (UDP). Se não definido, usa o padrão compilado: {server}
@@ -1011,7 +1011,9 @@ fn acquire_cross_process_lock() -> Option<CrossProcessLock> {
 fn edit_at(path: &Path, f: impl FnOnce(&mut DocumentMut) -> Result<()>) -> Result<()> {
     let mut last = last();
     #[cfg(all(windows, not(test)))]
-    let _xlock = acquire_cross_process_lock();
+    let _xlock = acquire_cross_process_lock().ok_or_else(|| {
+        anyhow::anyhow!("timed out waiting for cross-process config.toml lock")
+    })?;
     if FROZEN.load(std::sync::atomic::Ordering::Acquire) {
         return Ok(());
     }
@@ -1060,10 +1062,35 @@ fn write(path: &Path, text: &str) -> Result<()> {
         f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         f.write_all(text.as_bytes())?;
         f.sync_all()?;
+        std::fs::rename(&tmp, path)?;
     }
     #[cfg(not(unix))]
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)?;
+    {
+        use std::io::Write;
+        {
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+        }
+        // Retry briefly on Windows if AV or another session reader briefly holds a handle on config.toml.
+        let mut last_err = None;
+        for attempt in 0..6 {
+            match std::fs::rename(&tmp, path) {
+                Ok(()) => {
+                    last_err = None;
+                    break;
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    std::thread::sleep(Duration::from_millis(25 * (attempt + 1)));
+                }
+            }
+        }
+        if let Some(e) = last_err {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+    }
     Ok(())
 }
 
@@ -1914,6 +1941,8 @@ pub(crate) mod secret {
         Pairing,
         /// 控制台的身份密钥（Windows：用户的 DPAPI）
         ControllerKey,
+        /// Senha não supervisionada / AD salva pelo usuário no desktop (criptografada via DPAPI por usuário)
+        UnattendedPassword,
     }
 
     #[cfg(windows)]
@@ -1922,6 +1951,7 @@ pub(crate) mod secret {
             Kind::HostKey => b"airhand host identity v1",
             Kind::Pairing => b"airhand pairing code v1",
             Kind::ControllerKey => b"airhand console identity v1",
+            Kind::UnattendedPassword => b"iremote unattended password v1",
         }
     }
 
@@ -2014,7 +2044,7 @@ pub(crate) mod secret {
             if protect {
                 CryptProtectData(
                     &input,
-                    windows::core::w!("Airhand"),
+                    windows::core::w!("iRemote"),
                     Some(&entropy),
                     None,
                     None,
@@ -2038,6 +2068,62 @@ pub(crate) mod secret {
             LocalFree(Some(HLOCAL(out.pbData.cast())));
             Ok(bytes)
         }
+    }
+}
+
+/// Carrega a senha não supervisionada / AD salva pelo usuário atual (criptografada via Windows DPAPI em HKCU).
+pub fn load_saved_unattended_password() -> Option<String> {
+    #[cfg(windows)]
+    {
+        use winreg::RegKey;
+        use winreg::enums::HKEY_CURRENT_USER;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let key = hkcu.open_subkey(r"Software\iRemote").ok()?;
+        let sealed: String = key.get_value("UnattendedPassword").ok()?;
+        let raw = secret::open_bytes(&sealed, secret::Kind::UnattendedPassword).ok()?;
+        String::from_utf8(raw).ok().filter(|s| !s.is_empty())
+    }
+    #[cfg(not(windows))]
+    {
+        let p = path()?.parent()?.join("unattended.secret");
+        let sealed = std::fs::read_to_string(p).ok()?;
+        let raw = secret::open_bytes(&sealed, secret::Kind::UnattendedPassword).ok()?;
+        String::from_utf8(raw).ok().filter(|s| !s.is_empty())
+    }
+}
+
+/// Salva ou remove a senha não supervisionada / AD do usuário atual de forma criptografada (DPAPI no Windows).
+pub fn save_saved_unattended_password(password: Option<&str>) -> Result<()> {
+    let clean = password.filter(|s| !s.trim().is_empty());
+    #[cfg(windows)]
+    {
+        use winreg::RegKey;
+        use winreg::enums::HKEY_CURRENT_USER;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Some(pw) = clean {
+            let sealed = secret::seal_bytes(pw.as_bytes(), secret::Kind::UnattendedPassword)?;
+            let (key, _) = hkcu.create_subkey(r"Software\iRemote")?;
+            key.set_value("UnattendedPassword", &sealed)?;
+        } else if let Ok(key) = hkcu.open_subkey_with_flags(
+            r"Software\iRemote",
+            winreg::enums::KEY_SET_VALUE,
+        ) {
+            let _ = key.delete_value("UnattendedPassword");
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let Some(p) = path().and_then(|p| p.parent().map(|d| d.join("unattended.secret"))) else {
+            return Ok(());
+        };
+        if let Some(pw) = clean {
+            let sealed = secret::seal_bytes(pw.as_bytes(), secret::Kind::UnattendedPassword)?;
+            write(&p, &sealed)?;
+        } else {
+            let _ = std::fs::remove_file(&p);
+        }
+        Ok(())
     }
 }
 
@@ -2501,7 +2587,7 @@ mod tests {
         // 模板的注释都还在，而且在原来的位置
         let tpl = template();
         let secret_note = tpl.lines().find(|l| l.starts_with("# secret")).unwrap();
-        assert!(after.lines().next().unwrap().starts_with("# Airhand"));
+        assert!(after.lines().next().unwrap().starts_with("# iRemote"));
         assert!(after.find(secret_note).unwrap() < after.find("[code]").unwrap());
 
         // 之前的文件是手写的、没有注释：生成的文件照样有说明
@@ -2632,7 +2718,7 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         wait_for("the file to be recreated", &|| file.exists());
         let text = read_text().unwrap();
-        assert!(text.starts_with("# Airhand"));
+        assert!(text.starts_with("# iRemote"));
         assert_eq!(parse(&text).unwrap().code(), Some(code));
         assert_eq!(crate::devices::load(), vec![d.clone()]);
 

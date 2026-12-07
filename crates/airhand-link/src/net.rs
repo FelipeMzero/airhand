@@ -414,11 +414,18 @@ pub async fn connect_signal(
     let mismatch = Arc::new(AtomicBool::new(false));
     handshake(cfg, role, first, mismatch.clone())
         .await
-        .map_err(|e| {
-            if mismatch.load(Ordering::Relaxed) {
-                Problem::CertMismatch
-            } else {
-                Problem::from_error(e, |detail| Problem::ServerUnreachable { detail })
+        .map_err(|e| match e.downcast::<Problem>() {
+            // Preserve explicit protocol Problems (e.g. Incompatible) even if another Happy Eyeballs
+            // address hit a cert mismatch before this address connected.
+            Ok(p) => p,
+            Err(e) => {
+                if mismatch.load(Ordering::Relaxed) {
+                    Problem::CertMismatch
+                } else {
+                    Problem::ServerUnreachable {
+                        detail: format!("{e:#}"),
+                    }
+                }
             }
         })
 }

@@ -1,4 +1,4 @@
-name: Build Windows MSI (PT-BR)
+name: Build iRemote Windows MSI & Server (PT-BR)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       server:
-        description: "Airhand relay server (host:port)"
+        description: "iRemote relay server (host:port)"
         required: false
         default: "10.172.2.181:4433"
       fingerprint:
@@ -82,7 +82,7 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: airhand-windows-x64-msi
+          name: iremote-windows-x64-msi
           path: dist/*
           if-no-files-found: error
 
@@ -133,6 +133,6 @@ jobs:
       - name: Upload Linux server binaries artifact
         uses: actions/upload-artifact@v4
         with:
-          name: airhand-linux-x64-server
+          name: iremote-linux-x64-server
           path: dist-linux/*
           if-no-files-found: error

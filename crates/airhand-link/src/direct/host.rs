@@ -151,6 +151,8 @@ impl DirectHub {
         let fp = tls::peer_fingerprint(&conn).context("no client certificate")?;
         loop {
             let expected = self.expected.notified();
+            tokio::pin!(expected);
+            expected.as_mut().enable();
             let to = self.state.lock().unwrap().expecting.get(&fp).cloned();
             if let Some(to) = to {
                 return to.send(conn).await.ok().context("the session ended");

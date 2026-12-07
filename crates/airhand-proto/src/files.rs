@@ -280,7 +280,9 @@ pub fn valid_path(path: &[String]) -> bool {
 /// 位于 `dir`（相对公告的根，不含链接自己的名字）的链接指向 `target` 时，指的地方还在公告的这棵树里：
 /// `target` 是相对路径，`..` 不跳出最上层那一项。取的一方只重建这样的链接
 pub fn link_stays_inside(dir: &[String], target: &str) -> bool {
-    if target.is_empty() || target.starts_with('/') || target.contains('\\') || target.contains(':')
+    if target.is_empty()
+        || target.starts_with('/')
+        || target.contains(['\\', ':', '\0'])
     {
         return false;
     }

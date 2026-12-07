@@ -24,14 +24,15 @@ use windows::Win32::Security::Authorization::{
     SE_KERNEL_OBJECT,
 };
 use windows::Win32::Security::{
-    IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
-    WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    CheckTokenMembership, CreateWellKnownSid, IsWellKnownSid, OWNER_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, PSID, RevertToSelf, SECURITY_ATTRIBUTES, WinBuiltinAdministratorsSid,
+    WinLocalSystemSid,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_SHARE_NONE, FILE_WRITE_DATA,
     OPEN_EXISTING,
 };
-use windows::Win32::System::Pipes::GetNamedPipeClientSessionId;
+use windows::Win32::System::Pipes::{GetNamedPipeClientSessionId, ImpersonateNamedPipeClient};
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::core::HSTRING;
@@ -136,27 +137,57 @@ unsafe impl Send for Attrs {}
 unsafe impl Sync for Attrs {}
 
 fn attrs() -> Result<&'static Attrs> {
-    static ATTRS: std::sync::OnceLock<Attrs> = std::sync::OnceLock::new();
-    if let Some(a) = ATTRS.get() {
-        return Ok(a);
-    }
-    let mut sd = PSECURITY_DESCRIPTOR::default();
-    unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            &HSTRING::from(PIPE_SDDL),
-            SDDL_REVISION_1,
-            &mut sd,
-            None,
-        )
-    }
-    .context("ConvertStringSecurityDescriptorToSecurityDescriptor")?;
-    Ok(ATTRS.get_or_init(|| {
-        Attrs(SECURITY_ATTRIBUTES {
+    static ATTRS: std::sync::OnceLock<std::result::Result<Attrs, String>> =
+        std::sync::OnceLock::new();
+    match ATTRS.get_or_init(|| {
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                &HSTRING::from(PIPE_SDDL),
+                SDDL_REVISION_1,
+                &mut sd,
+                None,
+            )
+        }
+        .map_err(|e| format!("ConvertStringSecurityDescriptorToSecurityDescriptor: {e}"))?;
+        Ok(Attrs(SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
             lpSecurityDescriptor: sd.0,
             bInheritHandle: false.into(),
-        })
-    }))
+        }))
+    }) {
+        Ok(a) => Ok(a),
+        Err(e) => anyhow::bail!("{e}"),
+    }
+}
+
+/// Checks whether the connected named-pipe client belongs to the local Administrators group.
+fn client_is_admin(pipe: &NamedPipeServer) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    let h = HANDLE(pipe.as_raw_handle());
+    unsafe {
+        if ImpersonateNamedPipeClient(h).is_err() {
+            return false;
+        }
+        let mut sid_buf = [0u8; 68];
+        let mut sid_len = sid_buf.len() as u32;
+        let is_admin = if CreateWellKnownSid(
+            WinBuiltinAdministratorsSid,
+            None,
+            Some(PSID(sid_buf.as_mut_ptr().cast())),
+            &mut sid_len,
+        )
+        .is_ok()
+        {
+            let mut member = windows_core::BOOL(0);
+            CheckTokenMembership(None, PSID(sid_buf.as_mut_ptr().cast()), &mut member).is_ok()
+                && member.as_bool()
+        } else {
+            false
+        };
+        let _ = RevertToSelf();
+        is_admin
+    }
 }
 
 pub(super) fn create(name: &str, first: bool) -> Result<NamedPipeServer> {
@@ -221,16 +252,24 @@ async fn serve_on(name: String, hub: StatusHub, agent: Agent) {
             warn!(client_session, "rejected a tray from another session");
             continue;
         }
+        // On remote RDS sessions (non-console), only local Administrators may mutate machine-wide config/service settings.
+        let allow_machine_config =
+            super::wts::is_console_session(session) || client_is_admin(&client);
         let (hub, agent) = (hub.clone(), agent.clone());
         tokio::spawn(async move {
-            if let Err(e) = serve_tray(client, hub, agent).await {
+            if let Err(e) = serve_tray(client, hub, agent, allow_machine_config).await {
                 debug!("tray disconnected: {e:#}");
             }
         });
     }
 }
 
-async fn serve_tray(pipe: NamedPipeServer, hub: StatusHub, agent: Agent) -> Result<()> {
+async fn serve_tray(
+    pipe: NamedPipeServer,
+    hub: StatusHub,
+    agent: Agent,
+    allow_machine_config: bool,
+) -> Result<()> {
     let (r, mut w) = tokio::io::split(pipe);
     let mut lines = BufReader::new(r).lines();
     let mut hub_rx = hub.subscribe();
@@ -256,7 +295,7 @@ async fn serve_tray(pipe: NamedPipeServer, hub: StatusHub, agent: Agent) -> Resu
             line = lines.next_line() => {
                 let Some(line) = line? else { return Ok(()) };
                 match serde_json::from_str::<ToAgent>(&line) {
-                    Ok(msg) => handle(msg, &agent, &hub).await,
+                    Ok(msg) => handle(msg, &agent, &hub, allow_machine_config).await,
                     Err(e) => warn!("invalid message from the tray: {e}"),
                 }
             }
@@ -264,7 +303,25 @@ async fn serve_tray(pipe: NamedPipeServer, hub: StatusHub, agent: Agent) -> Resu
     }
 }
 
-async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) {
+async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub, allow_machine_config: bool) {
+    if !allow_machine_config
+        && matches!(
+            msg,
+            ToAgent::NewCode
+                | ToAgent::NewPairingCode
+                | ToAgent::ForgetPaired
+                | ToAgent::SetAutostart { .. }
+                | ToAgent::SetLockOnEnd { .. }
+                | ToAgent::SetRemoteTerminal { .. }
+                | ToAgent::SetServer { .. }
+        )
+    {
+        warn!(
+            ?msg,
+            "blocked machine-wide setting change from non-admin RDS session"
+        );
+        return;
+    }
     let (cmds, autostart) = (&agent.cmds, &agent.autostart);
     match msg {
         ToAgent::KickAll => {

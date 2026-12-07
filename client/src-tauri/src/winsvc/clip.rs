@@ -545,8 +545,8 @@ pub async fn serve() {
             let mut current = agent().conn.lock().unwrap();
             if current.as_ref().is_some_and(|x| Arc::ptr_eq(x, &conn)) {
                 *current = None;
+                agent().files.lock().unwrap().clear();
             }
-            agent().files.lock().unwrap().clear();
             debug!("the tray stopped handling clipboard files");
         });
     }

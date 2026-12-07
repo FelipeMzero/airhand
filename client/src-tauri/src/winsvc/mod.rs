@@ -698,7 +698,8 @@ fn uninstall() -> Result<()> {
         }
         set_run_key(false)?;
         // 被控端停下来了：它没来得及恢复的（虚拟显示器启用着、防窥撤下了本机的显示器）这里恢复，之后没人再管了
-        crate::host::virtual_display::recover();
+        // Force recovery even when uninstalling over an RDP session.
+        crate::host::virtual_display::recover_force();
     }
     user::unregister()?;
     ask_tray_to_quit();
@@ -713,8 +714,8 @@ fn stop_for_upgrade() -> Result<()> {
     let service = service_is_mine()?;
     if service && let Some(svc) = open_service(SERVICE_STOP | SERVICE_QUERY_STATUS)? {
         stop_and_wait(&svc, Duration::from_secs(20))?;
-        // 升级期间本机的显示器不能一直黑着（防窥），也不能多出一块虚拟显示器
-        crate::host::virtual_display::recover();
+        // 升级期间本机的显示器不能一直黑着（防窥），也不能多出一块虚拟显示器（即使管理员通过 RDP 运行升级也要恢复）
+        crate::host::virtual_display::recover_force();
     }
     ask_tray_to_quit();
     wait_for_other_instances(Duration::from_secs(8), service);
@@ -842,12 +843,12 @@ fn process_path(pid: u32) -> Option<PathBuf> {
 pub fn show_not_installed() {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
     let text = HSTRING::from(tr!(
-        "Airhand 需要安装后才能使用：请运行 Airhand 安装程序。\n\n为所有用户安装时，Airhand 作为系统服务运行，锁屏、登录界面和 UAC 确认框也能被远程控制（需要管理员权限）。没有管理员权限也可以仅为自己安装，只是这些不能控制。",
-        "Airhand needs to be installed: please run the Airhand installer.\n\nInstalled for all users, Airhand runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled remotely too (needs administrator rights). Without administrator rights you can install it just for yourself, only those can't be controlled.",
-        "O Airhand precisa ser instalado antes de usar: execute o instalador do Airhand.\n\nInstalado para todos os usuários, o Airhand roda como serviço do Windows, permitindo controlar a tela de bloqueio, tela de login e avisos de UAC (requer permissão de administrador). Sem permissão de administrador, você pode instalar apenas para o seu usuário, sem controle dessas telas."
+        "iRemote 需要安装后才能使用：请运行 iRemote 安装程序。\n\n为所有用户安装时，iRemote 作为系统服务运行，锁屏、登录界面和 UAC 确认框也能被远程控制（需要管理员权限）。没有管理员权限也可以仅为自己安装，只是这些不能控制。",
+        "iRemote needs to be installed: please run the iRemote installer.\n\nInstalled for all users, iRemote runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled remotely too (needs administrator rights). Without administrator rights you can install it just for yourself, only those can't be controlled.",
+        "O iRemote precisa ser instalado antes de usar: execute o instalador do iRemote.\n\nInstalado para todos os usuários, o iRemote roda como serviço do Windows, permitindo controlar a tela de bloqueio, tela de login e avisos de UAC (requer permissão de administrador). Sem permissão de administrador, você pode instalar apenas para o seu usuário, sem controle dessas telas."
     ));
     unsafe {
-        MessageBoxW(None, &text, w!("Airhand"), MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(None, &text, w!("iRemote"), MB_OK | MB_ICONINFORMATION);
     }
 }
 

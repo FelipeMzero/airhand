@@ -67,6 +67,7 @@
 //! [`SessionGrant::observed`]）：两端打洞直连要用（见 crate 说明的"直连"）。服务器不把一端的地址告诉另一端：
 //! 两端在会话开始之后（端到端握手确认了对方、被控端认了这个控制端）才在加密的控制通道上交换地址。
 
+use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 
 use minicbor::{Decode, Encode};
@@ -163,6 +164,30 @@ pub struct HostMeta {
     pub username: String,
 }
 
+impl HostMeta {
+    pub const MAX_IPS: usize = 8;
+    pub const MAX_IP_LEN: usize = 64;
+    pub const MAX_FIELD_LEN: usize = 128;
+
+    /// Enforce bounded metadata lengths on untrusted host updates.
+    pub fn sanitized(mut self) -> Self {
+        self.local_ips.truncate(Self::MAX_IPS);
+        for ip in &mut self.local_ips {
+            truncate_chars(ip, Self::MAX_IP_LEN);
+        }
+        self.local_ips.retain(|ip| !ip.trim().is_empty());
+        truncate_chars(&mut self.station, Self::MAX_FIELD_LEN);
+        truncate_chars(&mut self.username, Self::MAX_FIELD_LEN);
+        self
+    }
+}
+
+fn truncate_chars(s: &mut String, max_chars: usize) {
+    if let Some((end, _)) = s.char_indices().nth(max_chars) {
+        s.truncate(end);
+    }
+}
+
 /// 服务器返回的在线被控端目录项（按 IP / 主机名 / 用户 / 工作站搜索的结果）。
 #[derive(Encode, Decode, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -209,7 +234,7 @@ pub struct HostDirectoryEntry {
 // ───────────────────────────── 之后的消息 ─────────────────────────────
 
 /// 客户端 → 服务器（版本握手之后）。变体的编号是线上的类型，不能改、不能复用
-#[derive(Encode, Decode, Debug, Clone)]
+#[derive(Encode, Decode, Clone)]
 pub enum ClientMsg {
     /// 被控端申请控制码。断线重连时携带上次的控制码与密钥，以便取回同一个控制码。
     ///
@@ -280,12 +305,75 @@ pub enum ClientMsg {
 /// 重连凭证（见模块说明）。对客户端来说是不透明的，原样带回即可
 pub type ResumeToken = [u8; 16];
 
-#[derive(Encode, Decode, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+impl fmt::Debug for ClientMsg {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ClientMsg::Register {
+                reclaim,
+                keep,
+                rekey,
+                meta,
+            } => f
+                .debug_struct("Register")
+                .field("reclaim", reclaim)
+                .field("keep", keep)
+                .field("rekey", rekey)
+                .field("meta", meta)
+                .finish(),
+            ClientMsg::Connect {
+                req_id,
+                code,
+                resume,
+                init,
+                unattended_password,
+            } => f
+                .debug_struct("Connect")
+                .field("req_id", req_id)
+                .field("code", code)
+                .field("has_resume", &resume.is_some())
+                .field("init_len", &init.len())
+                .field(
+                    "has_unattended_password",
+                    &unattended_password.as_deref().is_some_and(|s| !s.is_empty()),
+                )
+                .finish(),
+            ClientMsg::Release => f.write_str("Release"),
+            ClientMsg::Rekey { .. } => f.write_str("Rekey { secret: <redacted> }"),
+            ClientMsg::SearchHosts {
+                req_id,
+                query,
+                unattended_password,
+            } => f
+                .debug_struct("SearchHosts")
+                .field("req_id", req_id)
+                .field("query", query)
+                .field(
+                    "has_unattended_password",
+                    &unattended_password.as_deref().is_some_and(|s| !s.is_empty()),
+                )
+                .finish(),
+            ClientMsg::UpdateMeta { meta } => {
+                f.debug_struct("UpdateMeta").field("meta", meta).finish()
+            }
+        }
+    }
+}
+
+#[derive(Encode, Decode, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 pub struct Reclaim {
     #[n(0)]
     pub code: u32,
     #[cbor(n(1), with = "minicbor::bytes")]
     pub secret: [u8; 16],
+}
+
+impl fmt::Debug for Reclaim {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reclaim")
+            .field("code", &self.code)
+            .field("secret", &"<redacted>")
+            .finish()
+    }
 }
 
 /// 服务器 → 客户端（版本握手之后）。变体的编号是线上的类型，不能改、不能复用

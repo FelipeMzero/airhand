@@ -10,7 +10,7 @@ import {
 } from "react";
 import { closeTab, fmtCode, toggleFullscreen } from "../lib/actions";
 import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
-import { type MsgKey, t, useT } from "../lib/i18n";
+import { getLang, type MsgKey, t, useT } from "../lib/i18n";
 import { LocalFiles } from "../lib/files";
 import { gamepads } from "../lib/gamepad";
 import { errorText, gamepadHint, noticeText, problemText, sessionStateText } from "../lib/messages";
@@ -55,7 +55,6 @@ export function CanvasHost({ s, interactive }: { s: RemoteSession; interactive: 
     const el = ref.current!;
     s.attach(el);
     s.setInteractive(interactive);
-    if (interactive) s.focus();
     return () => {
       s.setInteractive(false);
       s.detach();
@@ -74,6 +73,7 @@ const WINDOWS_COMBOS: Combo[] = [
   { label: "combo.winD", keys: ["MetaLeft", "KeyD"] },
   { label: "combo.winE", keys: ["MetaLeft", "KeyE"] },
   { label: "combo.winR", keys: ["MetaLeft", "KeyR"] },
+  { label: "combo.winL", keys: ["MetaLeft", "KeyL"] },
   { label: "combo.taskManager", keys: ["ControlLeft", "ShiftLeft", "Escape"] },
   { label: "combo.altF4", keys: ["AltLeft", "F4"] },
   { label: "combo.printScreen", keys: ["PrintScreen"] },
@@ -223,7 +223,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
   // 菜单关掉后键盘回到远程画面（例如按 Esc 关掉画质面板后接着打字）
   const closeMenu = useCallback(() => {
     setMenu(null);
-    s.focus();
+    if (s.hovered) s.focus();
   }, [s]);
   const toggleMenu = (m: Menu) => setMenu((cur) => (cur === m ? null : m));
 
@@ -788,7 +788,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
                           className="text-input"
                           value={unattendedPassword}
                           autoComplete="off"
-                          placeholder={t("directory.passwordPlaceholder")}
+                          placeholder={t(app?.ldapEnabled ? "directory.ldapPasswordPlaceholder" : "directory.passwordPlaceholder")}
                           aria-label={t("connect.unattendedPassword")}
                           autoFocus
                           onChange={(e) => store.setUnattendedPassword(e.target.value)}
@@ -875,7 +875,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
         )}
 
         {s.notice && (
-          <div className="notice" onClick={() => s.dismissNotice()}>
+          <div className="notice" role="status" aria-live="polite" onClick={() => s.dismissNotice()}>
             <IconWarn size={16} />
             <span>{noticeText(s.notice)}</span>
           </div>
@@ -893,19 +893,19 @@ export function SessionView({ s }: { s: RemoteSession }) {
                     names: s.remoteFiles.items
                       .slice(0, 3)
                       .map((i) => i.path[0])
-                      .join("、")
+                      .join(getLang() === "zh" ? "、" : ", ")
                       .concat(s.remoteFiles.items.length > 3 ? "…" : ""),
                   })}
             </span>
             <button className="primary-btn small" disabled={s.download !== null} onClick={() => void s.downloadRemoteFiles()}>
               {t("session.download")}
             </button>
-            <button className="ghost-btn small" disabled={s.download !== null} onClick={() => s.dismissRemoteFiles()}>
+            <button className="ghost-btn small" aria-label={t("common.disconnect")} disabled={s.download !== null} onClick={() => s.dismissRemoteFiles()}>
               ✕
             </button>
           </div>
         )}
-        {toast && <div className="toast">{toast}</div>}
+        {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}
       </div>
     </div>
   );
@@ -1026,7 +1026,7 @@ function micProblem(s: RemoteSession): boolean {
 
 function micHint(s: RemoteSession): string {
   if (s.micError !== null) return t(`mic.local.${s.micError}` as const);
-  const device = "Airhand Microphone";
+  const device = "iRemote Microphone";
   switch (s.micState) {
     case "noDriver":
       return t("mic.noDriver");
@@ -1091,7 +1091,7 @@ function syncHint(s: RemoteSession): string {
 }
 
 /** 全屏时切换到其它连接（标签栏藏起来了），仍然保持全屏 */
-function SessionSwitcher({ current, onClose }: { current: RemoteSession; onClose: () => void }) {
+export function SessionSwitcher({ current, onClose }: { current: Session; onClose: () => void }) {
   const sessions = useStore((st) => st.sessions);
   return (
     <Dropdown onClose={onClose} className="left session-menu">

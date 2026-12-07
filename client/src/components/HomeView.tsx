@@ -332,6 +332,7 @@ function ConnectCard() {
   const [connectMode, setConnectMode] = useState<"code" | "host">("code");
   const [hostTarget, setHostTarget] = useState("");
   const [hostMatches, setHostMatches] = useState<HostDirectoryEntry[] | null>(null);
+  const [hostMatchTerminal, setHostMatchTerminal] = useState(false);
   const [hostBusy, setHostBusy] = useState(false);
   const [hostError, setHostError] = useState<Problem | string | null>(null);
   const [authMode, setAuthMode] = useState<"password" | "pairing">("password");
@@ -341,15 +342,16 @@ function ConnectCard() {
   const ldapActive = !!app?.ldapEnabled;
   const pwPlaceholder = t(ldapActive ? "directory.ldapPasswordPlaceholder" : "directory.passwordPlaceholder");
 
-  // Ao receber erro específico de pareamento ou senha, seleciona a aba correspondente
+  // Ao receber erro específico de pareamento ou senha (tanto no modo código quanto no modo IP/Hostname), seleciona a aba certa
   useEffect(() => {
-    if (!error) return;
-    if (error.kind === "pairingFailed" || error.kind === "hostKeyChanged" || !unattendedAvailable) {
+    const activeErr = error ?? (typeof hostError === "object" ? hostError : null);
+    if (!activeErr) return;
+    if (activeErr.kind === "pairingFailed" || activeErr.kind === "hostKeyChanged" || !unattendedAvailable) {
       setAuthMode("pairing");
-    } else if (error.kind === "invalidUnattendedPassword" || error.kind === "pairingRequired") {
+    } else if (activeErr.kind === "invalidUnattendedPassword" || activeErr.kind === "pairingRequired") {
       setAuthMode("password");
     }
-  }, [error, unattendedAvailable]);
+  }, [error, hostError, unattendedAvailable]);
 
   // 打开主页时（Ctrl+T、标签栏的 + 也是）光标放在第一个空格里；连接失败后放在最后一格，方便改
   useEffect(() => {
@@ -381,6 +383,21 @@ function ConnectCard() {
   const pairingReady = /^\d{6}$/.test(pairing);
 
   const setFrom = (start: number, text: string) => {
+    const trimmed = text.trim();
+    // Se colar IP (ex. 192.168.1.50) ou hostname (ex. SRV-TS01) na aba de código, alterna automaticamente para IP / Hostname
+    if (
+      start === 0 &&
+      app?.unattendedEnabled !== false &&
+      /[a-zA-Z.:]/.test(trimmed) &&
+      !/^\d{3}\s+\d{3}$/.test(trimmed)
+    ) {
+      setConnectMode("host");
+      setHostTarget(trimmed);
+      setHostError(null);
+      setHostMatches(null);
+      store.patchDraft({ error: null, terminal: false });
+      return;
+    }
     const only = text.replace(/\D/g, "");
     if (!only) return;
     const next = [...digits];
@@ -393,7 +410,7 @@ function ConnectCard() {
     }
     // 一次粘贴了控制码和配对码（12 位）：后面 6 位是配对码
     const rest = only.slice(used);
-    const patch: Partial<Draft> = { digits: next, error: null };
+    const patch: Partial<Draft> = { digits: next, error: null, terminal: false };
     if (start === 0 && rest.length === 6) patch.pairing = rest;
     store.patchDraft(patch);
     inputs.current[Math.min(i, 5)]?.focus();
@@ -402,21 +419,32 @@ function ConnectCard() {
   const connectByHost = async (asTerminal: boolean) => {
     const q = hostTarget.trim();
     if (!q || isBusy || !online) return;
+    // Se o usuário digitou exatamente um código de 6 dígitos na aba IP/Hostname, conecta direto pelo código
+    const bareCode = q.replace(/\s+/g, "");
+    if (/^[1-9]\d{5}$/.test(bareCode)) {
+      setConnectMode("code");
+      const pw = unattendedPassword.trim() ? unattendedPassword : undefined;
+      if (asTerminal) void openTerminal(bareCode, { unattendedPassword: pw });
+      else void openSession(bareCode, presetSettings(preset, codec), { unattendedPassword: pw });
+      return;
+    }
     setHostBusy(true);
     setHostError(null);
     setHostMatches(null);
+    setHostMatchTerminal(asTerminal);
     try {
-      const list = await api.searchHosts(q, unattendedPassword.trim() || null);
+      const pw = unattendedPassword.trim() ? unattendedPassword : null;
+      const list = await api.searchHosts(q, pw);
       if (list.length === 0) {
         setHostError(t("connect.hostNotFound"));
       } else if (list.length === 1) {
         const c = String(list[0].code).padStart(6, "0");
+        // Alterna para modo código ao iniciar a conexão, permitindo digitar pareamento caso a máquina não aceite acesso não supervisionado
+        setConnectMode("code");
         if (asTerminal) {
-          void openTerminal(c, { unattendedPassword: unattendedPassword.trim() || null });
+          void openTerminal(c, { unattendedPassword: pw });
         } else {
-          void openSession(c, presetSettings(preset, codec), {
-            unattendedPassword: unattendedPassword.trim() || null,
-          });
+          void openSession(c, presetSettings(preset, codec), { unattendedPassword: pw });
         }
       } else {
         setHostMatches(list);
@@ -437,7 +465,7 @@ function ConnectCard() {
     const usePassword = showPairing && unattendedAvailable && authMode === "password";
     void openSession(code, presetSettings(preset, codec), {
       pairing: !usePassword && pairingReady ? pairing : null,
-      unattendedPassword: usePassword ? unattendedPassword.trim() || null : showPairing ? null : undefined,
+      unattendedPassword: usePassword ? (unattendedPassword.trim() ? unattendedPassword : null) : showPairing ? null : undefined,
     });
   };
 
@@ -451,12 +479,12 @@ function ConnectCard() {
     const usePassword = showPairing && unattendedAvailable && authMode === "password";
     void openTerminal(code, {
       pairing: !usePassword && pairingReady ? pairing : null,
-      unattendedPassword: usePassword ? unattendedPassword.trim() || null : showPairing ? null : undefined,
+      unattendedPassword: usePassword ? (unattendedPassword.trim() ? unattendedPassword : null) : showPairing ? null : undefined,
     });
   };
 
   /** 回车：接着最近一次的连法（要配对码时输完配对码按回车） */
-  const enter = () => (draft.terminal ? connectTerminal() : connect());
+  const enter = () => (draft.terminal && connectMode === "code" ? connectTerminal() : connect());
 
   return (
     <section className="card connect-card" aria-labelledby="connect-title">
@@ -478,6 +506,7 @@ function ConnectCard() {
                 setConnectMode("code");
                 setHostMatches(null);
                 setHostError(null);
+                store.patchDraft({ terminal: false });
               }}
             >
               {t("connect.modeCode")}
@@ -489,7 +518,7 @@ function ConnectCard() {
               disabled={isBusy}
               onClick={() => {
                 setConnectMode("host");
-                store.patchDraft({ error: null });
+                store.patchDraft({ error: null, terminal: false });
               }}
             >
               {t("connect.modeHost")}
@@ -601,11 +630,16 @@ function ConnectCard() {
                       <button
                         type="button"
                         className="station-picker-main"
+                        disabled={isBusy || !online}
                         onClick={() => {
                           setHostMatches(null);
-                          void openSession(c, presetSettings(preset, codec), {
-                            unattendedPassword: unattendedPassword.trim() || null,
-                          });
+                          setConnectMode("code");
+                          const pw = unattendedPassword.trim() ? unattendedPassword : null;
+                          if (hostMatchTerminal) {
+                            void openTerminal(c, { unattendedPassword: pw });
+                          } else {
+                            void openSession(c, presetSettings(preset, codec), { unattendedPassword: pw });
+                          }
                         }}
                       >
                         <span className="device-name">{entry.name}</span>
@@ -618,11 +652,14 @@ function ConnectCard() {
                       <button
                         type="button"
                         className="icon-btn"
+                        disabled={isBusy || !online}
                         title={t("directory.terminal")}
                         aria-label={t("directory.terminal")}
                         onClick={() => {
                           setHostMatches(null);
-                          void openTerminal(c, { unattendedPassword: unattendedPassword.trim() || null });
+                          setConnectMode("code");
+                          const pw = unattendedPassword.trim() ? unattendedPassword : null;
+                          void openTerminal(c, { unattendedPassword: pw });
                         }}
                       >
                         <IconTerminal size={14} />
@@ -638,13 +675,13 @@ function ConnectCard() {
 
       {showPairing && (
         <div className="field">
-          {unattendedAvailable && (
+          {unattendedAvailable && connectMode === "code" && (
             <div className="segmented" role="group" aria-label={t("connect.unattendedPassword")}>
               <button
                 type="button"
                 className={authMode === "password" ? "active" : ""}
                 aria-pressed={authMode === "password"}
-                disabled={busy}
+                disabled={isBusy}
                 onClick={() => setAuthMode("password")}
               >
                 {t("connect.authPassword")}
@@ -653,27 +690,42 @@ function ConnectCard() {
                 type="button"
                 className={authMode === "pairing" ? "active" : ""}
                 aria-pressed={authMode === "pairing"}
-                disabled={busy}
+                disabled={isBusy}
                 onClick={() => setAuthMode("pairing")}
               >
                 {t("connect.authPairing")}
               </button>
             </div>
           )}
-          {unattendedAvailable && authMode === "password" ? (
+          {unattendedAvailable && (connectMode === "host" || authMode === "password") ? (
             <>
               <label className="field-label" htmlFor="connect-unattended-pw">
                 <span>{t("connect.unattendedPassword")}</span>
+                {unattendedPassword.trim().length > 0 && (
+                  <button
+                    type="button"
+                    className="text-btn"
+                    disabled={isBusy}
+                    onClick={() => store.clearUnattendedPassword()}
+                  >
+                    {t("connect.forgetPassword")}
+                  </button>
+                )}
               </label>
               <input
                 id="connect-unattended-pw"
                 type="password"
-                className={`text-input ${error?.kind === "invalidUnattendedPassword" ? "invalid" : ""}`}
+                className={`text-input ${
+                  error?.kind === "invalidUnattendedPassword" ||
+                  (typeof hostError === "object" && hostError?.kind === "invalidUnattendedPassword")
+                    ? "invalid"
+                    : ""
+                }`}
                 value={unattendedPassword}
                 autoComplete="off"
                 placeholder={pwPlaceholder}
-                disabled={busy}
-                autoFocus={pairingProblem}
+                disabled={isBusy}
+                autoFocus={pairingProblem || hostNeedsAuth}
                 onChange={(e) => store.setUnattendedPassword(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") enter();
@@ -683,7 +735,7 @@ function ConnectCard() {
                 <input
                   type="checkbox"
                   checked={rememberUnattended}
-                  disabled={busy}
+                  disabled={isBusy}
                   onChange={(e) => store.setRememberUnattended(e.target.checked)}
                 />
                 <span>{t("connect.rememberPassword")}</span>
@@ -703,7 +755,7 @@ function ConnectCard() {
                 autoComplete="off"
                 maxLength={7}
                 placeholder="000 000"
-                disabled={busy}
+                disabled={isBusy}
                 autoFocus={pairingProblem}
                 onChange={(e) => store.patchDraft({ pairing: e.target.value.replace(/\D/g, "").slice(0, 6) })}
                 onKeyDown={(e) => {
@@ -728,7 +780,7 @@ function ConnectCard() {
               aria-pressed={preset === p.id}
               title={presetDesc(p.id)}
               onClick={() => store.patchDraft({ preset: p.id })}
-              disabled={busy}
+              disabled={isBusy}
             >
               {presetName(p.id)}
             </button>
@@ -785,24 +837,59 @@ function ConnectCard() {
 
 // ───────────────────────── Diretório / Acesso não supervisionado ─────────────────────────
 
+function matchesDirectoryQuery(entry: HostDirectoryEntry, q: string): boolean {
+  const trimmed = q.trim().toLowerCase();
+  if (!trimmed) return true;
+  const codeStr = String(entry.code).padStart(6, "0");
+  const hay = [
+    entry.name,
+    entry.dnsName,
+    entry.os,
+    entry.peerIp,
+    ...entry.localIps,
+    entry.station,
+    entry.username,
+    entry.displayName,
+    entry.department,
+    codeStr,
+    fmtCode(codeStr),
+    entry.sessionId !== null ? `#${entry.sessionId}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return trimmed.split(/\s+/).every((tok) => hay.includes(tok));
+}
+
+function isRdsEntry(entry: HostDirectoryEntry): boolean {
+  return (
+    entry.sessionId !== null ||
+    /rdp|server/i.test(entry.station || "") ||
+    /server/i.test(entry.os || "")
+  );
+}
+
 /** Busca de computadores e estações online por IP local, hostname, usuário, estação RDS ou código. */
 function HostDirectory() {
   const t = useT();
   const app = useStore((s) => s.app);
   const server = useStore((s) => s.server);
   const sessions = useStore((s) => s.sessions);
+  const favorites = useStore((s) => s.favorites);
   const busy = useStore((s) => s.draft.busy);
   const preset = useStore((s) => s.draft.preset);
   const decoders = useStore((s) => s.decoders);
   const unattendedPassword = useStore((s) => s.unattendedPassword);
   const rememberUnattended = useStore((s) => s.rememberUnattended);
+  const unattendedPreloaded = useStore((s) => s.unattendedPreloaded);
 
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | "rds" | "active">("all");
+  const [filter, setFilter] = useState<"all" | "rds" | "active" | "favorites">("all");
+  const [autoRefresh, setAutoRefresh] = useState(false);
   const [results, setResults] = useState<HostDirectoryEntry[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Problem | null>(null);
-  const [copiedIp, copyIp] = useCopy();
+  const [copiedKey, copyText] = useCopy();
   const autoLoaded = useRef(false);
 
   const online = server.state === "connected";
@@ -816,7 +903,7 @@ function HostDirectory() {
       setLoading(true);
       setError(null);
       try {
-        const list = await api.searchHosts(q, pw.trim() || null);
+        const list = await api.searchHosts(q, pw.trim() ? pw : null);
         setResults(list);
       } catch (e) {
         setError(toProblem(e));
@@ -827,44 +914,65 @@ function HostDirectory() {
     [],
   );
 
-  // Carrega a lista automaticamente quando já houver senha pré-configurada (console web) ou em sessão.
+  // Carrega a lista automaticamente SOMENTE se o console tiver senha pré-configurada ou carregada do armazenamento salvo na inicialização
+  // (nunca dispara ao digitar o primeiro caractere no campo de senha!).
   useEffect(() => {
     if (!online || serverDisabled || autoLoaded.current) return;
-    if (preconfigured || unattendedPassword.trim().length > 0) {
+    if (preconfigured || unattendedPreloaded) {
       autoLoaded.current = true;
-      void runSearch("", unattendedPassword);
+      void runSearch("", store.get().unattendedPassword);
     }
-  }, [online, serverDisabled, preconfigured, unattendedPassword, runSearch]);
+  }, [online, serverDisabled, preconfigured, unattendedPreloaded, runSearch]);
+
+  // Atualização automática opcional a cada 15 segundos
+  useEffect(() => {
+    if (!autoRefresh || !online || serverDisabled || results === null) return;
+    const id = window.setInterval(() => {
+      const pw = store.get().unattendedPassword;
+      if (preconfigured || pw.trim().length > 0) {
+        void runSearch(query, pw);
+      }
+    }, 15_000);
+    return () => clearInterval(id);
+  }, [autoRefresh, online, serverDisabled, results, preconfigured, query, runSearch]);
 
   const openMap = new Map(sessions.filter(isDesktop).map((s) => [s.code, s]));
+  const favSet = new Set(favorites);
   const connectDisabled = busy || !online;
   const codec = bestCodec(decoders);
 
   const connectEntry = (entry: HostDirectoryEntry) => {
     const codeStr = String(entry.code).padStart(6, "0");
     void openSession(codeStr, presetSettings(preset, codec), {
-      unattendedPassword: unattendedPassword.trim() || null,
+      unattendedPassword: unattendedPassword.trim() ? unattendedPassword : null,
     });
   };
 
   const terminalEntry = (entry: HostDirectoryEntry) => {
     const codeStr = String(entry.code).padStart(6, "0");
     void openTerminal(codeStr, {
-      unattendedPassword: unattendedPassword.trim() || null,
+      unattendedPassword: unattendedPassword.trim() ? unattendedPassword : null,
     });
   };
 
-  const filtered = (results ?? []).filter((entry) => {
-    if (filter === "rds") {
-      return (
-        entry.sessionId !== null ||
-        /rdp|server/i.test(entry.station || "") ||
-        /server/i.test(entry.os || "")
-      );
-    }
-    if (filter === "active") return entry.sessions > 0;
-    return true;
-  });
+  // Filtra instantaneamente os resultados carregados enquanto digita (e ordena favoritos no topo)
+  const localMatched = (results ?? []).filter((e) => matchesDirectoryQuery(e, query));
+  const rdsCount = localMatched.filter(isRdsEntry).length;
+  const activeCount = localMatched.filter((e) => e.sessions > 0).length;
+  const favCount = localMatched.filter((e) => favSet.has(String(e.code).padStart(6, "0"))).length;
+
+  const filtered = localMatched
+    .filter((entry) => {
+      if (filter === "rds") return isRdsEntry(entry);
+      if (filter === "active") return entry.sessions > 0;
+      if (filter === "favorites") return favSet.has(String(entry.code).padStart(6, "0"));
+      return true;
+    })
+    .sort(
+      (a, b) =>
+        Number(favSet.has(String(b.code).padStart(6, "0"))) -
+        Number(favSet.has(String(a.code).padStart(6, "0"))),
+    );
 
   return (
     <section className="card directory-card" aria-labelledby="directory-title">
@@ -935,29 +1043,51 @@ function HostDirectory() {
               <span>{loading ? t("directory.searching") : t("directory.search")}</span>
             </button>
             {results !== null && (
-              <button
-                type="button"
-                className="icon-btn"
-                title={t("directory.refresh")}
-                aria-label={t("directory.refresh")}
-                disabled={!canSearch}
-                onClick={() => void runSearch(query, unattendedPassword)}
-              >
-                <IconRefresh size={15} />
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title={t("directory.refresh")}
+                  aria-label={t("directory.refresh")}
+                  disabled={!canSearch}
+                  onClick={() => void runSearch(query, unattendedPassword)}
+                >
+                  <IconRefresh size={15} />
+                </button>
+                <button
+                  type="button"
+                  className={`filter-pill ${autoRefresh ? "active" : ""}`}
+                  aria-pressed={autoRefresh}
+                  title={t("directory.autoRefresh")}
+                  onClick={() => setAutoRefresh((v) => !v)}
+                >
+                  {t("directory.autoRefresh")}
+                </button>
+              </>
             )}
           </form>
 
           {!preconfigured && (
-            <label className="remember-check">
-              <input
-                type="checkbox"
-                checked={rememberUnattended}
-                disabled={!online}
-                onChange={(e) => store.setRememberUnattended(e.target.checked)}
-              />
-              <span>{t("connect.rememberPassword")}</span>
-            </label>
+            <div className="remember-row">
+              <label className="remember-check">
+                <input
+                  type="checkbox"
+                  checked={rememberUnattended}
+                  disabled={!online}
+                  onChange={(e) => store.setRememberUnattended(e.target.checked)}
+                />
+                <span>{t("connect.rememberPassword")}</span>
+              </label>
+              {unattendedPassword.trim().length > 0 && (
+                <button
+                  type="button"
+                  className="text-btn"
+                  onClick={() => store.clearUnattendedPassword()}
+                >
+                  {t("connect.forgetPassword")}
+                </button>
+              )}
+            </div>
           )}
 
           {error && (
@@ -968,33 +1098,48 @@ function HostDirectory() {
           )}
 
           {results !== null && results.length > 0 && (
-            <div className="directory-filters" role="group">
+            <div className="directory-filters" role="group" aria-label={t("directory.title")}>
               <button
                 type="button"
                 className={`filter-pill ${filter === "all" ? "active" : ""}`}
+                aria-pressed={filter === "all"}
                 onClick={() => setFilter("all")}
               >
-                {t("directory.filterAll")} ({results.length})
+                {t("directory.filterAll")} ({localMatched.length})
               </button>
               <button
                 type="button"
                 className={`filter-pill ${filter === "rds" ? "active" : ""}`}
+                aria-pressed={filter === "rds"}
                 onClick={() => setFilter("rds")}
               >
-                {t("directory.filterRds")}
+                {t("directory.filterRds")} ({rdsCount})
               </button>
               <button
                 type="button"
                 className={`filter-pill ${filter === "active" ? "active" : ""}`}
+                aria-pressed={filter === "active"}
                 onClick={() => setFilter("active")}
               >
-                {t("directory.filterActive")}
+                {t("directory.filterActive")} ({activeCount})
+              </button>
+              <button
+                type="button"
+                className={`filter-pill ${filter === "favorites" ? "active" : ""}`}
+                aria-pressed={filter === "favorites"}
+                onClick={() => setFilter("favorites")}
+              >
+                ★ {t("directory.filterFavorites")} ({favCount})
               </button>
             </div>
           )}
 
           {results === null ? (
-            !error && <p className="devices-empty">{t("directory.prompt")}</p>
+            !error && (
+              <p className="devices-empty">
+                {loading || preconfigured ? t("directory.loading") : t("directory.prompt")}
+              </p>
+            )
           ) : filtered.length === 0 ? (
             <p className="devices-empty">{t("directory.empty")}</p>
           ) : (
@@ -1002,6 +1147,7 @@ function HostDirectory() {
               {filtered.map((entry) => {
                 const codeStr = String(entry.code).padStart(6, "0");
                 const openSess = openMap.get(codeStr);
+                const pinned = favSet.has(codeStr);
                 const off = connectDisabled && !openSess;
                 const primaryIp = entry.localIps[0] || entry.peerIp;
                 const ipText = entry.localIps.length > 0 ? entry.localIps.join(", ") : entry.peerIp;
@@ -1025,6 +1171,7 @@ function HostDirectory() {
                       <div className="directory-meta">
                         <div className="directory-title-row">
                           <span className="device-name" title={entry.dnsName || entry.name}>
+                            {pinned && <span className="fav-star" aria-hidden="true">★ </span>}
                             {entry.name || fmtCode(codeStr)}
                           </span>
                           {entry.department && <span className="badge">{entry.department}</span>}
@@ -1046,17 +1193,28 @@ function HostDirectory() {
                       </div>
                     </div>
                     <div className="directory-actions">
+                      <button
+                        type="button"
+                        className={`icon-btn pin-btn ${pinned ? "pinned" : ""}`}
+                        title={t(pinned ? "devices.unpin" : "devices.pin")}
+                        aria-label={t(pinned ? "devices.unpin" : "devices.pin")}
+                        onClick={() => store.toggleFavorite(codeStr)}
+                      >
+                        {pinned ? "★" : "☆"}
+                      </button>
                       {primaryIp && (
                         <button
+                          type="button"
                           className="icon-btn"
-                          title={copiedIp === codeStr ? t("common.copied") : t("directory.copyIp")}
+                          title={copiedKey === `ip:${codeStr}` ? t("common.copied") : t("directory.copyIp")}
                           aria-label={t("directory.copyIp")}
-                          onClick={() => copyIp(codeStr, primaryIp)}
+                          onClick={() => copyText(`ip:${codeStr}`, primaryIp)}
                         >
-                          {copiedIp === codeStr ? <IconCheck size={14} /> : <IconCopy size={14} />}
+                          {copiedKey === `ip:${codeStr}` ? <IconCheck size={14} /> : <IconCopy size={14} />}
                         </button>
                       )}
                       <button
+                        type="button"
                         className="primary-btn small"
                         disabled={off}
                         onClick={() => connectEntry(entry)}
@@ -1064,6 +1222,7 @@ function HostDirectory() {
                         {openSess ? t("devices.open") : t("directory.connect")}
                       </button>
                       <button
+                        type="button"
                         className="icon-btn"
                         title={t("directory.terminal")}
                         aria-label={t("directory.terminal")}
@@ -1243,7 +1402,12 @@ function DeviceItem({
       title={[title !== d.name && d.name, d.os, fmtCode(d.code)].filter(Boolean).join(" · ")}
       aria-disabled={off}
       onClick={() => !off && !editing && onOpen()}
-      onKeyDown={(e) => e.key === "Enter" && !off && !editing && onOpen()}
+      onKeyDown={(e) => {
+        if ((e.key === "Enter" || e.key === " ") && !off && !editing) {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
     >
       <span className={`avatar ${session ? `on ${session.state}` : ""}`}>{title.slice(0, 1).toUpperCase()}</span>
       <span className="device-meta">
@@ -1264,7 +1428,10 @@ function DeviceItem({
             onBlur={(e) => finish(e.currentTarget.value)}
           />
         ) : (
-          <span className="device-name">{title}</span>
+          <span className="device-name">
+            {pinned && <span className="fav-star" aria-hidden="true">★ </span>}
+            {title}
+          </span>
         )}
         <span className="device-sub">
           {session && <span className={`dot ${session.state}`} />}

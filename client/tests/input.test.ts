@@ -557,3 +557,56 @@ test("hover na tela remota ativa teclado automaticamente e ao sair libera teclas
 
   input.dispose();
 });
+
+test("hover respeita dialog[open] e preserva foco nas margens .stage/.canvas-host", async () => {
+  const c = fakeCanvas();
+  const batches: any[][] = [];
+  let modalOpen = true;
+  const doc: any = {
+    activeElement: null,
+    pointerLockElement: null,
+    addEventListener() {},
+    querySelector(sel: string) {
+      return modalOpen && sel.includes("dialog[open]") ? {} : null;
+    },
+  };
+  c.canvas.ownerDocument = doc;
+  c.canvas.focus = () => { doc.activeElement = c.canvas; };
+  c.canvas.blur = () => { if (doc.activeElement === c.canvas) doc.activeElement = null; };
+
+  const input = new RemoteInput(c.canvas, () => true, (events) => batches.push(events));
+  input.interactive = true;
+
+  // Com um <dialog open> visível, passar o mouse no canvas não deve roubar o foco
+  c.fire("pointerenter", { pointerType: "mouse" });
+  assert.equal(input.hovered, true);
+  assert.equal(doc.activeElement, null);
+
+  // Fechando o dialog, o próximo pointerenter foca o canvas normalmente
+  modalOpen = false;
+  c.fire("pointerleave", { pointerType: "mouse", relatedTarget: null });
+  c.fire("pointerenter", { pointerType: "mouse" });
+  assert.equal(doc.activeElement, c.canvas);
+  // Segurar uma tecla enquanto o mouse está no canvas
+  c.fire("keydown", { code: "KeyW", repeat: false });
+  await Promise.resolve();
+  batches.length = 0;
+
+  // Mover o ponteiro para a margem letterbox (.stage / .canvas-host) não deve soltar foco nem enviar releaseAll
+  const letterbox = { closest: (sel: string) => sel.includes(".stage") ? {} : null };
+  c.fire("pointerleave", { pointerType: "mouse", relatedTarget: letterbox });
+  await Promise.resolve();
+  assert.equal(input.hovered, true);
+  assert.equal(doc.activeElement, c.canvas);
+  assert.deepEqual(batches, []);
+
+  // Sair para fora do .stage (ex.: barra de abas) solta foco e libera a tecla presa
+  const toolbar = { closest: () => null };
+  c.fire("pointerleave", { pointerType: "mouse", relatedTarget: toolbar });
+  await Promise.resolve();
+  assert.equal(input.hovered, false);
+  assert.equal(doc.activeElement, null);
+  assert.deepEqual(batches.flat(), [{ type: "releaseAll" }]);
+
+  input.dispose();
+});

@@ -14,8 +14,8 @@ use axum::Router;
 use axum::extract::{ConnectInfo, Request};
 use axum::http::HeaderValue;
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
-    X_FRAME_OPTIONS,
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY,
+    X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
 };
 use axum::middleware::{self, Next};
 use axum::response::Response;
@@ -25,6 +25,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 use tower_http::services::ServeDir;
@@ -38,8 +39,10 @@ pub struct App {
     pub auth: Option<Auth>,
     /// 网页控制台的身份（端到端加密，见 [`crate::identity`]）：所有标签页共用，配对过的电脑靠它认出这个控制台
     pub identity: airhand_link::secure::Identity,
-    /// 可选的服务器无人值守访问密码（`AIRHAND_UNATTENDED_PASSWORD`），用于目录搜索与免配对连接
+    /// 可选的服务器无人值守访问密码（`IREMOTE_UNATTENDED_PASSWORD` / `AIRHAND_UNATTENDED_PASSWORD`），用于目录搜索与免配对连接
     pub unattended_password: Option<String>,
+    /// Permite autenticação em HTTP texto claro fora de localhost (para uso atrás de proxy reverso TLS)
+    pub allow_http: bool,
 }
 
 /// 连接信息（放在请求的 extensions 里）
@@ -53,10 +56,12 @@ pub struct Conn {
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_CONCURRENT_CONNS: usize = 256;
 
 pub fn router(app: Arc<App>, root: &Path) -> Router {
     Router::new()
         .route("/ws", get(console::upgrade))
+        .route("/logout", get(auth::logout).post(auth::logout))
         .fallback_service(ServeDir::new(root))
         .layer(middleware::from_fn_with_state(app.clone(), auth::check))
         .layer(middleware::from_fn(headers))
@@ -64,20 +69,28 @@ pub fn router(app: Arc<App>, root: &Path) -> Router {
 }
 
 async fn headers(req: Request, next: Next) -> Response {
-    // Vite 输出的 assets/ 文件名里带内容哈希，可以一直缓存；其它（index.html）每次都检查
+    // Vite 输出的 assets/ 文件名里带内容哈希，可以一直缓存；其它（index.html）和错误响应每次都检查
     let immutable = req.uri().path().contains("/assets/");
+    let is_tls = req.extensions().get::<Conn>().is_some_and(|c| c.tls);
     let mut res = next.run(req).await;
+    let cache_immutable = immutable && res.status().is_success();
     let h = res.headers_mut();
     h.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
     h.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     h.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    if is_tls {
+        h.insert(
+            STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        );
+    }
     h.insert(
         CACHE_CONTROL,
-        HeaderValue::from_static(if immutable {
+        HeaderValue::from_static(if cache_immutable {
             "public, max-age=31536000, immutable"
         } else {
-            "no-cache"
+            "no-store"
         }),
     );
     res
@@ -89,6 +102,7 @@ pub async fn serve(
     tls: TlsAcceptor,
     shutdown: impl Future<Output = ()>,
 ) {
+    let limit = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNS));
     tokio::pin!(shutdown);
     loop {
         let (tcp, peer) = tokio::select! {
@@ -103,7 +117,16 @@ pub async fn serve(
             },
             _ = &mut shutdown => return,
         };
-        tokio::spawn(connection(tcp, peer, router.clone(), tls.clone()));
+        let Ok(permit) = limit.clone().try_acquire_owned() else {
+            warn!(%peer, "too many concurrent web connections, dropping");
+            continue;
+        };
+        let router = router.clone();
+        let tls = tls.clone();
+        tokio::spawn(async move {
+            let _permit = permit;
+            connection(tcp, peer, router, tls).await;
+        });
     }
 }
 

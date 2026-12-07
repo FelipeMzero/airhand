@@ -17,6 +17,12 @@ pub const APP_SEARCH_REQUEST: u8 = 0x63;
 pub const APP_SEARCH_RESULT_ENTRY: u8 = 0x64;
 pub const APP_SEARCH_RESULT_DONE: u8 = 0x65;
 pub const APP_SEARCH_RESULT_REF: u8 = 0x73;
+pub const TAG_CONTROLS: u8 = 0xA0;
+
+/// RFC 2696 LDAP Simple Paged Results Control OID.
+pub const OID_PAGED_RESULTS: &str = "1.2.840.113556.1.4.319";
+/// Active Directory LDAP_MATCHING_RULE_IN_CHAIN OID (recursive/nested group membership).
+pub const OID_MATCHING_RULE_IN_CHAIN: &str = "1.2.840.113556.1.4.1941";
 
 pub fn encode_length(len: usize, out: &mut Vec<u8>) {
     if len < 0x80 {
@@ -101,6 +107,12 @@ pub enum Filter {
     Or(Vec<Filter>),
     Eq(String, String),
     Present(String),
+    /// ExtensibleMatch (`attr:rule:=val`, e.g. `memberOf:1.2.840.113556.1.4.1941:=CN=...`).
+    ExtensibleMatch {
+        rule: String,
+        attr: String,
+        val: String,
+    },
 }
 
 impl Filter {
@@ -124,8 +136,61 @@ impl Filter {
                 )
             }
             Filter::Present(attr) => encode_tlv(0x87, attr.as_bytes()),
+            Filter::ExtensibleMatch { rule, attr, val } => encode_constructed(
+                0xA9,
+                &[
+                    encode_tlv(0x81, rule.as_bytes()),
+                    encode_tlv(0x82, attr.as_bytes()),
+                    encode_tlv(0x83, val.as_bytes()),
+                ],
+            ),
         }
     }
+}
+
+/// Encode an RFC 2696 Simple Paged Results LDAPv3 Controls element (`[0] SEQUENCE OF Control`).
+pub fn encode_paged_results_controls(page_size: i64, cookie: &[u8]) -> Vec<u8> {
+    let inner = encode_sequence(&[encode_int(page_size), encode_octet_string(cookie)]);
+    let control = encode_sequence(&[
+        encode_octet_string(OID_PAGED_RESULTS.as_bytes()),
+        encode_bool(false), // non-critical: servers without paging can still respond
+        encode_octet_string(&inner),
+    ]);
+    encode_constructed(TAG_CONTROLS, &[control])
+}
+
+/// Parse the returned cookie (if any) from an LDAPMessage's trailing Controls (`0xA0`).
+pub fn parse_paged_results_cookie(controls_bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut r = BerReader::new(controls_bytes);
+    while !r.is_empty() {
+        let (tag, val) = r.read_tlv().ok()?;
+        if tag != TAG_SEQUENCE {
+            continue;
+        }
+        let mut cr = BerReader::new(val);
+        let oid = cr.read_string().ok()?;
+        if oid != OID_PAGED_RESULTS {
+            continue;
+        }
+        // Optional criticality BOOLEAN, followed by controlValue OCTET STRING
+        while !cr.is_empty() {
+            let (ctag, cval) = cr.read_tlv().ok()?;
+            if ctag == TAG_OCTET_STRING {
+                let mut vr = BerReader::new(cval);
+                let (stag, sval) = vr.read_tlv().ok()?;
+                if stag != TAG_SEQUENCE {
+                    return None;
+                }
+                let mut pr = BerReader::new(sval);
+                let _size = pr.read_int().ok()?;
+                let (ktag, kval) = pr.read_tlv().ok()?;
+                if ktag == TAG_OCTET_STRING {
+                    return Some(kval.to_vec());
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Cursor over a BER-encoded byte slice.
@@ -165,7 +230,7 @@ impl<'a> BerReader<'a> {
             if count == 0 || count > 4 {
                 bail!("unsupported BER length encoding: 0x{first:02x}");
             }
-            if self.pos + count > self.buf.len() {
+            if count > self.buf.len() - self.pos {
                 bail!("unexpected EOF reading multi-byte BER length");
             }
             let mut v = 0usize;
@@ -175,7 +240,7 @@ impl<'a> BerReader<'a> {
             self.pos += count;
             v
         };
-        if self.pos + len > self.buf.len() {
+        if len > self.buf.len() - self.pos {
             bail!(
                 "BER value truncated: need {len} bytes, have {}",
                 self.buf.len() - self.pos

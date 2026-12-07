@@ -21,8 +21,8 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "shortDescription": "High-performance, low-latency remote desktop over QUIC",
-    "longDescription": "iRemote is a high-performance, low-latency remote desktop built on QUIC. The screen is encoded on the GPU (AV1 / HEVC / H.264) at up to 120 fps, playback skips to the latest frame when the network slows down instead of letting lag pile up, and the mouse pointer is drawn locally. One program is both the host and the controller: control several computers and Windows Server RDS stations at once, with audio, clipboard sync and Active Directory / LDAP search.",
+    "shortDescription": "Acesso remoto corporativo de alta performance e baixa latência via QUIC",
+    "longDescription": "iRemote é uma solução de área de trabalho remota de alto desempenho e baixa latência baseada em QUIC, com suporte a múltiplas estações Windows Server (RDS), busca por IP/hostname e integração LDAP/Active Directory.",
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
       "nsis": {

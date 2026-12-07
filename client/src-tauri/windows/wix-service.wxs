@@ -44,11 +44,20 @@
       Impersonate="no"
       Return="ignore" />
 
-    <!-- Register and start Airhand Windows service in PT-BR after files are installed -->
+    <!-- Register and start iRemote Windows service in PT-BR on fresh install -->
     <CustomAction
-      Id="AirhandInstallService"
+      Id="AirhandInstallServiceFresh"
       Directory="INSTALLDIR"
       ExeCommand="&quot;[INSTALLDIR]airhand.exe&quot; --install --lang pt"
+      Execute="deferred"
+      Impersonate="no"
+      Return="check" />
+
+    <!-- Re-register/start iRemote Windows service on upgrade or repair without overwriting user language -->
+    <CustomAction
+      Id="AirhandInstallServiceUpgrade"
+      Directory="INSTALLDIR"
+      ExeCommand="&quot;[INSTALLDIR]airhand.exe&quot; --install"
       Execute="deferred"
       Impersonate="no"
       Return="check" />
@@ -83,8 +92,9 @@
       <Custom Action="AirhandUninstallService" Before="AirhandFirewallRemove">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="AirhandStopBeforeRemove" Before="AirhandUninstallService">Installed</Custom>
 
-      <Custom Action="AirhandInstallService" After="InstallFiles">NOT REMOVE</Custom>
-      <Custom Action="AirhandFirewallCleanBeforeAdd" After="AirhandInstallService">NOT REMOVE</Custom>
+      <Custom Action="AirhandInstallServiceFresh" After="InstallFiles">NOT REMOVE AND NOT Installed AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="AirhandInstallServiceUpgrade" After="InstallFiles">NOT REMOVE AND (Installed OR UPGRADINGPRODUCTCODE)</Custom>
+      <Custom Action="AirhandFirewallCleanBeforeAdd" After="AirhandInstallServiceUpgrade">NOT REMOVE</Custom>
       <Custom Action="AirhandFirewallAddIn" After="AirhandFirewallCleanBeforeAdd">NOT REMOVE</Custom>
       <Custom Action="AirhandFirewallAddOut" After="AirhandFirewallAddIn">NOT REMOVE</Custom>
     </InstallExecuteSequence>

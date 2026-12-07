@@ -30,13 +30,17 @@ pub(super) enum Rank {
     Connects,
     /// 新分配控制码的计数
     NewCodes,
+    /// 每个来源的目录搜索频率计数
+    Searches,
+    /// 每个来源正在进行的并发无人值守/LDAP 认证数
+    InflightAuth,
     /// 每个来源有几条连接
     Conns,
 }
 
 impl Rank {
     #[cfg(debug_assertions)]
-    const ALL: [Rank; 9] = [
+    const ALL: [Rank; 11] = [
         Rank::Hosts,
         Rank::Reserved,
         Rank::Sessions,
@@ -45,6 +49,8 @@ impl Rank {
         Rank::Failures,
         Rank::Connects,
         Rank::NewCodes,
+        Rank::Searches,
+        Rank::InflightAuth,
         Rank::Conns,
     ];
 }

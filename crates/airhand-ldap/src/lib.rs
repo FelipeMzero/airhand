@@ -9,15 +9,21 @@
 pub mod ber;
 
 use std::collections::HashMap;
+use std::fmt;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
 use std::task::{Context as TaskContext, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{
+    WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature,
+};
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
+use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
@@ -26,15 +32,18 @@ use tracing::{info, warn};
 use crate::ber::{
     APP_BIND_REQUEST, APP_BIND_RESPONSE, APP_SEARCH_REQUEST, APP_SEARCH_RESULT_DONE,
     APP_SEARCH_RESULT_ENTRY, APP_SEARCH_RESULT_REF, APP_UNBIND_REQUEST, BerReader, Filter,
-    TAG_SEQUENCE, TAG_SET, encode_bool, encode_constructed, encode_enum, encode_int,
-    encode_octet_string, encode_sequence, encode_tlv,
+    OID_MATCHING_RULE_IN_CHAIN, TAG_CONTROLS, TAG_SEQUENCE, TAG_SET, encode_bool,
+    encode_constructed, encode_enum, encode_int, encode_octet_string,
+    encode_paged_results_controls, encode_sequence, encode_tlv, parse_paged_results_cookie,
 };
 
 const MAX_LDAP_MESSAGE: usize = 8 * 1024 * 1024;
 const DEFAULT_SYNC_INTERVAL: Duration = Duration::from_secs(300);
+const DEFAULT_PAGE_SIZE: i64 = 500;
+const MAX_SYNC_PAGES: usize = 40;
 
 /// Active Directory / LDAP connection settings read from environment variables.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct LdapConfig {
     /// e.g. `ldap://10.172.2.10:389` or `ldaps://dc01.empresa.local:636`
     pub url: String,
@@ -48,32 +57,65 @@ pub struct LdapConfig {
     pub domain: Option<String>,
     /// Optional AD group name or full DN required to authorize access (`TI-Suporte`, `Domain Admins`, ...)
     pub allowed_group: Option<String>,
+    /// Optional PEM file with internal CA certificate(s) for LDAPS verification
+    pub ca_cert: Option<PathBuf>,
     /// Skip TLS certificate verification for internal self-signed LDAPS servers
     pub insecure_tls: bool,
     /// Network timeout per LDAP operation
     pub timeout: Duration,
 }
 
+impl fmt::Debug for LdapConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LdapConfig")
+            .field("url", &self.url)
+            .field("base_dn", &self.base_dn)
+            .field("bind_dn", &self.bind_dn)
+            .field(
+                "bind_password",
+                if self.bind_password.is_empty() {
+                    &""
+                } else {
+                    &"<redacted>"
+                },
+            )
+            .field("domain", &self.domain)
+            .field("allowed_group", &self.allowed_group)
+            .field("ca_cert", &self.ca_cert)
+            .field("insecure_tls", &self.insecure_tls)
+            .field("timeout", &self.timeout)
+            .finish()
+    }
+}
+
 impl LdapConfig {
-    /// Load LDAP configuration from `AIRHAND_LDAP_*` environment variables.
-    /// Returns `None` when `AIRHAND_LDAP_URL` is unset or empty.
+    /// Load LDAP configuration from `IREMOTE_LDAP_*` (preferred) or `AIRHAND_LDAP_*` environment variables.
+    /// Returns `None` when `IREMOTE_LDAP_URL` / `AIRHAND_LDAP_URL` is unset or empty.
     pub fn from_env() -> Option<Self> {
-        let env_non_empty = |k: &str| {
-            std::env::var(k)
+        let env_non_empty = |suffix: &str| {
+            let iremote = format!("IREMOTE_LDAP_{suffix}");
+            let airhand = format!("AIRHAND_LDAP_{suffix}");
+            std::env::var(&iremote)
                 .ok()
+                .or_else(|| std::env::var(&airhand).ok())
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
         };
-        let url = env_non_empty("AIRHAND_LDAP_URL")?;
-        let base_dn = env_non_empty("AIRHAND_LDAP_BASE_DN").unwrap_or_default();
-        let bind_dn = env_non_empty("AIRHAND_LDAP_BIND_DN").unwrap_or_default();
-        let bind_password = std::env::var("AIRHAND_LDAP_BIND_PASSWORD").unwrap_or_default();
-        let domain = env_non_empty("AIRHAND_LDAP_DOMAIN");
-        let allowed_group = env_non_empty("AIRHAND_LDAP_ALLOWED_GROUP");
-        let insecure_tls = env_non_empty("AIRHAND_LDAP_INSECURE_TLS")
+        let url = env_non_empty("URL")?;
+        let base_dn = env_non_empty("BASE_DN").unwrap_or_default();
+        let bind_dn = env_non_empty("BIND_DN").unwrap_or_default();
+        let bind_password = std::env::var("IREMOTE_LDAP_BIND_PASSWORD")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var("AIRHAND_LDAP_BIND_PASSWORD").ok())
+            .unwrap_or_default();
+        let domain = env_non_empty("DOMAIN");
+        let allowed_group = env_non_empty("ALLOWED_GROUP");
+        let ca_cert = env_non_empty("CA_CERT").map(PathBuf::from);
+        let insecure_tls = env_non_empty("INSECURE_TLS")
             .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
             .unwrap_or(false);
-        let timeout_secs = env_non_empty("AIRHAND_LDAP_TIMEOUT_SECS")
+        let timeout_secs = env_non_empty("TIMEOUT_SECS")
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(8)
             .clamp(2, 60);
@@ -84,6 +126,7 @@ impl LdapConfig {
             bind_password,
             domain,
             allowed_group,
+            ca_cert,
             insecure_tls,
             timeout: Duration::from_secs(timeout_secs),
         })
@@ -143,21 +186,24 @@ pub struct AdUser {
 pub struct AdEnrichment {
     pub display_name: String,
     pub department: String,
+    pub ou: String,
     pub dns_name: String,
     pub description: String,
+    pub os: String,
+    pub title: String,
 }
 
-/// In-memory snapshot of Active Directory computers & users for <1 ms search enrichment.
+/// In-memory snapshot of Active Directory computers & users for O(1) lock-free search enrichment.
 #[derive(Debug, Clone, Default)]
 pub struct AdSnapshot {
-    pub computers_by_name: HashMap<String, AdComputer>,
-    pub users_by_sam: HashMap<String, AdUser>,
+    pub computers_by_name: HashMap<String, Arc<AdComputer>>,
+    pub users_by_sam: HashMap<String, Arc<AdUser>>,
     pub computer_count: usize,
     pub user_count: usize,
 }
 
 impl AdSnapshot {
-    /// Resolve AD display name, department/OU, FQDN, and computer description for a registered host.
+    /// Resolve AD display name, department/OU, FQDN, OS, title, and computer description for a registered host.
     pub fn enrich(&self, hostname: &str, username: &str) -> AdEnrichment {
         let mut out = AdEnrichment::default();
         let host_key = hostname.trim().to_ascii_lowercase();
@@ -169,19 +215,27 @@ impl AdSnapshot {
         {
             out.dns_name = comp.dns_name.clone();
             out.description = comp.description.clone();
+            out.os = comp.os.clone();
             if !comp.ou.is_empty() {
+                out.ou = comp.ou.clone();
                 out.department = comp.ou.clone();
             }
         }
+        let raw_user = username.trim().to_ascii_lowercase();
         let sam = LdapConfig::short_username(username).to_ascii_lowercase();
-        if !sam.is_empty()
-            && let Some(user) = self.users_by_sam.get(&sam)
-        {
+        let found_user = (!raw_user.is_empty())
+            .then(|| self.users_by_sam.get(&raw_user))
+            .flatten()
+            .or_else(|| (!sam.is_empty()).then(|| self.users_by_sam.get(&sam)).flatten());
+        if let Some(user) = found_user {
             if !user.display_name.is_empty() {
                 out.display_name = user.display_name.clone();
             }
             if !user.department.is_empty() {
                 out.department = user.department.clone();
+            }
+            if !user.title.is_empty() {
+                out.title = user.title.clone();
             }
         }
         if out.display_name.is_empty() && !out.description.is_empty() {
@@ -195,14 +249,14 @@ impl AdSnapshot {
 #[derive(Clone)]
 pub struct LdapService {
     config: Arc<LdapConfig>,
-    snapshot: Arc<RwLock<AdSnapshot>>,
+    snapshot: Arc<RwLock<Arc<AdSnapshot>>>,
 }
 
 impl LdapService {
     pub fn new(config: LdapConfig) -> Self {
         Self {
             config: Arc::new(config),
-            snapshot: Arc::new(RwLock::new(AdSnapshot::default())),
+            snapshot: Arc::new(RwLock::new(Arc::new(AdSnapshot::default()))),
         }
     }
 
@@ -210,11 +264,8 @@ impl LdapService {
         &self.config
     }
 
-    pub fn snapshot(&self) -> AdSnapshot {
-        self.snapshot
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+    pub fn snapshot(&self) -> Arc<AdSnapshot> {
+        Arc::clone(&self.snapshot.read().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Spawn a background task that immediately syncs AD computers/users and refreshes every 5 min.
@@ -250,7 +301,7 @@ impl LdapService {
 
     /// Immediately synchronize computers and users from Active Directory into the local cache.
     pub async fn sync_now(&self) -> Result<(usize, usize)> {
-        let snap = fetch_ad_snapshot(&self.config).await?;
+        let snap = Arc::new(fetch_ad_snapshot(&self.config).await?);
         let counts = (snap.computer_count, snap.user_count);
         *self.snapshot.write().unwrap_or_else(|e| e.into_inner()) = snap;
         Ok(counts)
@@ -266,15 +317,32 @@ impl LdapService {
     }
 }
 
-/// Extract the nearest `OU=...` segment from an LDAP distinguishedName.
+/// Extract the nearest `OU=...` segment from an LDAP distinguishedName (respecting RFC 4514 escapes).
 pub fn extract_ou(dn: &str) -> String {
-    for part in dn.split(',') {
-        let p = part.trim();
-        if let Some(val) = p
-            .strip_prefix("OU=")
-            .or_else(|| p.strip_prefix("ou="))
+    let mut part = String::new();
+    let mut escaped = false;
+    let mut parts = Vec::new();
+    for ch in dn.chars() {
+        if escaped {
+            part.push(ch);
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == ',' {
+            parts.push(std::mem::take(&mut part));
+        } else {
+            part.push(ch);
+        }
+    }
+    if !part.is_empty() {
+        parts.push(part);
+    }
+    for p in parts {
+        let p = p.trim();
+        if let Some((k, v)) = p.split_once('=')
+            && k.trim().eq_ignore_ascii_case("ou")
         {
-            return val.trim().to_string();
+            return v.trim().to_string();
         }
     }
     String::new()
@@ -340,8 +408,20 @@ impl AsyncWrite for LdapStream {
     }
 }
 
+/// Skips certificate chain validation (for self-signed internal AD certs) while still
+/// verifying TLS 1.2 / 1.3 handshake signatures against the presented certificate's public key.
 #[derive(Debug)]
-struct InsecureVerifier;
+struct InsecureVerifier {
+    algs: WebPkiSupportedAlgorithms,
+}
+
+impl InsecureVerifier {
+    fn new() -> Self {
+        Self {
+            algs: rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        }
+    }
+}
 
 impl ServerCertVerifier for InsecureVerifier {
     fn verify_server_cert(
@@ -357,61 +437,93 @@ impl ServerCertVerifier for InsecureVerifier {
 
     fn verify_tls12_signature(
         &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &DigitallySignedStruct,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
     ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        Ok(HandshakeSignatureValid::assertion())
+        verify_tls12_signature(message, cert, dss, &self.algs)
     }
 
     fn verify_tls13_signature(
         &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &DigitallySignedStruct,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
     ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        Ok(HandshakeSignatureValid::assertion())
+        verify_tls13_signature(message, cert, dss, &self.algs)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        vec![
-            SignatureScheme::RSA_PKCS1_SHA256,
-            SignatureScheme::RSA_PKCS1_SHA384,
-            SignatureScheme::RSA_PKCS1_SHA512,
-            SignatureScheme::RSA_PSS_SHA256,
-            SignatureScheme::RSA_PSS_SHA384,
-            SignatureScheme::RSA_PSS_SHA512,
-            SignatureScheme::ECDSA_NISTP256_SHA256,
-            SignatureScheme::ECDSA_NISTP384_SHA384,
-            SignatureScheme::ED25519,
-        ]
+        self.algs.supported_schemes()
     }
 }
 
+fn build_root_store(ca_cert: Option<&PathBuf>) -> Result<RootCertStore> {
+    let mut roots = RootCertStore::empty();
+    let native = rustls_native_certs::load_native_certs();
+    for cert in native.certs {
+        let _ = roots.add(cert);
+    }
+    if let Some(path) = ca_cert {
+        let pem = std::fs::read(path)
+            .with_context(|| format!("failed to read LDAP CA cert {}", path.display()))?;
+        let mut added = 0usize;
+        for cert in CertificateDer::pem_slice_iter(&pem) {
+            let cert = cert.with_context(|| {
+                format!("invalid PEM certificate in LDAP CA cert {}", path.display())
+            })?;
+            roots
+                .add(cert)
+                .with_context(|| format!("failed to add LDAP CA cert {}", path.display()))?;
+            added += 1;
+        }
+        if added == 0 {
+            bail!("no PEM certificates found in {}", path.display());
+        }
+    }
+    Ok(roots)
+}
+
 fn parse_ldap_url(url: &str) -> Result<(bool, String, u16)> {
-    let trimmed = url.trim().trim_end_matches('/');
+    let trimmed = url.trim();
     let (tls, rest) = if let Some(r) = trimmed.strip_prefix("ldaps://") {
         (true, r)
     } else if let Some(r) = trimmed.strip_prefix("ldap://") {
         (false, r)
+    } else if trimmed.contains("://") {
+        bail!("unsupported LDAP URL scheme in {url:?} (use ldap:// or ldaps://)");
     } else {
         (false, trimmed)
     };
+    let authority = rest.split(['/', '?']).next().unwrap_or("").trim();
+    if authority.is_empty() {
+        bail!("empty LDAP host in URL {url:?}");
+    }
     let default_port = if tls { 636 } else { 389 };
-    if rest.starts_with('[') {
-        if let Some((h, p)) = rest.rsplit_once("]:") {
+    if authority.starts_with('[') {
+        if let Some((h, p)) = authority.rsplit_once("]:") {
             let host = h.trim_start_matches('[').to_string();
             let port: u16 = p.parse().context("invalid LDAP port")?;
+            if host.is_empty() || port == 0 {
+                bail!("invalid LDAP IPv6 host/port in {url:?}");
+            }
             return Ok((tls, host, port));
         }
-        return Ok((tls, rest.trim_matches(&['[', ']'][..]).to_string(), default_port));
+        let host = authority.trim_matches(&['[', ']'][..]).to_string();
+        if host.is_empty() {
+            bail!("empty LDAP IPv6 host in {url:?}");
+        }
+        return Ok((tls, host, default_port));
     }
-    if let Some((h, p)) = rest.rsplit_once(':')
+    if let Some((h, p)) = authority.rsplit_once(':')
         && let Ok(port) = p.parse::<u16>()
     {
+        if h.is_empty() || port == 0 {
+            bail!("invalid LDAP host/port in {url:?}");
+        }
         return Ok((tls, h.to_string(), port));
     }
-    Ok((tls, rest.to_string(), default_port))
+    Ok((tls, authority.to_string(), default_port))
 }
 
 struct LdapConn {
@@ -433,14 +545,13 @@ impl LdapConn {
                 ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
                     .with_safe_default_protocol_versions()?
                     .dangerous()
-                    .with_custom_certificate_verifier(Arc::new(InsecureVerifier))
+                    .with_custom_certificate_verifier(Arc::new(InsecureVerifier::new()))
                     .with_no_client_auth()
             } else {
-                // Use empty roots unless insecure_tls is enabled for self-signed AD certs;
-                // warn clearly so admins know to enable AIRHAND_LDAP_INSECURE_TLS=true for internal CAs.
+                let roots = build_root_store(cfg.ca_cert.as_ref())?;
                 ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
                     .with_safe_default_protocol_versions()?
-                    .with_root_certificates(rustls::RootCertStore::empty())
+                    .with_root_certificates(roots)
                     .with_no_client_auth()
             };
             tls_cfg.alpn_protocols = Vec::new();
@@ -450,7 +561,7 @@ impl LdapConn {
             let tls_stream = tokio::time::timeout(cfg.timeout, connector.connect(sni, tcp))
                 .await
                 .context("LDAPS handshake timed out")?
-                .context("LDAPS TLS handshake failed (for internal self-signed AD certs set AIRHAND_LDAP_INSECURE_TLS=true)")?;
+                .context("LDAPS TLS handshake failed (set AIRHAND_LDAP_CA_CERT=/path/to/ca.pem or AIRHAND_LDAP_INSECURE_TLS=true for self-signed AD certs)")?;
             LdapStream::Tls(Box::new(tls_stream))
         } else {
             LdapStream::Plain(tcp)
@@ -469,7 +580,20 @@ impl LdapConn {
     }
 
     async fn send_msg(&mut self, msg_id: i64, op: Vec<u8>) -> Result<()> {
-        let pkt = encode_sequence(&[encode_int(msg_id), op]);
+        self.send_msg_with_controls(msg_id, op, None).await
+    }
+
+    async fn send_msg_with_controls(
+        &mut self,
+        msg_id: i64,
+        op: Vec<u8>,
+        controls: Option<Vec<u8>>,
+    ) -> Result<()> {
+        let mut items = vec![encode_int(msg_id), op];
+        if let Some(ctrl) = controls {
+            items.push(ctrl);
+        }
+        let pkt = encode_sequence(&items);
         tokio::time::timeout(self.timeout, self.stream.write_all(&pkt))
             .await
             .context("LDAP write timed out")?
@@ -481,7 +605,14 @@ impl LdapConn {
         Ok(())
     }
 
-    async fn read_msg(&mut self) -> Result<(i64, u8, Vec<u8>)> {
+    async fn read_msg_until(
+        &mut self,
+        deadline: Instant,
+    ) -> Result<(i64, u8, Vec<u8>, Option<Vec<u8>>)> {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or_else(|| anyhow!("LDAP operation timed out"))?;
+        let wait = remaining.min(self.timeout);
         let fut = async {
             let mut header = [0u8; 2];
             self.stream.read_exact(&mut header).await?;
@@ -507,9 +638,17 @@ impl LdapConn {
             let mut r = BerReader::new(&body);
             let msg_id = r.read_int()?;
             let (op_tag, op_val) = r.read_tlv()?;
-            Ok((msg_id, op_tag, op_val.to_vec()))
+            let controls = if !r.is_empty() {
+                match r.read_tlv() {
+                    Ok((TAG_CONTROLS, ctrl_val)) => Some(ctrl_val.to_vec()),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            Ok((msg_id, op_tag, op_val.to_vec(), controls))
         };
-        tokio::time::timeout(self.timeout, fut)
+        tokio::time::timeout(wait, fut)
             .await
             .context("LDAP read timed out")?
     }
@@ -528,7 +667,17 @@ impl LdapConn {
             ],
         );
         self.send_msg(id, bind_req).await?;
-        let (_rid, tag, val) = self.read_msg().await?;
+        let deadline = Instant::now() + self.timeout;
+        let (tag, val) = loop {
+            let (rid, tag, val, _) = self.read_msg_until(deadline).await?;
+            if rid == 0 {
+                continue; // unsolicited notification
+            }
+            if rid != id {
+                bail!("unexpected LDAP message id {rid} (expected {id})");
+            }
+            break (tag, val);
+        };
         if tag != APP_BIND_RESPONSE {
             bail!("expected BindResponse (0x61), got 0x{tag:02x}");
         }
@@ -542,13 +691,15 @@ impl LdapConn {
         Ok(())
     }
 
-    async fn search(
+    async fn search_page(
         &mut self,
         base_dn: &str,
         filter: &Filter,
         attrs: &[&str],
         size_limit: i64,
-    ) -> Result<Vec<LdapEntry>> {
+        paging: Option<(i64, &[u8])>,
+        deadline: Instant,
+    ) -> Result<(Vec<LdapEntry>, Option<Vec<u8>>)> {
         let id = self.alloc_id();
         let attr_list: Vec<Vec<u8>> = attrs
             .iter()
@@ -567,11 +718,18 @@ impl LdapConn {
                 encode_sequence(&attr_list),
             ],
         );
-        self.send_msg(id, req).await?;
+        let controls = paging.map(|(ps, cookie)| encode_paged_results_controls(ps, cookie));
+        self.send_msg_with_controls(id, req, controls).await?;
 
         let mut entries = Vec::new();
         loop {
-            let (_rid, tag, val) = self.read_msg().await?;
+            let (rid, tag, val, resp_controls) = self.read_msg_until(deadline).await?;
+            if rid == 0 {
+                continue;
+            }
+            if rid != id {
+                bail!("unexpected LDAP search message id {rid} (expected {id})");
+            }
             match tag {
                 APP_SEARCH_RESULT_ENTRY => {
                     entries.push(parse_search_entry(&val)?);
@@ -588,14 +746,68 @@ impl LdapConn {
                         let diag = r.read_string().unwrap_or_default();
                         bail!("LDAP search failed (code {code}): {diag}");
                     }
-                    break;
+                    let next_cookie = resp_controls
+                        .as_deref()
+                        .and_then(parse_paged_results_cookie)
+                        .filter(|c| !c.is_empty());
+                    return Ok((entries, next_cookie));
                 }
                 other => {
                     bail!("unexpected LDAP search response tag 0x{other:02x}");
                 }
             }
         }
+    }
+
+    async fn search(
+        &mut self,
+        base_dn: &str,
+        filter: &Filter,
+        attrs: &[&str],
+        size_limit: i64,
+    ) -> Result<Vec<LdapEntry>> {
+        let deadline = Instant::now() + self.timeout.saturating_mul(2);
+        let (entries, _) = self
+            .search_page(base_dn, filter, attrs, size_limit, None, deadline)
+            .await?;
         Ok(entries)
+    }
+
+    /// Execute an RFC 2696 Simple Paged Results search so Active Directory domains with >1,000
+    /// objects synchronize completely instead of being truncated at `MaxPageSize = 1000`.
+    async fn search_paged(
+        &mut self,
+        base_dn: &str,
+        filter: &Filter,
+        attrs: &[&str],
+        page_size: i64,
+        max_entries: usize,
+    ) -> Result<Vec<LdapEntry>> {
+        let overall_deadline = Instant::now() + self.timeout.saturating_mul(6).max(Duration::from_secs(30));
+        let mut all = Vec::new();
+        let mut cookie: Vec<u8> = Vec::new();
+        for _ in 0..MAX_SYNC_PAGES {
+            let (page, next_cookie) = self
+                .search_page(
+                    base_dn,
+                    filter,
+                    attrs,
+                    0, // let paging control govern page size
+                    Some((page_size, &cookie)),
+                    overall_deadline,
+                )
+                .await?;
+            all.extend(page);
+            if all.len() >= max_entries {
+                all.truncate(max_entries);
+                break;
+            }
+            match next_cookie {
+                Some(c) if !c.is_empty() => cookie = c,
+                _ => break,
+            }
+        }
+        Ok(all)
     }
 
     async fn unbind(&mut self) {
@@ -682,6 +894,14 @@ async fn authenticate_user(
         dn: String::new(),
     };
 
+    // Fail closed if allowed_group is configured without base_dn.
+    if let Some(group) = &cfg.allowed_group
+        && cfg.base_dn.is_empty()
+    {
+        conn.unbind().await;
+        bail!("LDAP_BASE_DN is required when LDAP_ALLOWED_GROUP ({group:?}) is set");
+    }
+
     // Query user details & group memberships if base_dn is configured.
     if !cfg.base_dn.is_empty() {
         let filter = Filter::And(vec![
@@ -709,7 +929,47 @@ async fn authenticate_user(
             result.department = entry.first("department");
             if let Some(group) = &cfg.allowed_group {
                 let groups = entry.all("memberOf");
-                if !matches_allowed_group(&groups, group) {
+                let mut authorized = matches_allowed_group(&groups, group);
+                // Check nested AD group membership via LDAP_MATCHING_RULE_IN_CHAIN when direct memberOf didn't match.
+                if !authorized && !result.dn.is_empty() {
+                    let group_dn = if group.contains('=') {
+                        Some(group.trim().to_string())
+                    } else {
+                        let grp_filter = Filter::And(vec![
+                            Filter::Eq("objectClass".into(), "group".into()),
+                            Filter::Or(vec![
+                                Filter::Eq("cn".into(), group.trim().to_string()),
+                                Filter::Eq("sAMAccountName".into(), group.trim().to_string()),
+                            ]),
+                        ]);
+                        conn.search(&cfg.base_dn, &grp_filter, &["distinguishedName"], 2)
+                            .await
+                            .ok()
+                            .and_then(|v| v.into_iter().next())
+                            .map(|g| g.dn)
+                    };
+                    if let Some(gdn) = group_dn
+                        && !gdn.is_empty()
+                    {
+                        let nested_filter = Filter::And(vec![
+                            Filter::Eq("objectClass".into(), "user".into()),
+                            Filter::Eq("distinguishedName".into(), result.dn.clone()),
+                            Filter::ExtensibleMatch {
+                                rule: OID_MATCHING_RULE_IN_CHAIN.into(),
+                                attr: "memberOf".into(),
+                                val: gdn,
+                            },
+                        ]);
+                        if let Ok(found) = conn
+                            .search(&cfg.base_dn, &nested_filter, &["distinguishedName"], 1)
+                            .await
+                            && !found.is_empty()
+                        {
+                            authorized = true;
+                        }
+                    }
+                }
+                if !authorized {
                     conn.unbind().await;
                     bail!("user {short:?} is not a member of required AD group {group:?}");
                 }
@@ -730,17 +990,18 @@ async fn fetch_ad_snapshot(cfg: &LdapConfig) -> Result<AdSnapshot> {
 
     let mut snap = AdSnapshot::default();
 
-    // 1. Sync AD Computers
+    // 1. Sync AD Computers (paged RFC 2696 so domains >1,000 objects are never truncated)
     let comp_filter = Filter::And(vec![
         Filter::Eq("objectCategory".into(), "computer".into()),
         Filter::Eq("objectClass".into(), "computer".into()),
     ]);
     let computers = conn
-        .search(
+        .search_paged(
             &cfg.base_dn,
             &comp_filter,
             &["cn", "sAMAccountName", "dNSHostName", "description", "operatingSystem"],
-            2000,
+            DEFAULT_PAGE_SIZE,
+            10_000,
         )
         .await?;
     for entry in computers {
@@ -751,19 +1012,19 @@ async fn fetch_ad_snapshot(cfg: &LdapConfig) -> Result<AdSnapshot> {
             continue;
         }
         let dns_name = entry.first("dNSHostName");
-        let comp = AdComputer {
+        let comp = Arc::new(AdComputer {
             name: name.clone(),
             dns_name: dns_name.clone(),
             description: entry.first("description"),
             os: entry.first("operatingSystem"),
             ou: extract_ou(&entry.dn),
             dn: entry.dn,
-        };
+        });
         snap.computers_by_name
-            .insert(name.to_ascii_lowercase(), comp.clone());
+            .insert(name.to_ascii_lowercase(), Arc::clone(&comp));
         if !sam.is_empty() {
             snap.computers_by_name
-                .insert(sam.to_ascii_lowercase(), comp.clone());
+                .insert(sam.to_ascii_lowercase(), Arc::clone(&comp));
         }
         if !dns_name.is_empty() {
             snap.computers_by_name
@@ -772,17 +1033,18 @@ async fn fetch_ad_snapshot(cfg: &LdapConfig) -> Result<AdSnapshot> {
         snap.computer_count += 1;
     }
 
-    // 2. Sync AD Users
+    // 2. Sync AD Users (paged RFC 2696)
     let user_filter = Filter::And(vec![
         Filter::Eq("objectCategory".into(), "person".into()),
         Filter::Eq("objectClass".into(), "user".into()),
     ]);
     let users = conn
-        .search(
+        .search_paged(
             &cfg.base_dn,
             &user_filter,
             &["sAMAccountName", "displayName", "userPrincipalName", "department", "title"],
-            4000,
+            DEFAULT_PAGE_SIZE,
+            20_000,
         )
         .await?;
     for entry in users {
@@ -791,15 +1053,15 @@ async fn fetch_ad_snapshot(cfg: &LdapConfig) -> Result<AdSnapshot> {
             continue;
         }
         let upn = entry.first("userPrincipalName");
-        let user = AdUser {
+        let user = Arc::new(AdUser {
             sam: sam.clone(),
             display_name: entry.first("displayName"),
             upn: upn.clone(),
             department: entry.first("department"),
             title: entry.first("title"),
-        };
+        });
         snap.users_by_sam
-            .insert(sam.to_ascii_lowercase(), user.clone());
+            .insert(sam.to_ascii_lowercase(), Arc::clone(&user));
         if !upn.is_empty() {
             snap.users_by_sam.insert(upn.to_ascii_lowercase(), user);
         }
@@ -898,7 +1160,22 @@ mod tests {
                             APP_SEARCH_REQUEST => {
                                 search_count += 1;
                                 let raw_str = String::from_utf8_lossy(op_val);
-                                let entries = if raw_str.contains("computer") {
+                                let entries = if raw_str.contains("1.2.840.113556.1.4.1941") {
+                                    // Nested group check: only nested_admin is in TI-Admins via subgroup
+                                    if raw_str.contains("nested_admin") && raw_str.contains("TI-Admins") {
+                                        vec![make_entry(
+                                            "CN=Nested Admin,OU=TI,DC=emcnet,DC=local",
+                                            &[("distinguishedName", &["CN=Nested Admin,OU=TI,DC=emcnet,DC=local"])],
+                                        )]
+                                    } else {
+                                        Vec::new()
+                                    }
+                                } else if raw_str.contains("group") && raw_str.contains("TI-Admins") {
+                                    vec![make_entry(
+                                        "CN=TI-Admins,OU=Grupos,DC=emcnet,DC=local",
+                                        &[("distinguishedName", &["CN=TI-Admins,OU=Grupos,DC=emcnet,DC=local"])],
+                                    )]
+                                } else if raw_str.contains("computer") {
                                     vec![make_entry(
                                         "CN=SRV-TS01,OU=Servidores,DC=emcnet,DC=local",
                                         &[
@@ -929,7 +1206,7 @@ mod tests {
                                             ("memberOf", &["CN=Usuarios,OU=Grupos,DC=emcnet,DC=local"]),
                                         ],
                                     )]
-                                } else if search_count >= 2 || raw_str.contains("person") {
+                                } else if raw_str.contains("person") || search_count >= 2 {
                                     vec![make_entry(
                                         "CN=Maria Silva,OU=Financeiro,DC=emcnet,DC=local",
                                         &[
@@ -972,9 +1249,11 @@ mod tests {
             bind_password: "Admin@2026".into(),
             domain: Some("EMCNET".into()),
             allowed_group: Some("TI-Admins".into()),
+            ca_cert: None,
             insecure_tls: false,
             timeout: Duration::from_secs(5),
         };
+        assert!(!format!("{cfg:?}").contains("Admin@2026"));
         let svc = LdapService::new(cfg);
 
         // 1. Authorized AD member passes
@@ -996,7 +1275,44 @@ mod tests {
         let enriched = snap.enrich("SRV-TS01", "EMCNET\\maria");
         assert_eq!(enriched.display_name, "Maria Silva");
         assert_eq!(enriched.department, "Financeiro");
+        assert_eq!(enriched.ou, "Servidores");
         assert_eq!(enriched.dns_name, "srv-ts01.emcnet.local");
         assert_eq!(enriched.description, "Servidor de Estacoes RDS");
+        assert_eq!(enriched.os, "Windows Server 2022");
+
+        // 5. UPN lookup works even when full UPN is passed
+        let upn_enriched = snap.enrich("SRV-TS01", "maria@emcnet.local");
+        assert_eq!(upn_enriched.display_name, "Maria Silva");
+    }
+
+    #[tokio::test]
+    async fn allowed_group_fails_closed_when_base_dn_empty() {
+        let (url, _srv) = spawn_mock_ad().await;
+        let cfg = LdapConfig {
+            url,
+            base_dn: String::new(),
+            bind_dn: String::new(),
+            bind_password: String::new(),
+            domain: Some("EMCNET".into()),
+            allowed_group: Some("TI-Admins".into()),
+            ca_cert: None,
+            insecure_tls: false,
+            timeout: Duration::from_secs(5),
+        };
+        let svc = LdapService::new(cfg);
+        assert!(svc.authenticate("felipe", "Secret123").await.is_err());
+    }
+
+    #[test]
+    fn extract_ou_handles_escaped_commas_and_url_validation() {
+        assert_eq!(
+            extract_ou(r"CN=PC-01,OU=TI\, Infraestrutura,DC=empresa,DC=local"),
+            "TI, Infraestrutura"
+        );
+        assert!(parse_ldap_url("http://dc01:389").is_err());
+        assert_eq!(
+            parse_ldap_url("ldaps://dc01.empresa.local:636/DC=empresa").unwrap(),
+            (true, "dc01.empresa.local".to_string(), 636)
+        );
     }
 }

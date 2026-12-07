@@ -96,10 +96,12 @@ interface State {
   localCursor: boolean;
   /** 原始大小显示、画面比窗口大时画面怎么跟着指针移动（所有会话通用，见 scroll-style.ts） */
   scrollStyle: ScrollStyle;
-  /** Senha de acesso não supervisionado mantida na sessão ou salva localmente */
+  /** Senha de acesso não supervisionado mantida na sessão ou salva de forma criptografada (DPAPI no desktop) */
   unattendedPassword: string;
   /** Lembrar senha de acesso não supervisionado neste computador para sempre acessar */
   rememberUnattended: boolean;
+  /** Verdadeiro somente quando a senha foi pré-carregada do armazenamento salvo na inicialização */
+  unattendedPreloaded: boolean;
   /** Códigos de dispositivos fixados/favoritos (exibidos primeiro em Meus dispositivos) */
   favorites: string[];
 }
@@ -108,9 +110,13 @@ const MAX_RECENT = 8;
 const ENHANCE_KEY = "airhand.enhance";
 const LOCAL_CURSOR_KEY = "airhand.localCursor";
 const SCROLL_STYLE_KEY = "airhand.scrollStyle";
-const UNATTENDED_PW_KEY = "airhand.unattendedPassword";
-const UNATTENDED_REM_KEY = "airhand.rememberUnattended";
+const LEGACY_UNATTENDED_PW_KEY = "airhand.unattendedPassword";
+const UNATTENDED_REM_KEY = "iremote.rememberUnattended";
+const LEGACY_UNATTENDED_REM_KEY = "airhand.rememberUnattended";
 const FAVORITES_KEY = "iremote.favorites";
+
+/** Hook opcional (desktop DPAPI) para salvar/apagar senha criptografada sem escrever em localStorage */
+let securePasswordSaver: ((password: string | null) => void) | null = null;
 
 function loadFavorites(): string[] {
   try {
@@ -125,19 +131,30 @@ function loadFavorites(): string[] {
 
 function loadRememberUnattended(): boolean {
   try {
-    return globalThis.localStorage?.getItem(UNATTENDED_REM_KEY) === "1";
+    return (
+      globalThis.localStorage?.getItem(UNATTENDED_REM_KEY) === "1" ||
+      globalThis.localStorage?.getItem(LEGACY_UNATTENDED_REM_KEY) === "1"
+    );
   } catch {
     return false;
   }
 }
 
-function loadUnattendedPassword(): string {
+function loadWebSessionPassword(): string {
+  // Nunca manter senha em texto puro no localStorage; no navegador só ler sessionStorage se o usuário pediu.
   try {
-    if (loadRememberUnattended()) {
-      const saved = globalThis.localStorage?.getItem(UNATTENDED_PW_KEY);
-      if (saved) return saved;
+    const legacy = globalThis.localStorage?.getItem(LEGACY_UNATTENDED_PW_KEY);
+    if (legacy) {
+      globalThis.localStorage?.removeItem(LEGACY_UNATTENDED_PW_KEY);
+      if (loadRememberUnattended()) {
+        globalThis.sessionStorage?.setItem(LEGACY_UNATTENDED_PW_KEY, legacy);
+        return legacy;
+      }
     }
-    return globalThis.sessionStorage?.getItem(UNATTENDED_PW_KEY) ?? "";
+    if (loadRememberUnattended()) {
+      return globalThis.sessionStorage?.getItem(LEGACY_UNATTENDED_PW_KEY) ?? "";
+    }
+    return "";
   } catch {
     return "";
   }
@@ -145,16 +162,22 @@ function loadUnattendedPassword(): string {
 
 function persistUnattended(password: string, remember: boolean) {
   try {
+    // Sempre limpar qualquer senha antiga em texto puro no localStorage
+    globalThis.localStorage?.removeItem(LEGACY_UNATTENDED_PW_KEY);
+    globalThis.localStorage?.removeItem(LEGACY_UNATTENDED_REM_KEY);
     if (remember) {
       globalThis.localStorage?.setItem(UNATTENDED_REM_KEY, "1");
-      if (password) globalThis.localStorage?.setItem(UNATTENDED_PW_KEY, password);
-      else globalThis.localStorage?.removeItem(UNATTENDED_PW_KEY);
     } else {
       globalThis.localStorage?.removeItem(UNATTENDED_REM_KEY);
-      globalThis.localStorage?.removeItem(UNATTENDED_PW_KEY);
     }
-    if (password) globalThis.sessionStorage?.setItem(UNATTENDED_PW_KEY, password);
-    else globalThis.sessionStorage?.removeItem(UNATTENDED_PW_KEY);
+    if (securePasswordSaver) {
+      globalThis.sessionStorage?.removeItem(LEGACY_UNATTENDED_PW_KEY);
+      securePasswordSaver(remember && password.trim() ? password : null);
+    } else if (remember && password.trim()) {
+      globalThis.sessionStorage?.setItem(LEGACY_UNATTENDED_PW_KEY, password);
+    } else {
+      globalThis.sessionStorage?.removeItem(LEGACY_UNATTENDED_PW_KEY);
+    }
   } catch {
     // storage pode não estar disponível
   }
@@ -207,6 +230,7 @@ export const emptyDraft = (): Draft => ({
   error: null,
 });
 
+const initialWebPw = loadWebSessionPassword();
 let state: State = {
   sessions: [],
   view: "home",
@@ -229,8 +253,9 @@ let state: State = {
   enhance: loadEnhance(),
   localCursor: loadLocalCursor(),
   scrollStyle: loadScrollStyle(),
-  unattendedPassword: loadUnattendedPassword(),
+  unattendedPassword: initialWebPw,
   rememberUnattended: loadRememberUnattended(),
+  unattendedPreloaded: initialWebPw.trim().length > 0,
   favorites: loadFavorites(),
 };
 
@@ -312,6 +337,17 @@ export const store = {
     for (const s of state.sessions) s.hostOnline(code);
   },
   setApp: (app: AppInfo) => set({ app }),
+  setSecurePasswordSaver: (saver: ((password: string | null) => void) | null) => {
+    securePasswordSaver = saver;
+  },
+  hydrateUnattendedPassword: (password: string) => {
+    if (!password.trim() || state.unattendedPassword.trim().length > 0) return;
+    set({
+      unattendedPassword: password,
+      rememberUnattended: true,
+      unattendedPreloaded: true,
+    });
+  },
   setUnattendedPassword: (unattendedPassword: string, remember?: boolean) => {
     const rem = remember ?? state.rememberUnattended;
     persistUnattended(unattendedPassword, rem);
@@ -321,9 +357,23 @@ export const store = {
     persistUnattended(state.unattendedPassword, rememberUnattended);
     set({ rememberUnattended });
   },
+  clearUnattendedPassword: () => {
+    persistUnattended("", false);
+    set({ unattendedPassword: "", rememberUnattended: false, unattendedPreloaded: false });
+  },
   toggleFavorite: (code: string) => {
     const has = state.favorites.includes(code);
     const favorites = has ? state.favorites.filter((c) => c !== code) : [code, ...state.favorites];
+    try {
+      globalThis.localStorage?.setItem(FAVORITES_KEY, JSON.stringify(favorites));
+    } catch {
+      // storage indisponível
+    }
+    set({ favorites });
+  },
+  removeFavorite: (code: string) => {
+    if (!state.favorites.includes(code)) return;
+    const favorites = state.favorites.filter((c) => c !== code);
     try {
       globalThis.localStorage?.setItem(FAVORITES_KEY, JSON.stringify(favorites));
     } catch {

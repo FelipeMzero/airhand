@@ -104,6 +104,14 @@ class DesktopConsole extends ConsoleLink implements Backend {
     return invoke<void>("devices_save", { devices });
   }
 
+  loadSavedUnattendedPassword() {
+    return invoke<string | null>("unattended_password_load");
+  }
+
+  saveSavedUnattendedPassword(password: string | null) {
+    return invoke<void>("unattended_password_save", { password });
+  }
+
   setLanguage(lang: Lang) {
     return invoke<void>("set_language", { lang });
   }

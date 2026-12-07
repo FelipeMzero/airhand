@@ -39,13 +39,23 @@ pub struct Paired {
 }
 
 /// 要保存、要显示的配对状态
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PairingState {
     /// 配对码（[`airhand_proto::PAIRING_DIGITS`] 位数字）
     pub code: String,
     /// 有人多次输错，暂停了配对：本机用户换一个配对码才恢复
     pub locked: bool,
     pub paired: Vec<Paired>,
+}
+
+impl std::fmt::Debug for PairingState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingState")
+            .field("code", &"<redacted>")
+            .field("locked", &self.locked)
+            .field("paired_count", &self.paired.len())
+            .finish()
+    }
 }
 
 /// 配对状态保存在哪里、显示在哪里（各平台实现）

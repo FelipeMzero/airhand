@@ -6,10 +6,10 @@ import { closeTab, fmtCode, toggleFullscreen } from "../lib/actions";
 import { t, useT } from "../lib/i18n";
 import { problemText, sessionStateText } from "../lib/messages";
 import { OS } from "../lib/platform";
-import { useSession, useSessionTitle, useStore } from "../lib/store";
+import { store, useSession, useSessionTitle, useStore } from "../lib/store";
 import { FONT_SIZES, termErrorText, type TerminalSession } from "../lib/terminal";
-import { IconExpand, IconInfo, IconPower, IconRefresh, IconShrink, IconTerminal, IconWarn } from "./Icons";
-import { useToolbarReveal } from "./SessionView";
+import { IconChevron, IconExpand, IconInfo, IconPower, IconRefresh, IconShrink, IconTerminal, IconWarn } from "./Icons";
+import { SessionSwitcher, useToolbarReveal } from "./SessionView";
 
 /** 把终端挂到当前位置（同一时刻只会挂在一个地方） */
 function TermHost({ s }: { s: TerminalSession }) {
@@ -22,17 +22,40 @@ function TermHost({ s }: { s: TerminalSession }) {
   return <div ref={ref} className="term-stage-host" />;
 }
 
-const PAIRING_PROBLEMS = new Set(["pairingRequired", "pairingFailed", "pairingUnavailable", "hostKeyChanged"]);
+const PAIRING_PROBLEMS = new Set([
+  "pairingRequired",
+  "pairingFailed",
+  "pairingUnavailable",
+  "hostKeyChanged",
+  "invalidUnattendedPassword",
+]);
 
 export function TerminalView({ s }: { s: TerminalSession }) {
   useT();
   useSession(s);
+  const app = useStore((st) => st.app);
+  const sessions = useStore((st) => st.sessions);
   const immersive = useStore((st) => st.immersive);
+  const unattendedPassword = useStore((st) => st.unattendedPassword);
+  const rememberUnattended = useStore((st) => st.rememberUnattended);
   const title = useSessionTitle(s);
   const [pairing, setPairing] = useState("");
+  const [authMode, setAuthMode] = useState<"password" | "pairing">("password");
+  const [switcherOpen, setSwitcherOpen] = useState(false);
   const toolbarRef = useRef<HTMLElement>(null);
   const revealed = useToolbarReveal(immersive, toolbarRef);
   const needsPairing = s.state === "closed" && !!s.closedReason && PAIRING_PROBLEMS.has(s.closedReason.kind);
+  const unattendedAvailable = app?.unattendedEnabled !== false && !app?.unattendedPreconfigured;
+
+  useEffect(() => {
+    const kind = s.closedReason?.kind;
+    if (!kind) return;
+    if (kind === "pairingFailed" || kind === "hostKeyChanged" || !unattendedAvailable) {
+      setAuthMode("pairing");
+    } else if (kind === "invalidUnattendedPassword" || kind === "pairingRequired") {
+      setAuthMode("password");
+    }
+  }, [s.closedReason, unattendedAvailable]);
 
   // 程序退出了、开不了终端：卡片里的按钮拿走了键盘，回来时还给终端
   const termDone = s.state === "live" && (s.termState === "exited" || s.termState === "failed");
@@ -55,11 +78,26 @@ export function TerminalView({ s }: { s: TerminalSession }) {
       {immersive && <div className="hot-edge" />}
       <header ref={toolbarRef} className={`toolbar ${revealed ? "revealed" : ""}`}>
         <div className="addr">
-          <div className="addr-title">
-            <span className={`dot ${s.state}`} />
-            <IconTerminal size={15} className="addr-kind" />
-            <span className="host">{title}</span>
-          </div>
+          {immersive && sessions.length > 1 ? (
+            <div className="menu-anchor">
+              <button
+                className={`addr-title switch-btn ${switcherOpen ? "on" : ""}`}
+                onClick={() => setSwitcherOpen((v) => !v)}
+              >
+                <span className={`dot ${s.state}`} />
+                <IconTerminal size={15} className="addr-kind" />
+                <span className="host">{title}</span>
+                <IconChevron size={13} />
+              </button>
+              {switcherOpen && <SessionSwitcher current={s} onClose={() => (setSwitcherOpen(false), s.focus())} />}
+            </div>
+          ) : (
+            <div className="addr-title">
+              <span className={`dot ${s.state}`} />
+              <IconTerminal size={15} className="addr-kind" />
+              <span className="host">{title}</span>
+            </div>
+          )}
           <span
             className="addr-code"
             title={s.safety ? `${t("session.safety", { code: s.safety })} · ${t("session.safetyHint")}` : undefined}
@@ -81,6 +119,7 @@ export function TerminalView({ s }: { s: TerminalSession }) {
           <button
             className="tb-btn icon font-btn"
             title={t("terminal.fontSmaller")}
+            aria-label={t("terminal.fontSmaller")}
             disabled={fontIndex <= 0}
             onClick={() => {
               s.setFontSize(FONT_SIZES[Math.max(0, fontIndex - 1)]);
@@ -92,6 +131,7 @@ export function TerminalView({ s }: { s: TerminalSession }) {
           <button
             className="tb-btn icon font-btn"
             title={t("terminal.fontLarger")}
+            aria-label={t("terminal.fontLarger")}
             disabled={fontIndex >= FONT_SIZES.length - 1}
             onClick={() => {
               s.setFontSize(FONT_SIZES[Math.min(FONT_SIZES.length - 1, fontIndex + 1)]);
@@ -103,12 +143,18 @@ export function TerminalView({ s }: { s: TerminalSession }) {
           <button
             className={`tb-btn icon ${immersive ? "on" : ""}`}
             title={immersive ? t("session.exitFullscreen") : t("session.fullscreen")}
+            aria-label={immersive ? t("session.exitFullscreen") : t("session.fullscreen")}
             onClick={() => void fullscreen()}
           >
             {immersive ? <IconShrink size={17} /> : <IconExpand size={17} />}
           </button>
           <span className="tb-sep" />
-          <button className="tb-btn icon danger" title={t("session.disconnect")} onClick={() => closeTab(s.id)}>
+          <button
+            className="tb-btn icon danger"
+            title={t("session.disconnect")}
+            aria-label={t("session.disconnect")}
+            onClick={() => closeTab(s.id)}
+          >
             <IconPower size={17} />
           </button>
         </div>
@@ -155,26 +201,85 @@ export function TerminalView({ s }: { s: TerminalSession }) {
                 <div className="overlay-title">{s.retries > 0 ? t("session.reconnectFailed") : t("session.lost")}</div>
                 <div className="muted">{s.closedReason ? problemText(s.closedReason) : t("session.ended")}</div>
                 {needsPairing && (
-                  <input
-                    className="pairing-input"
-                    value={pairing}
-                    inputMode="numeric"
-                    autoComplete="off"
-                    placeholder="000 000"
-                    aria-label={t("connect.pairing")}
-                    autoFocus
-                    onChange={(e) => setPairing(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && pairing.length === 6) s.pairWith(pairing);
-                    }}
-                  />
+                  <>
+                    {unattendedAvailable && (
+                      <div className="segmented" role="group" aria-label={t("connect.unattendedPassword")}>
+                        <button
+                          type="button"
+                          className={authMode === "password" ? "active" : ""}
+                          aria-pressed={authMode === "password"}
+                          onClick={() => setAuthMode("password")}
+                        >
+                          {t("connect.authPassword")}
+                        </button>
+                        <button
+                          type="button"
+                          className={authMode === "pairing" ? "active" : ""}
+                          aria-pressed={authMode === "pairing"}
+                          onClick={() => setAuthMode("pairing")}
+                        >
+                          {t("connect.authPairing")}
+                        </button>
+                      </div>
+                    )}
+                    {unattendedAvailable && authMode === "password" ? (
+                      <>
+                        <input
+                          type="password"
+                          className="text-input"
+                          value={unattendedPassword}
+                          autoComplete="off"
+                          placeholder={t(app?.ldapEnabled ? "directory.ldapPasswordPlaceholder" : "directory.passwordPlaceholder")}
+                          aria-label={t("connect.unattendedPassword")}
+                          autoFocus
+                          onChange={(e) => store.setUnattendedPassword(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && unattendedPassword.trim()) s.unlockWithPassword(unattendedPassword);
+                          }}
+                        />
+                        <label className="remember-check">
+                          <input
+                            type="checkbox"
+                            checked={rememberUnattended}
+                            onChange={(e) => store.setRememberUnattended(e.target.checked)}
+                          />
+                          <span>{t("connect.rememberPassword")}</span>
+                        </label>
+                      </>
+                    ) : (
+                      <input
+                        className="pairing-input"
+                        value={pairing}
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder="000 000"
+                        aria-label={t("connect.pairing")}
+                        autoFocus
+                        onChange={(e) => setPairing(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && pairing.length === 6) s.pairWith(pairing);
+                        }}
+                      />
+                    )}
+                  </>
                 )}
                 <div className="overlay-actions">
                   {needsPairing ? (
-                    <button className="primary-btn small" disabled={pairing.length !== 6} onClick={() => s.pairWith(pairing)}>
-                      <IconRefresh size={16} />
-                      {t("session.pairAndReconnect")}
-                    </button>
+                    unattendedAvailable && authMode === "password" ? (
+                      <button
+                        className="primary-btn small"
+                        disabled={!unattendedPassword.trim()}
+                        onClick={() => s.unlockWithPassword(unattendedPassword)}
+                      >
+                        <IconRefresh size={16} />
+                        {t("session.unlockAndReconnect")}
+                      </button>
+                    ) : (
+                      <button className="primary-btn small" disabled={pairing.length !== 6} onClick={() => s.pairWith(pairing)}>
+                        <IconRefresh size={16} />
+                        {t("session.pairAndReconnect")}
+                      </button>
+                    )
                   ) : (
                     <button className="primary-btn small" onClick={() => s.reconnect()}>
                       <IconRefresh size={16} />

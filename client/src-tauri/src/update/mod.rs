@@ -284,8 +284,13 @@ pub fn pick(
             if (channel == Channel::Stable && pre) || v <= *current {
                 return None;
             }
-            let name = format!("Airhand_{v}_{suffix}");
-            let a = r.assets.iter().find(|a| a.name == name)?;
+            let iremote_name = format!("iRemote_{v}_{suffix}");
+            let legacy_name = format!("Airhand_{v}_{suffix}");
+            let a = r
+                .assets
+                .iter()
+                .find(|a| a.name == iremote_name || a.name == legacy_name)?;
+            let name = a.name.clone();
             if !a.browser_download_url.starts_with(&download) {
                 return None;
             }

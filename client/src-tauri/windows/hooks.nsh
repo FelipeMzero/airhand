@@ -1,4 +1,4 @@
-; Ganchos do instalador Windows (NSIS) do Airhand — Tauri v2 (bundle.windows.nsis.installerHooks).
+; Ganchos do instalador Windows (NSIS) do iRemote — Tauri v2 (bundle.windows.nsis.installerHooks).
 ;
 ; Idioma: Português (Brasil) — LCID 1046 (correspondente a "PortugueseBR" em tauri.windows.conf.json).
 ; Servidor padrão compilado no cliente: 10.172.2.181:4433 (UDP / QUIC).
@@ -695,6 +695,7 @@ FunctionEnd
   ${AndIf} $0 != "1"
     Delete "$INSTDIR\config.toml"
     Delete "$INSTDIR\config.toml.tmp"
+    Delete "$INSTDIR\config.toml.*.tmp"
     RMDir "$INSTDIR"
     DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty SHCTX "${MANUKEY}"
@@ -702,6 +703,7 @@ FunctionEnd
     DeleteRegKey /ifempty HKCU "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty HKCU "${MANUKEY}"
     DeleteRegKey /ifempty HKCU "${AIRHAND_USERKEY}"
+    DeleteRegKey HKCU "Software\iRemote"
     DeleteRegValue SHCTX "${AIRHAND_STARTUPKEY}" "Airhand"
     ReadRegStr $2 HKLM "${AIRHAND_VDDKEY}" "Instance"
     ${If} $2 == ""

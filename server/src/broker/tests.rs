@@ -188,6 +188,7 @@ fn test_config(db: Option<std::path::PathBuf>) -> Config {
         unattended_password: None,
         ldap: None,
         audit_log: None,
+        audit_max_bytes: Config::DEFAULT_AUDIT_MAX_BYTES,
     }
 }
 
@@ -2660,4 +2661,93 @@ async fn unattended_password_and_host_directory_search() {
     let (_streams, admitted) = host_res.unwrap();
     let _established = ctrl_res.unwrap();
     assert_eq!(admitted.admission, Admission::Unattended);
+}
+
+#[tokio::test]
+async fn disconnect_cleans_up_abandoned_sessions() {
+    let (broker, cfg) = start().await;
+    let (_host, id) = register(&cfg, None).await;
+    let mut ctrl = connect_signal(&cfg, Role::Controller, None).await.unwrap();
+    let _grant = ask(&mut ctrl, 1, id.code, None).await.unwrap();
+    assert_eq!(broker.stats().sessions, 1);
+
+    // Controller disconnects without ever opening a control stream
+    ctrl.conn.close(VarInt::from_u32(0), b"abandoned");
+    drop(ctrl);
+    wait_until("abandoned session is cleaned up", || {
+        broker.stats().sessions == 0
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn audit_log_escapes_control_chars_and_rotates() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/test-tmp")
+        .join(format!("audit-{:016x}", rand::random::<u64>()));
+    let audit_path = dir.join("nested").join("audit.jsonl");
+
+    let (broker, cfg) = start_cfg(Config {
+        unattended_password: Some("Sec\"ret\\2026".into()),
+        audit_log: Some(audit_path.clone()),
+        audit_max_bytes: 64 * 1024,
+        ..test_config(None)
+    })
+    .await;
+
+    let mut ctrl = connect_signal(&cfg, Role::Controller, None).await.unwrap();
+    // Emit search event with special JSON / control characters in query
+    write_msg(
+        &mut ctrl.send,
+        &ClientMsg::SearchHosts {
+            req_id: 1,
+            query: "pc-\"test\"\n\x07-1".into(),
+            unattended_password: Some("Sec\"ret\\2026".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let _ = next(&mut ctrl).await;
+    broker.flush_audit().await;
+
+    let first_content = std::fs::read_to_string(&audit_path).expect("audit.jsonl should exist");
+    let line = first_content.lines().next().expect("audit line present");
+    assert!(!line.contains('\x07'), "raw control char must be escaped: {line}");
+    assert!(line.starts_with('{') && line.ends_with('}'), "expected JSON object: {line}");
+    assert!(line.contains("results=0"), "expected search audit detail in {line}");
+
+    // Directly verify raw control-char JSON escaping (RFC 8259 \u0007)
+    broker.write_audit("raw_test", "user\x07", "127.0.0.1".parse().unwrap(), Some(123456), "a\"b\\c\n\x07");
+    broker.flush_audit().await;
+    let updated_content = std::fs::read_to_string(&audit_path).expect("audit.jsonl readable");
+    let raw_line = updated_content.lines().nth(1).expect("second audit line present");
+    assert!(!raw_line.contains('\x07'), "raw control char must be escaped: {raw_line}");
+    assert!(raw_line.contains("\\u0007"), "expected RFC 8259 \\u0007 escape in {raw_line}");
+    assert!(raw_line.contains("a\\\"b\\\\c\\n\\u0007"), "expected escaped detail in {raw_line}");
+
+    // Pad audit.jsonl to reach the 64 KiB rotation threshold, then emit another event
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(&audit_path).unwrap();
+        f.write_all(&vec![b'x'; 64 * 1024]).unwrap();
+    }
+    write_msg(
+        &mut ctrl.send,
+        &ClientMsg::SearchHosts {
+            req_id: 2,
+            query: "after-rotate".into(),
+            unattended_password: Some("Sec\"ret\\2026".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let _ = next(&mut ctrl).await;
+    broker.flush_audit().await;
+
+    let rotated = audit_path.with_extension("jsonl.1");
+    assert!(rotated.exists(), "audit.jsonl.1 should be created after exceeding max_bytes");
+    let current = std::fs::read_to_string(&audit_path).expect("new audit.jsonl should exist");
+    assert!(current.contains("after-rotate"), "new audit.jsonl should have post-rotation event");
+    assert!(current.len() < 64 * 1024, "new audit.jsonl should start fresh after rotation");
+    let _ = std::fs::remove_dir_all(dir);
 }

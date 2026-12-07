@@ -224,6 +224,20 @@ impl Broker {
         }
     }
 
+    /// 连接断开时清理它参与的所有会话（避免 `acceptor.abort()` 取消 `forward` 后会话与槽位永久泄漏）
+    pub(super) fn end_sessions_for(&self, conn_id: u64) {
+        let ids: Vec<u64> = self
+            .sessions
+            .lock()
+            .iter()
+            .filter(|(_, s)| s.host.0 == conn_id || s.ctrl.0 == conn_id)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            self.end_session(id);
+        }
+    }
+
     /// (会话, 其中两端的控制通道还没都到的)
     pub(super) fn session_counts(&self) -> (usize, usize) {
         let sessions = self.sessions.lock();
@@ -401,6 +415,30 @@ impl Broker {
                 bail!("no such session on this connection: {session_id}");
             }
         };
+        struct LaneGuard {
+            broker: Arc<Broker>,
+            session_id: u64,
+            side: usize,
+            lane: SessionLane,
+        }
+        impl Drop for LaneGuard {
+            fn drop(&mut self) {
+                match self.lane {
+                    SessionLane::Video(_) | SessionLane::File => {
+                        self.broker
+                            .frame_done(self.session_id, self.side, self.lane == SessionLane::File);
+                    }
+                    SessionLane::Control => self.broker.end_session(self.session_id),
+                    SessionLane::Bulk => {}
+                }
+            }
+        }
+        let _guard = LaneGuard {
+            broker: self.clone(),
+            session_id,
+            side,
+            lane,
+        };
         let open = async {
             let mut send = peer.open_uni().await?;
             send.set_priority(lane.priority())?;
@@ -417,11 +455,6 @@ impl Broker {
                 Err(anyhow!("can't open the lane to the other end: {r:?}"))
             }
         };
-        match lane {
-            SessionLane::Video(_) | SessionLane::File => self.frame_done(session_id, side, file),
-            SessionLane::Control => self.end_session(session_id),
-            SessionLane::Bulk => {}
-        }
         piped
     }
 }

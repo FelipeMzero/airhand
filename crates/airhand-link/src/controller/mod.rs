@@ -345,7 +345,7 @@ type PendingSearch =
 /// 怎样连这台被控端（除了控制码），开始时的画质和声音。界面保管这些，下次连时带上。
 ///
 /// JSON 是 camelCase，三种界面一样：`connect` 命令是它的字段加上 `code`（和各自的通道需要的，例如网页版的 `ch`）
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectOptions {
     /// 重连凭证：之前连上这个控制码时得到的（[`SessionInfo::resume`]），第一次连接时为 `None`
@@ -375,6 +375,31 @@ pub struct ConnectOptions {
     /// 可选的服务器无人值守访问密码：通过服务器校验后可免配对码建立端到端加密会话
     #[serde(default)]
     pub unattended_password: Option<String>,
+}
+
+impl std::fmt::Debug for ConnectOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectOptions")
+            .field("has_resume", &self.resume.is_some())
+            .field("host_key", &self.host_key)
+            .field(
+                "has_pairing",
+                &self.pairing.as_deref().is_some_and(|s| !s.is_empty()),
+            )
+            .field("settings", &self.settings)
+            .field("audio", &self.audio)
+            .field("view", &self.view)
+            .field("privacy", &self.privacy)
+            .field("terminal", &self.terminal)
+            .field(
+                "has_unattended_password",
+                &self
+                    .unattended_password
+                    .as_deref()
+                    .is_some_and(|s| !s.is_empty()),
+            )
+            .finish()
+    }
 }
 
 #[derive(Clone)]
@@ -802,7 +827,10 @@ impl ControllerService {
         let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
         let mut held = s.held.lock().unwrap();
         if let Some(q) = held.as_mut() {
-            q.push_back(msg);
+            const MAX_HELD_INPUT: usize = 512;
+            if q.len() < MAX_HELD_INPUT {
+                q.push_back(msg);
+            }
             return Ok(());
         }
         if !s.files.awaiting_ready() {
@@ -973,6 +1001,8 @@ impl ControllerService {
     /// 断开会话（[`Command::Disconnect`]）
     pub fn disconnect(&self, sid: u32) {
         if let Some(s) = self.inner.sessions.lock().unwrap().remove(&sid) {
+            // Drop any buffered pre-clipboard input so keys cannot flush after ReleaseAll.
+            s.held.lock().unwrap().take();
             let _ = s.tx.send(queue::input(vec![InputEvent::ReleaseAll]));
             // 给写任务一点时间把"释放按键"发出去
             let task = s.task;

@@ -42,6 +42,9 @@
   --primary: #18181b;
   --primary-hover: #34343a;
   --on-primary: #fafafa;
+  --accent: var(--primary);
+  --accent-line: var(--border-2);
+  --accent-soft: var(--hover);
   --ring: rgb(24 24 27 / 0.2);
   --seg-active: #ffffff;
   --good: #15803d;
@@ -97,6 +100,9 @@
   --primary: #f4f4f5;
   --primary-hover: #dcdce0;
   --on-primary: #18181b;
+  --accent: var(--primary);
+  --accent-line: var(--border-2);
+  --accent-soft: var(--hover);
   --ring: rgb(244 244 245 / 0.22);
   --seg-active: #2c2c31;
   --good: #4ade80;
@@ -1686,6 +1692,9 @@ button.big-code:hover {
   align-items: center;
   gap: 8px;
 }
+.directory-bar .search {
+  height: 36px;
+}
 .directory-query {
   flex: 2 1 260px;
   min-width: 0;
@@ -1866,6 +1875,13 @@ button.big-code:hover {
   color: var(--warn, #f5b84a);
 }
 
+.remember-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .remember-check {
   display: inline-flex;
   align-items: center;
@@ -1878,8 +1894,15 @@ button.big-code:hover {
 .remember-check input {
   width: 15px;
   height: 15px;
-  accent-color: var(--accent);
+  accent-color: var(--primary);
   cursor: pointer;
+}
+.remember-check input:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+.fav-star {
+  color: var(--warn-dot, #f59e0b);
 }
 
 .devices {

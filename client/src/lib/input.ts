@@ -99,7 +99,7 @@ function isEditableElement(el: Element | null | undefined): boolean {
 }
 
 function hasModalOverlay(doc: Document | null): boolean {
-  return Boolean(doc?.querySelector?.(".popover, .dialog-backdrop"));
+  return Boolean(doc?.querySelector?.(".popover, dialog[open], .dialog-backdrop"));
 }
 
 type Lockable = HTMLElement & { requestPointerLock(options?: { unadjustedMovement?: boolean }): Promise<void> | void };
@@ -562,6 +562,11 @@ export class RemoteInput {
     on("pointerenter", e => this.enterScreen(e));
     on("pointerleave", e => {
       if (e.pointerType && e.pointerType !== "mouse" && e.pointerType !== "pen") return;
+      // Moving into dark letterbox/pillarbox margins inside .canvas-host / .stage stays within the remote viewport.
+      const rel = e.relatedTarget as Element | null;
+      if (rel && typeof rel.closest === "function" && rel.closest(".canvas-host, .stage") && !rel.closest(".toolbar, .popover, dialog")) {
+        return;
+      }
       this.leaveScreen();
     });
     on("pointermove", e => {
@@ -572,7 +577,9 @@ export class RemoteInput {
     on("pointerdown", e => {
       if (!this._interactive) return;
       e.preventDefault();
-      this.setHovered(true);
+      if (!e.pointerType || e.pointerType === "mouse" || e.pointerType === "pen") {
+        this.setHovered(true);
+      }
       this.focus();
       // 游戏模式没锁定：这一下只是锁定，从按下到松开都不发给对方（游戏里点一下可能就是开枪、选中东西）
       if (this.gamePaused) {

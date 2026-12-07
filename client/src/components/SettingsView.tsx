@@ -813,11 +813,32 @@ function AboutPage() {
       <div className="about-head">
         <Logo size={52} />
         <div>
-          <div className="about-name">Airhand</div>
+          <div className="about-name">{t("app.title")}</div>
           <div className="row-desc">{t("about.tagline")}</div>
           <div className="row-desc">{t(web ? "about.web" : "about.desktop", { version: app?.version ?? "—" })}</div>
         </div>
       </div>
+
+      {web && app?.authUser && (
+        <Group title={app.authUser}>
+          <div className="row">
+            <div className="row-text">
+              <div className="row-label">{t("about.webLogout")}</div>
+            </div>
+            <div className="row-control">
+              <button
+                type="button"
+                className="ghost-btn"
+                onClick={() => {
+                  void fetch("/logout", { method: "POST" }).finally(() => window.location.reload());
+                }}
+              >
+                {t("about.webLogout")}
+              </button>
+            </div>
+          </div>
+        </Group>
+      )}
 
       {/* 设置、本机的控制码、我的设备都在这个文件里 */}
       {app?.configPath && (

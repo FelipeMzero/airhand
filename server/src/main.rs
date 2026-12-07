@@ -33,11 +33,17 @@ use quinn::{Endpoint, EndpointConfig, ServerConfig, TransportConfig, VarInt};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tracing::info;
 
-fn env_or(key: &str, default: &str) -> String {
-    std::env::var(key)
+fn env_opt(suffix: &str) -> Option<String> {
+    let iremote = format!("IREMOTE_{suffix}");
+    let airhand = format!("AIRHAND_{suffix}");
+    std::env::var(&iremote)
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| default.to_string())
+        .or_else(|| std::env::var(&airhand).ok().filter(|v| !v.trim().is_empty()))
+}
+
+fn env_or(suffix: &str, default: &str) -> String {
+    env_opt(suffix).unwrap_or_else(|| default.to_string())
 }
 
 /// 服务端程序旁边的 `data` 文件夹：证书、私钥和数据库默认都放在这里，不放在系统目录里。
@@ -52,12 +58,8 @@ fn default_data_dir() -> PathBuf {
 }
 
 /// 和 [`env_or`] 一样（没设置、或者只有空白就用默认值），但是给路径用的
-fn env_path(key: &str, default: PathBuf) -> PathBuf {
-    std::env::var(key)
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or(default)
+fn env_path(suffix: &str, default: PathBuf) -> PathBuf {
+    env_opt(suffix).map(PathBuf::from).unwrap_or(default)
 }
 
 /// 针对实时画面优化的传输参数（客户端见 `crates/airhand-link/src/net.rs`）。
@@ -114,63 +116,60 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let listen: SocketAddr = env_or("AIRHAND_LISTEN", "0.0.0.0:4433")
+    let listen: SocketAddr = env_or("LISTEN", "0.0.0.0:4433")
         .parse()
-        .context("invalid AIRHAND_LISTEN")?;
+        .context("invalid IREMOTE_LISTEN / AIRHAND_LISTEN")?;
     let data_dir = default_data_dir();
-    let cert_path = env_path("AIRHAND_CERT", data_dir.join("cert.pem"));
-    let key_path = env_path("AIRHAND_KEY", data_dir.join("key.pem"));
-    let db_path = match std::env::var("AIRHAND_DB") {
-        Ok(v) if !v.trim().is_empty() => PathBuf::from(v),
-        _ => cert_path
+    let cert_path = env_path("CERT", data_dir.join("cert.pem"));
+    let key_path = env_path("KEY", data_dir.join("key.pem"));
+    let db_path = match env_opt("DB") {
+        Some(v) => PathBuf::from(v),
+        None => cert_path
             .parent()
             .map(|d| d.join("airhand.db"))
             .unwrap_or_else(|| PathBuf::from("airhand.db")),
     };
-    let names: Vec<String> = env_or("AIRHAND_CERT_NAMES", "airhand,localhost")
+    let names: Vec<String> = env_or("CERT_NAMES", "iremote,airhand,localhost")
         .split(',')
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
-    let max_sessions: usize = env_or("AIRHAND_MAX_SESSIONS", "4")
+    let max_sessions: usize = env_or("MAX_SESSIONS", "4")
         .parse()
         .unwrap_or(4)
         .max(1);
-    let number = |key: &str, default: usize| -> usize {
-        env_or(key, &default.to_string())
+    let number = |suffix: &str, default: usize| -> usize {
+        env_or(suffix, &default.to_string())
             .parse()
             .unwrap_or(default)
             .max(1)
     };
     let max_conns_per_ip = number(
-        "AIRHAND_MAX_CONNS_PER_IP",
+        "MAX_CONNS_PER_IP",
         broker::Config::DEFAULT_MAX_CONNS_PER_IP,
     );
     let new_codes_per_ip = number(
-        "AIRHAND_NEW_CODES_PER_IP",
+        "NEW_CODES_PER_IP",
         broker::Config::DEFAULT_NEW_CODES_PER_IP,
     );
     // 不低于每台被控端的会话数：不然同一个出口 IP 后面的人坐不满一台被控端
     let connects_per_minute = number(
-        "AIRHAND_CONNECTS_PER_MINUTE",
+        "CONNECTS_PER_MINUTE",
         broker::Config::DEFAULT_CONNECTS_PER_MINUTE,
     )
     .max(max_sessions);
-    let file_limit = match std::env::var("AIRHAND_MAX_FILE_SIZE") {
-        Ok(v) if !v.trim().is_empty() => {
-            parse_size(&v).with_context(|| format!("invalid AIRHAND_MAX_FILE_SIZE: {v:?}"))?
+    let file_limit = match env_opt("MAX_FILE_SIZE") {
+        Some(v) => {
+            parse_size(&v).with_context(|| format!("invalid MAX_FILE_SIZE: {v:?}"))?
         }
-        _ => Some(broker::Config::DEFAULT_FILE_LIMIT),
+        None => Some(broker::Config::DEFAULT_FILE_LIMIT),
     };
-    let unattended_password = std::env::var("AIRHAND_UNATTENDED_PASSWORD")
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty());
+    let unattended_password = env_opt("UNATTENDED_PASSWORD").map(|v| v.trim().to_string());
 
     let cert = tls::load_or_generate(&cert_path, &key_path, &names)?;
     info!("Certificate SHA-256 fingerprint: {}", cert.fingerprint);
     info!(
-        "(to enable certificate pinning, set AIRHAND_SERVER_FP to this fingerprint when building the clients and when starting the web console; installed desktop clients can also set it in the console's server panel or as server_fp in config.toml, and Android in Settings)"
+        "(to enable certificate pinning, set AIRHAND_SERVER_FP / IREMOTE_SERVER_FP to this fingerprint when building the clients and when starting the web console; installed desktop clients can also set it in the console's server panel or as server_fp in config.toml)"
     );
 
     // 收发缓冲区调大了的 socket（见 airhand_link::udp；Linux 上还要在宿主机上调大 net.core.rmem_max / wmem_max）
@@ -184,7 +183,7 @@ async fn main() -> Result<()> {
         runtime,
     )
     .with_context(|| format!("can't listen on {listen}"))?;
-    info!("Airhand server started on udp://{listen}, up to {max_sessions} sessions per host");
+    info!("iRemote server started on udp://{listen}, up to {max_sessions} sessions per host");
     match file_limit {
         None => info!("clipboard files: no limit on what the relay carries"),
         Some(0) => info!("clipboard files: not relayed (direct connections only)"),
@@ -195,9 +194,9 @@ async fn main() -> Result<()> {
     }
 
     if unattended_password.is_some() {
-        info!("unattended access & host directory search: enabled (AIRHAND_UNATTENDED_PASSWORD set)");
+        info!("unattended access & host directory search: enabled (UNATTENDED_PASSWORD set)");
     } else {
-        info!("unattended access & host directory search: disabled (set AIRHAND_UNATTENDED_PASSWORD to enable)");
+        info!("unattended access & host directory search: disabled (set IREMOTE_UNATTENDED_PASSWORD or AIRHAND_UNATTENDED_PASSWORD to enable)");
     }
 
     let ldap = airhand_ldap::LdapConfig::from_env().map(|cfg| {
@@ -212,13 +211,17 @@ async fn main() -> Result<()> {
         svc.spawn_sync();
         svc
     });
-    let audit_log = std::env::var("AIRHAND_AUDIT_LOG")
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
+    let audit_log = env_opt("AUDIT_LOG").map(|v| PathBuf::from(v.trim()));
+    let audit_max_bytes = env_opt("AUDIT_MAX_MB")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|mb| mb.clamp(1, 512) << 20)
+        .unwrap_or(broker::Config::DEFAULT_AUDIT_MAX_BYTES);
     if let Some(p) = &audit_log {
-        info!(path = %p.display(), "audit JSONL log enabled");
+        info!(
+            path = %p.display(),
+            max_size = %format_size(audit_max_bytes),
+            "audit JSONL log enabled"
+        );
     }
 
     let broker = broker::Broker::new(broker::Config {
@@ -231,6 +234,7 @@ async fn main() -> Result<()> {
         unattended_password,
         ldap,
         audit_log,
+        audit_max_bytes,
     })?;
     tokio::spawn(broker.clone().janitor());
     {
@@ -272,6 +276,7 @@ async fn main() -> Result<()> {
     endpoint.close(VarInt::from_u32(0), b"server shutdown");
     let _ = tokio::time::timeout(Duration::from_secs(3), endpoint.wait_idle()).await;
     broker.flush_bindings().await;
+    broker.flush_audit().await;
     Ok(())
 }
 

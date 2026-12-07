@@ -122,6 +122,7 @@ async fn open_session(
             code,
             resume: None,
             init,
+            unattended_password: None,
         },
     )
     .await
@@ -178,6 +179,7 @@ async fn e2e_roundtrip() {
             code: wrong,
             resume: None,
             init: Vec::new(),
+            unattended_password: None,
         },
     )
     .await

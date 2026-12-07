@@ -374,6 +374,7 @@ where
         session: setup.session,
         unattended_password: setup.unattended_password,
         tasks: JoinSet::new(),
+        aux_tasks: JoinSet::new(),
     };
 
     let reader = async {
@@ -405,11 +406,14 @@ where
         }
     };
 
-    tokio::select! {
+    let res = tokio::select! {
         r = reader => r,
         () = writer => Ok(()),
         _ = overflow.notified() => Err(anyhow!("the console isn't receiving anymore")),
-    }
+    };
+    // Unblock any spawn_blocking file provider threads waiting on console replies immediately.
+    console.local.cancel_all();
+    res
     // console 在这里释放：中止进行中的 connect，断开所有会话和到中转服务器的连接
 }
 
@@ -505,6 +509,8 @@ struct Console {
     unattended_password: Option<String>,
     /// 进行中的 `connect`；控制台关闭时一起中止
     tasks: JoinSet<()>,
+    /// 搜索、远程文件列举与读取等辅助任务（与 `connect` 隔离，避免互相挤占配额或泄漏句柄）
+    aux_tasks: JoinSet<()>,
 }
 
 /// 控制台对服务的请求的回答
@@ -536,6 +542,10 @@ impl LocalLink {
         if let Some(tx) = self.pending.lock().unwrap().remove(&req) {
             let _ = tx.send(r);
         }
+    }
+
+    fn cancel_all(&self) {
+        self.pending.lock().unwrap().clear();
     }
 }
 
@@ -681,10 +691,11 @@ impl Console {
                         .reply(req.id, Err(Problem::failed("too many pending connections")));
                     return;
                 }
-                if opts
-                    .unattended_password
-                    .as_deref()
-                    .is_none_or(|s| s.trim().is_empty())
+                if self.svc.unattended_enabled()
+                    && opts
+                        .unattended_password
+                        .as_deref()
+                        .is_none_or(|s| s.trim().is_empty())
                     && opts.pairing.as_deref().is_none_or(|s| s.trim().is_empty())
                     && let Some(pw) = &self.unattended_password
                 {
@@ -718,12 +729,17 @@ impl Console {
                 query,
                 unattended_password,
             } => {
-                while self.tasks.try_join_next().is_some() {}
+                while self.aux_tasks.try_join_next().is_some() {}
+                if self.aux_tasks.len() >= 64 {
+                    self.out
+                        .reply(req.id, Err(Problem::failed("too many pending requests")));
+                    return;
+                }
                 let pw = unattended_password
                     .filter(|s| !s.trim().is_empty())
                     .or_else(|| self.unattended_password.clone());
                 let (svc, out) = (self.svc.clone(), self.out.clone());
-                self.tasks.spawn(async move {
+                self.aux_tasks.spawn(async move {
                     let r = svc.search_hosts(&query, pw).await;
                     out.reply(
                         req.id,
@@ -763,12 +779,18 @@ impl Console {
                 path,
                 recursive,
             } => {
+                while self.aux_tasks.try_join_next().is_some() {}
+                if self.aux_tasks.len() >= 128 {
+                    self.out
+                        .reply(req.id, Err(Problem::failed("too many pending file requests")));
+                    return;
+                }
                 let offer = match self.svc.remote_files(sid, clip) {
                     Ok(o) => o,
                     Err(e) => return self.out.reply(req.id, Err(e)),
                 };
                 let out = self.out.clone();
-                self.tasks.spawn(async move {
+                self.aux_tasks.spawn(async move {
                     let (entries, error) = match offer.list(&path, recursive).await {
                         Ok(e) => (e, None),
                         Err(e) => (Vec::new(), Some(e)),
@@ -791,6 +813,13 @@ impl Console {
                 offset,
                 len,
             } => {
+                while self.aux_tasks.try_join_next().is_some() {}
+                if self.aux_tasks.len() >= 128 {
+                    let _ = self
+                        .out
+                        .push(WsMessage::Binary(file_message(r, Err(FileError::Closed))));
+                    return;
+                }
                 let opened = {
                     let mut remote = self.remote.lock().unwrap();
                     match remote.get(&(sid, file)) {
@@ -803,7 +832,7 @@ impl Console {
                     }
                 };
                 let out = self.out.clone();
-                self.tasks.spawn(async move {
+                self.aux_tasks.spawn(async move {
                     let Ok(f) = opened else {
                         let _ =
                             out.push(WsMessage::Binary(file_message(r, Err(FileError::Expired))));
@@ -836,7 +865,13 @@ impl Console {
                 self.remote.lock().unwrap().remove(&(sid, file));
                 Ok(Value::Null)
             }
-            Call::Session(c) => self.svc.command(c).map(|()| Value::Null),
+            Call::Session(c) => {
+                if let Command::Disconnect { sid } = &c {
+                    let sid = *sid;
+                    self.remote.lock().unwrap().retain(|&(s, _), _| s != sid);
+                }
+                self.svc.command(c).map(|()| Value::Null)
+            }
         };
         self.out.reply(req.id, result);
     }

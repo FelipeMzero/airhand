@@ -107,9 +107,9 @@ impl Problem {
         }
     }
 
-    /// 重试也不会好的问题（版本不一致），应该放慢重连
+    /// 重试也不会好的问题（版本不一致、证书指纹不符），应该放慢重连
     pub fn is_fatal(&self) -> bool {
-        matches!(self, Problem::Incompatible { .. })
+        matches!(self, Problem::Incompatible { .. } | Problem::CertMismatch)
     }
 
     /// 对方有意结束的会话，要用户来决定的问题（身份变了、要配对码……），

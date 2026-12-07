@@ -685,7 +685,15 @@ fn open(index: u8, _fps: u8, _max_short: u16, _cursor: bool) -> anyhow::Result<B
                     );
                     Ok(Box::new(g))
                 }
-                Err(_) => Err(dxgi_err),
+                Err(gdi_err) => {
+                    warn!(
+                        screen = index,
+                        dxgi = %dxgi_err,
+                        gdi = %gdi_err,
+                        "both DXGI and GDI screen capture failed"
+                    );
+                    Err(dxgi_err)
+                }
             }
         }
     }

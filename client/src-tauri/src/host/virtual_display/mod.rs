@@ -405,6 +405,14 @@ pub fn recover() {
     }
 }
 
+/// 强制恢复虚拟显示器（用于 `--stop` / `--uninstall`，即使管理员通过 RDP 会话执行升级或卸载也要清理）
+#[cfg(windows)]
+pub fn recover_force() {
+    if device::usable() {
+        manager::recover();
+    }
+}
+
 /// 进程退出：恢复原样（停用虚拟显示器、放回本机的显示器、放开键盘鼠标；macOS 撤掉补屏的虚拟显示器），最多等几秒
 pub fn shutdown() {
     let mut w = HUB.wants.lock().unwrap();

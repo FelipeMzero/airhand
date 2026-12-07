@@ -52,7 +52,14 @@ fn token_auth(code: u32, secret: &[u8; 16]) -> [u8; 8] {
 
 /// 比较凭证、密钥，用时与内容无关（不能靠测量回答的快慢逐字节猜出来）
 pub(super) fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    if a.len() != b.len() {
+        return false;
+    }
+    let diff = a
+        .iter()
+        .zip(b.iter())
+        .fold(0u8, |acc, (x, y)| acc | (std::hint::black_box(*x) ^ std::hint::black_box(*y)));
+    std::hint::black_box(diff) == 0
 }
 
 /// HMAC-SHA256（RFC 2104）。密钥 32 字节，短于 SHA-256 的块长，直接补零

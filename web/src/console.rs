@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use airhand_link::console::{self, MAX_MESSAGE, Setup, WsMessage};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, State};
+use axum::extract::{ConnectInfo, Extension, State};
 use axum::http::header::{HOST, ORIGIN};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -17,20 +17,23 @@ use futures_util::{SinkExt, StreamExt, future};
 use serde_json::json;
 use tracing::{info, warn};
 
+use crate::auth::AuthSession;
 use crate::http::App;
 
 pub async fn upgrade(
     ws: WebSocketUpgrade,
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    session: Option<Extension<AuthSession>>,
     headers: HeaderMap,
 ) -> Response {
     if !same_origin(&headers) {
         warn!(%peer, origin = ?headers.get(ORIGIN), "rejected a WebSocket opened by another website");
         return StatusCode::FORBIDDEN.into_response();
     }
+    let session = session.map(|Extension(s)| s);
     ws.max_message_size(MAX_MESSAGE)
-        .on_upgrade(move |socket| run(socket, app, peer))
+        .on_upgrade(move |socket| run(socket, app, peer, session))
 }
 
 /// 防止别的网站在用户的浏览器里偷偷连上来（浏览器总会带上 Origin）。
@@ -55,11 +58,17 @@ fn same_origin(headers: &HeaderMap) -> bool {
         .any(|h| h.trim().eq_ignore_ascii_case(origin))
 }
 
-async fn run(socket: WebSocket, app: Arc<App>, peer: SocketAddr) {
-    info!(%peer, "console opened");
+async fn run(socket: WebSocket, app: Arc<App>, peer: SocketAddr, session: Option<AuthSession>) {
+    info!(%peer, user = session.as_ref().map(|s| s.username.as_str()).unwrap_or("-"), "console opened");
     let socket = socket
         .with(|m| future::ready(Ok::<_, axum::Error>(to_axum(m))))
         .map(|m| m.map(from_axum));
+    let display_name = match &session {
+        Some(s) if s.via_ldap && !s.display_name.is_empty() => {
+            format!("{} ({})", s.display_name, app.link.name)
+        }
+        _ => app.link.name.clone(),
+    };
     let setup = Setup {
         link: app.link.clone(),
         identity: app.identity.clone(),
@@ -69,7 +78,8 @@ async fn run(socket: WebSocket, app: Arc<App>, peer: SocketAddr) {
             "server": app.link.server,
             "pinned": app.link.pinned(),
             // 被控端看到的控制端名称
-            "hostname": app.link.name,
+            "hostname": display_name,
+            "authUser": session.as_ref().map(|s| &s.display_name),
         }),
         report: None,
         clipboard: None,

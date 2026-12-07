@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use tracing::{error, info, warn};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_CALL_NOT_IMPLEMENTED, HANDLE, NO_ERROR, WAIT_OBJECT_0,
+    CloseHandle, ERROR_CALL_NOT_IMPLEMENTED, HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, NO_ERROR,
+    SetHandleInformation, WAIT_OBJECT_0,
 };
 use windows::Win32::Security::{
     DuplicateTokenEx, SECURITY_ATTRIBUTES, SecurityImpersonation, SetTokenInformation,
@@ -301,10 +302,42 @@ fn supervise(stop: &Owned, session_changed: &Owned) {
             break;
         }
     }
-    for (sid, mut slot) in slots {
-        if let Some(a) = slot.agent.take() {
+    // Signal all active agents to stop in parallel so multi-session RDS servers
+    // shut down within ~5s instead of 7s * N sessions (avoiding SCM / installer timeouts).
+    let mut running: Vec<(u32, Agent)> = slots
+        .into_iter()
+        .filter_map(|(sid, mut slot)| slot.agent.take().map(|a| (sid, a)))
+        .collect();
+    if !running.is_empty() {
+        report(SERVICE_STOP_PENDING, Duration::from_secs(10));
+        for (sid, a) in &running {
             info!(session = sid, "stopping the host");
-            a.stop();
+            unsafe {
+                let _ = SetEvent(a.stop.0);
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !running.is_empty() && Instant::now() < deadline {
+            report(SERVICE_STOP_PENDING, Duration::from_secs(10));
+            running.retain(|(_, a)| unsafe { WaitForSingleObject(a.process.0, 0) } != WAIT_OBJECT_0);
+            if running.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        for (sid, a) in &running {
+            warn!(session = sid, "the host didn't exit in time, terminating it");
+            unsafe {
+                let _ = TerminateProcess(a.process.0, 1);
+            }
+        }
+        let term_deadline = Instant::now() + Duration::from_secs(2);
+        while !running.is_empty() && Instant::now() < term_deadline {
+            report(SERVICE_STOP_PENDING, Duration::from_secs(5));
+            running.retain(|(_, a)| unsafe { WaitForSingleObject(a.process.0, 0) } != WAIT_OBJECT_0);
+            if !running.is_empty() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
         }
     }
 }
@@ -371,7 +404,7 @@ fn spawn_agent(session: u32) -> Result<Agent> {
             ..Default::default()
         };
         let mut pi = PROCESS_INFORMATION::default();
-        CreateProcessAsUserW(
+        let created = CreateProcessAsUserW(
             Some(primary.0),
             &HSTRING::from(exe.as_os_str()),
             Some(PWSTR(cmd.as_mut_ptr())),
@@ -383,8 +416,10 @@ fn spawn_agent(session: u32) -> Result<Agent> {
             &HSTRING::from(dir.as_os_str()),
             &si,
             &mut pi,
-        )
-        .context("CreateProcessAsUser")?;
+        );
+        // Clear HANDLE_FLAG_INHERIT immediately so subsequent agents never inherit earlier agents' stop events.
+        let _ = SetHandleInformation(stop.0, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
+        created.context("CreateProcessAsUser")?;
         let _ = CloseHandle(pi.hThread);
         Ok(Agent {
             process: Owned(pi.hProcess),
