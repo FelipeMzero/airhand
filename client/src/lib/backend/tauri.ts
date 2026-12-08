@@ -170,6 +170,10 @@ class DesktopConsole extends ConsoleLink implements Backend {
     return invoke<ExternalEngineState>("external_manage_peer", { request });
   }
 
+  externalRegenerateId() {
+    return invoke<ExternalEngineState>("external_regenerate_id");
+  }
+
   diagnoseNetwork() {
     return invoke<NetworkDiagnostics>("diagnose_network");
   }

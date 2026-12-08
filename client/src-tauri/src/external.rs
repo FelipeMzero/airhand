@@ -52,6 +52,7 @@ pub struct ExternalEngineState {
     pub relay_server: String,
     pub relay_key: String,
     pub saved_peers: Vec<ExternalPeerView>,
+    pub last_error: Option<String>,
 }
 
 /// Requisição de conexão externa usando o mesmo método de conexão do iRemote.
@@ -357,15 +358,107 @@ fn hidden_cmd(exe: &Path) -> Command {
     cmd
 }
 
-/// Executa um comando do motor RustDesk e retorna `(sucesso, stdout, stderr)`.
+/// Executa um comando do motor RustDesk com timeout de segurança e retorna `(sucesso, stdout, stderr)`.
 fn run_engine_cli(engine: &Path, args: &[&str]) -> Result<(bool, String, String), String> {
-    let out = hidden_cmd(engine)
+    run_engine_cli_timeout(engine, args, Duration::from_secs(10))
+}
+
+fn run_engine_cli_timeout(
+    engine: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<(bool, String, String), String> {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    let mut child = hidden_cmd(engine)
         .args(args)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("Falha ao executar motor externo ({}): {e}", engine.display()))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    Ok((out.status.success(), stdout, stderr))
+
+    let mut out_pipe = child.stdout.take();
+    let mut err_pipe = child.stderr.take();
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = out_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = err_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "Tempo esgotado ({}s) aguardando resposta do motor externo ({:?}).",
+                        timeout.as_secs(),
+                        args
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("Falha ao aguardar motor externo: {e}"));
+            }
+        }
+    };
+
+    let stdout_bytes = out_handle.join().unwrap_or_default();
+    let stderr_bytes = err_handle.join().unwrap_or_default();
+    let stdout = String::from_utf8_lossy(&stdout_bytes).trim().to_string();
+    let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
+    Ok((status.success(), stdout, stderr))
+}
+
+/// Verifica se o ID externo possui exatamente 9 dígitos numéricos válidos (sem zero à esquerda).
+pub(crate) fn is_nine_digit_id(id: &str) -> bool {
+    let trimmed = id.trim();
+    trimmed.len() == 9
+        && !trimmed.starts_with('0')
+        && trimmed.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Gera um novo ID externo aleatório de exatamente 9 dígitos (`100000000`..=`999999999`).
+pub(crate) fn random_nine_digit_id(avoid: Option<&str>) -> String {
+    for _ in 0..16 {
+        let n = 100_000_000u32 + (rand::random::<u32>() % 900_000_000u32);
+        let candidate = format!("{n:09}");
+        if avoid != Some(candidate.as_str()) {
+            return candidate;
+        }
+    }
+    format!("{:09}", 100_000_000u32 + (rand::random::<u32>() % 900_000_000u32))
+}
+
+/// Extrai o ID numérico da saída do `--get-id` (priorizando exatamente 9 dígitos).
+pub(crate) fn extract_device_id(stdout: &str) -> Option<String> {
+    let lines: Vec<&str> = stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if let Some(exact) = lines.iter().find(|l| is_nine_digit_id(l)) {
+        return Some((*exact).to_string());
+    }
+    lines
+        .into_iter()
+        .find(|line| line.len() >= 6 && line.chars().all(|c| c.is_ascii_digit()))
+        .map(str::to_string)
 }
 
 /// Consulta o estado do serviço Windows `RustDesk` (`(instalado, rodando)`).
@@ -423,23 +516,138 @@ fn run_elevated_windows(exe: &Path, args: &[&str]) -> Result<(), String> {
     }
 }
 
-/// Lê o ID externo (9+ dígitos) do motor RustDesk via `RustDesk.exe --get-id`.
-fn query_device_id(engine: &Path) -> Option<String> {
-    let (ok, stdout, _) = run_engine_cli(engine, &["--get-id"]).ok()?;
-    if !ok {
-        return None;
+/// Lê o ID externo do motor RustDesk via `RustDesk.exe --get-id`.
+fn query_device_id(engine: &Path) -> Result<Option<String>, String> {
+    let (ok, stdout, stderr) = run_engine_cli(engine, &["--get-id"])?;
+    if let Some(id) = extract_device_id(&stdout) {
+        return Ok(Some(id));
     }
-    // Extrai a primeira linha com dígitos válidos (normalmente 9 ou 10 dígitos).
-    stdout
-        .lines()
-        .map(str::trim)
-        .find(|line| line.len() >= 6 && line.chars().all(|c| c.is_ascii_digit()))
-        .map(str::to_string)
+    if !ok {
+        let msg = if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            "O motor externo não retornou um ID de 9 dígitos.".into()
+        };
+        return Err(msg);
+    }
+    Ok(None)
 }
 
-fn build_state(store: &ExternalStore) -> ExternalEngineState {
+/// Tenta aplicar um novo ID de 9 dígitos no motor embarcado via `--set-id`, tratando colisão e UAC.
+fn apply_new_nine_digit_id(
+    engine: &Path,
+    avoid: Option<&str>,
+    allow_uac: bool,
+) -> Result<String, String> {
+    let mut last_err = String::from("Não foi possível gerar um novo ID de 9 dígitos.");
+    for attempt in 0..5 {
+        let candidate = random_nine_digit_id(avoid);
+        match run_engine_cli(engine, &["--set-id", &candidate]) {
+            Ok((ok, stdout, stderr)) => {
+                let combined = format!("{stdout} {stderr}");
+                let lower = combined.to_ascii_lowercase();
+                if lower.contains("already used") {
+                    warn!(attempt, id = %candidate, "external 9-digit ID already in use, retrying");
+                    last_err = "ID sorteado já estava em uso; tentando outro…".into();
+                    continue;
+                }
+                let needs_admin = lower.contains("administrative privileges")
+                    || lower.contains("access is denied")
+                    || lower.contains("installation and administrative");
+                if ok && !needs_admin && !lower.contains("invalid") {
+                    std::thread::sleep(Duration::from_millis(350));
+                    if let Ok(Some(actual)) = query_device_id(engine)
+                        && is_nine_digit_id(&actual)
+                    {
+                        return Ok(actual);
+                    }
+                    return Ok(candidate);
+                }
+                if allow_uac {
+                    #[cfg(windows)]
+                    {
+                        if let Err(e) = run_elevated_windows(engine, &["--set-id", &candidate]) {
+                            last_err = e;
+                            // Se usuário cancelou UAC, não insistir 5 vezes no prompt!
+                            return Err(last_err);
+                        }
+                        std::thread::sleep(Duration::from_millis(450));
+                        if let Ok(Some(actual)) = query_device_id(engine)
+                            && is_nine_digit_id(&actual)
+                        {
+                            return Ok(actual);
+                        }
+                        return Ok(candidate);
+                    }
+                }
+                last_err = if !stderr.is_empty() {
+                    stderr
+                } else if !stdout.is_empty() {
+                    stdout
+                } else {
+                    "Permissão de administrador necessária para alterar o ID externo.".into()
+                };
+                if !lower.contains("already used") {
+                    break;
+                }
+            }
+            Err(e) => {
+                last_err = e;
+                break;
+            }
+        }
+    }
+    Err(last_err)
+}
+
+/// Garante que o motor externo possua sempre um ID válido de exatamente 9 dígitos.
+/// Se estiver ausente, com erro ou com tamanho diferente de 9 dígitos, tenta inicializar o serviço
+/// e gerar automaticamente um ID de 9 dígitos.
+fn ensure_nine_digit_id(engine: &Path) -> (Option<String>, Option<String>) {
+    let first = query_device_id(engine);
+    if let Ok(Some(ref id)) = first
+        && is_nine_digit_id(id)
+    {
+        return (Some(id.clone()), None);
+    }
+
+    // Se o serviço está instalado mas parado, tenta subir silenciosamente antes de gerar/ler o ID.
+    let (installed, running) = query_windows_service();
+    if installed && !running {
+        #[cfg(windows)]
+        {
+            let _ = run_engine_cli(Path::new("sc"), &["start", "RustDesk"]);
+            std::thread::sleep(Duration::from_millis(700));
+            if let Ok(Some(id)) = query_device_id(engine)
+                && is_nine_digit_id(&id)
+            {
+                return (Some(id), None);
+            }
+        }
+    }
+
+    // Se ainda não há um ID de 9 dígitos válido, tenta gerar e aplicar um novo ID de 9 dígitos automaticamente.
+    let existing_non_9 = first.as_ref().ok().and_then(|o| o.clone());
+    match apply_new_nine_digit_id(engine, existing_non_9.as_deref(), false) {
+        Ok(id) => (Some(id), None),
+        Err(err) => {
+            let reason = match first {
+                Err(q_err) => format!("{q_err} ({err})"),
+                _ => err,
+            };
+            (existing_non_9, Some(reason))
+        }
+    }
+}
+
+fn build_state_with(
+    store: &ExternalStore,
+    device_id: Option<String>,
+    last_error: Option<String>,
+) -> ExternalEngineState {
     let engine = find_engine_exe();
-    let device_id = engine.as_deref().and_then(query_device_id);
     let (service_installed, service_running) = query_windows_service();
     let saved_peers = store
         .peers
@@ -463,7 +671,60 @@ fn build_state(store: &ExternalStore) -> ExternalEngineState {
         relay_server: store.relay_server.clone(),
         relay_key: store.relay_key.clone(),
         saved_peers,
+        last_error,
     }
+}
+
+fn build_state(store: &ExternalStore) -> ExternalEngineState {
+    let engine = find_engine_exe();
+    let (device_id, last_error) = match engine.as_deref() {
+        Some(e) => ensure_nine_digit_id(e),
+        None => (None, None),
+    };
+    build_state_with(store, device_id, last_error)
+}
+
+/// Força a geração e aplicação de um **novo ID externo de 9 dígitos** (útil em caso de erro,
+/// colisão ou quando o usuário desejar trocar o código desta máquina).
+pub fn regenerate_device_id() -> Result<ExternalEngineState, String> {
+    let Some(engine) = find_engine_exe() else {
+        return Err(
+            "Motor externo P2P não encontrado nesta instalação. Atualize ou reinstale o iRemote."
+                .into(),
+        );
+    };
+
+    // Garante que o serviço Windows esteja instalado e em execução antes de aplicar o novo ID.
+    let (installed, running) = query_windows_service();
+    if !installed {
+        #[cfg(windows)]
+        {
+            let ok = run_engine_cli(&engine, &["--install-service"])
+                .map(|(s, _, _)| s)
+                .unwrap_or(false);
+            if !ok {
+                run_elevated_windows(&engine, &["--install-service"])?;
+            }
+            std::thread::sleep(Duration::from_millis(900));
+        }
+    } else if !running {
+        #[cfg(windows)]
+        {
+            let ok = run_engine_cli(Path::new("sc"), &["start", "RustDesk"])
+                .map(|(s, _, _)| s)
+                .unwrap_or(false);
+            if !ok {
+                let _ = run_elevated_windows(Path::new("sc.exe"), &["start", "RustDesk"]);
+            }
+            std::thread::sleep(Duration::from_millis(700));
+        }
+    }
+
+    let prev = query_device_id(&engine).ok().flatten();
+    let new_id = apply_new_nine_digit_id(&engine, prev.as_deref(), true)?;
+    info!(new_id = %new_id, "generated new 9-digit external access ID");
+    let store = load_store();
+    Ok(build_state_with(&store, Some(new_id), None))
 }
 
 /// Retorna o estado atual do motor externo (ID, serviço, senha cadastrada, peers salvos).
@@ -1127,5 +1388,31 @@ pub async fn diagnose(lan_direct_port: Option<u16>) -> NetworkDiagnostics {
         lan_direct_port,
         lan_peers_found: lan_peers.len(),
         local_ips,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nine_digit_id_validation_and_generation() {
+        assert!(is_nine_digit_id("121415100"));
+        assert!(is_nine_digit_id("999999999"));
+        assert!(!is_nine_digit_id("012345678"));
+        assert!(!is_nine_digit_id("12345678"));
+        assert!(!is_nine_digit_id("1234567890"));
+        assert!(!is_nine_digit_id("12345a789"));
+
+        let prev = "121415100";
+        for _ in 0..20 {
+            let id = random_nine_digit_id(Some(prev));
+            assert!(is_nine_digit_id(&id), "generated invalid 9-digit id: {id}");
+            assert_ne!(id, prev);
+        }
+
+        assert_eq!(extract_device_id("info\n121415100\n"), Some("121415100".into()));
+        assert_eq!(extract_device_id("1234567890\n987654321\n"), Some("987654321".into()));
+        assert_eq!(extract_device_id("no digits here"), None);
     }
 }

@@ -751,7 +751,7 @@ function ExternalHostGroups({ includeDefaultConnect }: { includeDefaultConnect: 
   return (
     <>
       <Group title={t("extEngine.serviceGroupTitle")}>
-        <Row title={t("extEngine.idLabel")} desc={t("extEngine.idSettingsHint")}>
+        <Row title={t("extEngine.idLabel")} desc={engine?.lastError || t("extEngine.idSettingsHint")}>
           {engine?.deviceId ? (
             <>
               <span className="row-value mono">{fmtExternalId(engine.deviceId)}</span>
@@ -759,6 +759,35 @@ function ExternalHostGroups({ includeDefaultConnect }: { includeDefaultConnect: 
             </>
           ) : (
             <span className="status-pill muted">{t("extEngine.statusWaitingId")}</span>
+          )}
+          {api.externalRegenerateId && engine?.available && (
+            <button
+              type="button"
+              className="ghost-btn small"
+              disabled={svcBusy}
+              onClick={async () => {
+                setSvcBusy(true);
+                setError(null);
+                setSavedMsg(null);
+                try {
+                  const next = await api.externalRegenerateId?.();
+                  if (next) {
+                    store.setExternalEngine(next);
+                    if (next.deviceId) {
+                      setSavedMsg(t("extEngine.idRegenerated", { id: fmtExternalId(next.deviceId) }));
+                      window.setTimeout(() => setSavedMsg(null), 4000);
+                    }
+                  }
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : String(e));
+                } finally {
+                  setSvcBusy(false);
+                }
+              }}
+            >
+              <IconRefresh size={13} className={svcBusy ? "spin" : undefined} />
+              <span>{t("extEngine.regenerateIdShort")}</span>
+            </button>
           )}
         </Row>
         <Row

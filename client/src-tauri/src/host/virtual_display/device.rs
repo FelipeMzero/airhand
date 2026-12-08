@@ -448,7 +448,7 @@ pub fn install(inf: &Path) -> Result<Installed> {
         }
     }
     let mut reboot = BOOL::default();
-    let r = unsafe {
+    let mut r = unsafe {
         UpdateDriverForPlugAndPlayDevicesW(
             None,
             &HSTRING::from(HARDWARE_ID),
@@ -457,6 +457,21 @@ pub fn install(inf: &Path) -> Result<Installed> {
             Some(&mut reboot),
         )
     };
+    if let Err(ref e) = r
+        && e.code() != ERROR_NO_MORE_ITEMS.to_hresult()
+        && !declined(e)
+    {
+        info!("retrying virtual display driver install with INSTALLFLAG_FORCE ({e})");
+        r = unsafe {
+            UpdateDriverForPlugAndPlayDevicesW(
+                None,
+                &HSTRING::from(HARDWARE_ID),
+                &HSTRING::from(inf),
+                INSTALLFLAG_FORCE,
+                Some(&mut reboot),
+            )
+        };
+    }
     match r {
         Ok(()) => {}
         // 驱动库里已经有同版或更新的驱动，设备用的就是它
@@ -472,7 +487,9 @@ pub fn install(inf: &Path) -> Result<Installed> {
             return Err(e).context("installing the virtual display driver");
         }
     }
-    set_enabled(false)?;
+    if let Err(e) = set_enabled(false) {
+        warn!("installed virtual display driver, but could not disable immediately: {e:#}");
+    }
     let (record, _) = RegKey::predef(HKEY_LOCAL_MACHINE)
         .create_subkey(RECORD)
         .context("recording the virtual display")?;

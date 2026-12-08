@@ -59,12 +59,23 @@ Var AirhandInstallArgs
 ; ───────────────────────────── Textos em Português (Brasil) — 1046 ─────────────────────────────
 
 LangString AirhandWelcomeTitle 1046 "Bem-vindo ao instalador do iRemote"
-LangString AirhandWelcomeText 1046 "Este assistente instalará ou atualizará o iRemote (Interno AD/LAN + Externo P2P) no seu computador.$\r$\n$\r$\nConfiguração padrão desta instalação:$\r$\n• Servidor interno: ${AIRHAND_DEFAULT_SERVER}$\r$\n• Acesso externo P2P: Integrado no mesmo aplicativo$\r$\n• Idioma da interface: Português (Brasil)$\r$\n• Inicialização automática com o Windows: Ativada$\r$\n$\r$\nSe o iRemote já estiver instalado, ele será atualizado mantendo suas configurações atuais.$\r$\n$\r$\nClique em Próximo para continuar."
+LangString AirhandWelcomeText 1046 "Este assistente instalará ou atualizará automaticamente o iRemote (Interno AD/LAN + Externo P2P) e todos os seus componentes integrados neste computador.$\r$\n$\r$\nNa próxima tela você verá os Termos de Instalação detalhando tudo o que será instalado e configurado automaticamente, sem perguntas extras durante o processo.$\r$\n$\r$\nSe o iRemote já estiver instalado, ele será atualizado mantendo suas configurações atuais.$\r$\n$\r$\nClique em Próximo para ler os termos e continuar."
 !define MUI_WELCOMEPAGE_TITLE "$(AirhandWelcomeTitle)"
 !define MUI_WELCOMEPAGE_TEXT "$(AirhandWelcomeText)"
 
+LangString AirhandLicenseTitle 1046 "Termos de Instalação — O que será instalado"
+LangString AirhandLicenseSub 1046 "Confira tudo o que será instalado e configurado automaticamente neste computador."
+LangString AirhandLicenseTop 1046 "Leia o resumo abaixo com todos os serviços, drivers e configurações que serão aplicados automaticamente:"
+LangString AirhandLicenseBottom 1046 "Ao clicar em Concordo, você aceita estes termos e autoriza a instalação automática completa do iRemote."
+LangString AirhandLicenseBtn 1046 "&Concordo"
+!define MUI_PAGE_HEADER_TEXT "$(AirhandLicenseTitle)"
+!define MUI_PAGE_HEADER_SUBTEXT "$(AirhandLicenseSub)"
+!define MUI_LICENSEPAGE_TEXT_TOP "$(AirhandLicenseTop)"
+!define MUI_LICENSEPAGE_TEXT_BOTTOM "$(AirhandLicenseBottom)"
+!define MUI_LICENSEPAGE_BUTTON "$(AirhandLicenseBtn)"
+
 LangString AirhandFinishTitle 1046 "Instalação do iRemote concluída"
-LangString AirhandFinishText 1046 "O iRemote foi instalado e configurado no seu computador.$\r$\n$\r$\n• Servidor configurado: ${AIRHAND_DEFAULT_SERVER}$\r$\n• O iRemote fica disponível no ícone da bandeja do sistema (perto do relógio).$\r$\n$\r$\nClique em Concluir para fechar o instalador."
+LangString AirhandFinishText 1046 "O iRemote foi instalado e configurado completamente no seu computador.$\r$\n$\r$\n• Servidor interno: ${AIRHAND_DEFAULT_SERVER}$\r$\n• Acesso externo P2P (ID de 9 dígitos): Integrado e pronto para uso$\r$\n• O iRemote fica disponível no ícone da bandeja do sistema (perto do relógio).$\r$\n$\r$\nClique em Concluir para fechar o instalador."
 !define MUI_FINISHPAGE_TITLE "$(AirhandFinishTitle)"
 !define MUI_FINISHPAGE_TEXT "$(AirhandFinishText)"
 
@@ -114,6 +125,8 @@ LangString AirhandDetailUsbipFailed 1046 "Falha ao instalar o driver usbip-win2 
 LangString AirhandDetailFirewall 1046 "Configurando regras do Firewall do Windows para o iRemote…"
 LangString AirhandDetailInstallUser 1046 "Configurando o iRemote para o usuário atual…"
 LangString AirhandDetailInstallService 1046 "Instalando e iniciando o serviço do iRemote no Windows…"
+LangString AirhandDetailExternalService 1046 "Configurando serviço integrado de acesso externo P2P (ID de 9 dígitos)…"
+LangString AirhandDetailVddSkipped 1046 "Driver de monitor virtual não aplicado nesta máquina (código $0); recursos principais continuam normais."
 LangString AirhandDetailRemoving 1046 "Removendo serviço e registros do iRemote…"
 LangString AirhandDetailRemovingVdd 1046 "Removendo driver de monitor virtual…"
 
@@ -179,23 +192,28 @@ Function AirhandBindInstall
   Pop $0
 FunctionEnd
 
-; Escolha interativa do modo de instalação
+; Escolha automática do modo de instalação (sem perguntar ao usuário):
+; instala/atualiza sempre para Todos os Usuários (serviço do Windows), a menos que /CurrentUser seja passado explicitamente.
 Function AirhandChooseMode
   Call AirhandBindInstall
-  ${If} $AirhandExisting == "AllUsers"
-    ${If} $AirhandAdmin != 1
-      MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(AirhandUpgradeNeedsAdmin)" IDOK airhand_upgrade_elevate
-      Quit
-      airhand_upgrade_elevate:
-      Call AirhandRelaunchElevated
-    ${EndIf}
-  ${ElseIf} $AirhandExisting == ""
-  ${AndIf} $AirhandAdmin != 1
-    MessageBox MB_YESNOCANCEL|MB_ICONQUESTION "$(AirhandAskAllUsers)" IDYES airhand_all_users IDNO airhand_just_me
-    Quit
-    airhand_all_users:
+  Push $0
+  ClearErrors
+  ${GetOptions} $CMDLINE "/CurrentUser" $0
+  ${IfNot} ${Errors}
+    Call MultiUser.InstallMode.CurrentUser
+    Pop $0
+    Return
+  ${EndIf}
+  Pop $0
+  ${If} $AirhandExisting == "CurrentUser"
+    ; Mantém instalação existente somente do usuário ao atualizar
+    Return
+  ${EndIf}
+  ${If} $AirhandAdmin != 1
+    ; Eleva diretamente via UAC sem pop-ups extras perguntando modo
     Call AirhandRelaunchElevated
-    airhand_just_me:
+  ${Else}
+    Call MultiUser.InstallMode.AllUsers
   ${EndIf}
 FunctionEnd
 
@@ -210,25 +228,9 @@ Function AirhandRelaunchElevated
   Quit
 FunctionEnd
 
-; Oculta a página de modo quando já existe instalação ou o modo foi passado por parâmetro
+; Oculta a página de seleção de modo (instalação automática completa conforme Termos de Instalação)
 Function AirhandModePagePre
-  ${If} $AirhandExisting != ""
-    Abort
-  ${EndIf}
-  Push $0
-  ClearErrors
-  ${GetOptions} $CMDLINE "/AllUsers" $0
-  ${IfNot} ${Errors}
-    Pop $0
-    Abort
-  ${EndIf}
-  ClearErrors
-  ${GetOptions} $CMDLINE "/CurrentUser" $0
-  ${IfNot} ${Errors}
-    Pop $0
-    Abort
-  ${EndIf}
-  Pop $0
+  Abort
 FunctionEnd
 
 ; Define RESULT = 1 se $INSTDIR estiver dentro de DIR (case-insensitive)
@@ -452,71 +454,36 @@ FunctionEnd
     DeleteRegValue SHCTX "${AIRHAND_STARTUPKEY}" "Airhand"
   ${EndIf}
 
-  ; Driver de monitor virtual (somente no modo AllUsers, onde o host roda como SYSTEM)
+  ; Driver de monitor virtual (MttVDD) — instalado automaticamente no modo AllUsers (sem perguntas extras),
+  ; salvo se /NOVDD for passado explicitamente. Falhas não bloqueiam a instalação.
   ${If} $MultiUser.InstallMode == "AllUsers"
-    ReadRegStr $0 HKLM "${AIRHAND_VDDKEY}" "Instance"
-    ${If} $0 != ""
-      DetailPrint "$(AirhandDetailUpdatingVdd)"
-      ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --install-vdd' $0
-    ${Else}
-      StrCpy $2 0
-      ClearErrors
-      ${GetOptions} $CMDLINE "/NOVDD" $1
-      ${If} ${Errors}
-        ClearErrors
-        ${GetOptions} $CMDLINE "/VDD" $1
-        ${IfNot} ${Errors}
-          StrCpy $2 1
-          WriteRegDWORD HKLM "${AIRHAND_VDDKEY}" "Asked" 1
-        ${Else}
-          ReadRegDWORD $1 HKLM "${AIRHAND_VDDKEY}" "Asked"
-          ${If} $1 <> 1
-          ${AndIfNot} ${Silent}
-          ${AndIf} $PassiveMode <> 1
-            WriteRegDWORD HKLM "${AIRHAND_VDDKEY}" "Asked" 1
-            MessageBox MB_YESNO|MB_ICONQUESTION "$(AirhandAskVdd)" IDNO airhand_vdd_skip
-            StrCpy $2 1
-            airhand_vdd_skip:
-          ${EndIf}
-        ${EndIf}
-      ${EndIf}
-      ${If} $2 == 1
+    ClearErrors
+    ${GetOptions} $CMDLINE "/NOVDD" $1
+    ${If} ${Errors}
+      ReadRegStr $0 HKLM "${AIRHAND_VDDKEY}" "Instance"
+      ${If} $0 != ""
+        DetailPrint "$(AirhandDetailUpdatingVdd)"
+      ${Else}
         DetailPrint "$(AirhandDetailInstallingVdd)"
-        ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --install-vdd' $0
-        ; 2: usuário recusou no prompt do Windows
-        ${If} $0 == 1
-          MessageBox MB_ICONEXCLAMATION "$(AirhandVddFailed)" /SD IDOK
-        ${ElseIf} $0 == 3
-          MessageBox MB_ICONINFORMATION "$(AirhandVddForeign)" /SD IDOK
-        ${EndIf}
+      ${EndIf}
+      WriteRegDWORD HKLM "${AIRHAND_VDDKEY}" "Asked" 1
+      nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --install-vdd'
+      Pop $0
+      ${If} $0 != 0
+        DetailPrint "$(AirhandDetailVddSkipped)"
       ${EndIf}
     ${EndIf}
   ${EndIf}
 
-  ; Driver de controles e microfone (usbip-win2), instalado antes de subir serviço/bandeja
+  ; Driver de controles e microfone (usbip-win2) — instalado automaticamente de forma silenciosa (sem perguntas extras),
+  ; salvo se /NOUSBIP for passado explicitamente.
   !ifdef AIRHAND_USBIP_VERSION
     Call AirhandUsbipMissing
     ${If} $0 == 1
-      StrCpy $1 0
       ClearErrors
       ${GetOptions} $CMDLINE "/NOUSBIP" $2
       ${If} ${Errors}
-        ClearErrors
-        ${GetOptions} $CMDLINE "/USBIP" $2
-        ${IfNot} ${Errors}
-          StrCpy $1 1
-        ${ElseIfNot} ${Silent}
-        ${AndIf} $PassiveMode <> 1
-          StrCpy $2 "$(AirhandAskUsbip)"
-          ${If} $AirhandAdmin != 1
-            StrCpy $2 "$2$\r$\n$\r$\n$(AirhandUsbipNeedsAdmin)"
-          ${EndIf}
-          MessageBox MB_YESNO|MB_ICONQUESTION "$2" IDNO airhand_usbip_asked
-          StrCpy $1 1
-          airhand_usbip_asked:
-        ${EndIf}
-      ${EndIf}
-      ${If} $1 == 1
+      ${AndIf} $AirhandAdmin == 1
         DetailPrint "$(AirhandDetailInstallingUsbip)"
         InitPluginsDir
         File "/oname=$PLUGINSDIR\usbip-win2-setup.exe" "${AIRHAND_USBIP_SETUP}"
@@ -528,12 +495,8 @@ FunctionEnd
         Delete "$PLUGINSDIR\usbip-win2-setup.exe"
         ${If} $0 == 0
           DetailPrint "$(AirhandDetailUsbipDone)"
-        ${ElseIf} $0 == 2
-        ${OrIf} $0 == 5
-          DetailPrint "$(AirhandDetailUsbipCancelled)"
         ${Else}
           DetailPrint "$(AirhandDetailUsbipFailed)"
-          MessageBox MB_ICONEXCLAMATION "$(AirhandUsbipFailed)" /SD IDOK
         ${EndIf}
       ${EndIf}
     ${EndIf}
@@ -562,12 +525,21 @@ FunctionEnd
     ${EndIf}
   ${EndIf}
 
-  ; Se o serviço externo P2P já estava instalado antes da atualização, inicia novamente sem criar outro programa
+  ; Instala e inicia automaticamente o serviço P2P embarcado no modo AllUsers para garantir geração
+  ; imediata do ID de 9 dígitos no modo Externo (sem criar um segundo programa instalado).
   ${If} ${FileExists} "$INSTDIR\engine\RustDesk.exe"
-    nsExec::ExecToLog '"$SYSDIR\sc.exe" query RustDesk'
-    Pop $0
-    ${If} $0 == 0
+    ${If} $MultiUser.InstallMode == "AllUsers"
+      DetailPrint "$(AirhandDetailExternalService)"
+      nsExec::ExecToLog '"$SYSDIR\sc.exe" query RustDesk'
+      Pop $0
+      ${If} $0 != 0
+        nsExec::ExecToLog '"$INSTDIR\engine\RustDesk.exe" --install-service'
+        Pop $0
+      ${EndIf}
       nsExec::ExecToLog '"$SYSDIR\sc.exe" start RustDesk'
+      Pop $0
+      Sleep 800
+      nsExec::ExecToLog '"$INSTDIR\engine\RustDesk.exe" --get-id'
       Pop $0
     ${EndIf}
   ${EndIf}

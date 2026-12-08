@@ -28,6 +28,7 @@
         "installMode": "both",
         "languages": ["PortugueseBR"],
         "displayLanguageSelector": false,
+        "license": "./windows/TERMOS_DE_INSTALACAO.txt",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
         "compression": "lzma",

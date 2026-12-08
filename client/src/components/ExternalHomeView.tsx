@@ -48,7 +48,7 @@ export function ExternalHomeView() {
   };
 
   useEffect(() => {
-    if (!engine && api.externalEngineStatus) {
+    if (api.externalEngineStatus) {
       void refresh();
     }
   }, []);
@@ -111,11 +111,15 @@ function ExternalThisDevice({
   const update = useStore((s) => s.update);
   const [copied, setCopied] = useState(false);
   const [svcBusy, setSvcBusy] = useState(false);
+  const [regenBusy, setRegenBusy] = useState(false);
   const [svcError, setSvcError] = useState<string | null>(null);
+  const [regenOk, setRegenOk] = useState<string | null>(null);
 
   const name = app?.hostname || t("common.thisComputer");
-  const id = engine?.deviceId ?? null;
-  const online = !!engine?.available && !!id;
+  const rawId = engine?.deviceId ?? null;
+  const id = rawId && /^\d{9}$/.test(rawId) ? rawId : rawId;
+  const isNineDigits = !!rawId && /^\d{9}$/.test(rawId);
+  const online = !!engine?.available && isNineDigits;
   const tone = !engine ? "muted" : online ? "good" : engine.available ? "warn" : "bad";
   const statusLabel = !engine
     ? t("host.status.starting")
@@ -136,6 +140,25 @@ function ExternalThisDevice({
       },
       () => {},
     );
+  };
+
+  const regenerateId = async () => {
+    if (!api.externalRegenerateId) return;
+    setRegenBusy(true);
+    setSvcError(null);
+    setRegenOk(null);
+    try {
+      const next = await api.externalRegenerateId();
+      store.setExternalEngine(next);
+      if (next.deviceId) {
+        setRegenOk(t("extEngine.idRegenerated", { id: fmtExternalId(next.deviceId) }));
+        window.setTimeout(() => setRegenOk(null), 4000);
+      }
+    } catch (e) {
+      setSvcError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRegenBusy(false);
+    }
   };
 
   const runService = async (action: "install" | "start") => {
@@ -213,10 +236,47 @@ function ExternalThisDevice({
         </div>
       )}
 
+      {engine?.available && (!isNineDigits || engine.lastError) && (
+        <div className="alert warn" role="alert">
+          <IconWarn size={15} />
+          <span className="alert-text">
+            {engine.lastError || t("extEngine.idMissingError")}
+          </span>
+          {api.externalRegenerateId && (
+            <button
+              type="button"
+              className="primary-btn small"
+              disabled={regenBusy || svcBusy}
+              onClick={() => void regenerateId()}
+            >
+              {regenBusy ? <span className="spinner tiny" /> : <IconRefresh size={13} />}
+              <span>{t("extEngine.regenerateId")}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {svcError && (
         <div className="alert bad" role="alert">
           <IconWarn size={15} />
           <span className="alert-text">{svcError}</span>
+          {api.externalRegenerateId && (
+            <button
+              type="button"
+              className="ghost-btn small"
+              disabled={regenBusy || svcBusy}
+              onClick={() => void regenerateId()}
+            >
+              <span>{t("extEngine.regenerateId")}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {regenOk && (
+        <div className="alert" role="status">
+          <IconCheck size={15} />
+          <span className="alert-text">{regenOk}</span>
         </div>
       )}
 
@@ -240,11 +300,23 @@ function ExternalThisDevice({
                 className="icon-btn"
                 title={t("extEngine.refreshId")}
                 aria-label={t("extEngine.refreshId")}
-                disabled={refreshing}
+                disabled={refreshing || regenBusy}
                 onClick={onRefresh}
               >
                 <IconRefresh size={15} className={refreshing ? "spin" : undefined} />
               </button>
+              {api.externalRegenerateId && engine?.available && (
+                <button
+                  type="button"
+                  className="ghost-btn small"
+                  title={t("extEngine.regenerateIdHint")}
+                  disabled={regenBusy || svcBusy}
+                  onClick={() => void regenerateId()}
+                >
+                  {regenBusy ? <span className="spinner tiny" /> : null}
+                  <span>{t("extEngine.regenerateIdShort")}</span>
+                </button>
+              )}
             </span>
           </div>
           {id ? (

@@ -1120,6 +1120,14 @@ async fn external_set_relay_server(
         .map_err(|e| format!("Falha interna ao configurar servidor externo: {e}"))?
 }
 
+/// Força a geração de um novo ID externo de 9 dígitos no motor P2P embarcado (com recuperação automática em caso de erro).
+#[tauri::command]
+async fn external_regenerate_id() -> Result<external::ExternalEngineState, String> {
+    tokio::task::spawn_blocking(external::regenerate_device_id)
+        .await
+        .map_err(|e| format!("Falha interna ao gerar novo ID externo: {e}"))?
+}
+
 /// Ativa ou desativa a captura nativa de atalhos de teclado do Windows (`WH_KEYBOARD_LL`) durante projeção ativa.
 #[tauri::command]
 fn set_keyboard_grab(app: AppHandle, enabled: bool) {
@@ -1284,6 +1292,7 @@ pub fn run() {
             external_connect_peer,
             external_set_relay_server,
             external_manage_peer,
+            external_regenerate_id,
             set_keyboard_grab,
         ])
         .setup(move |app| {

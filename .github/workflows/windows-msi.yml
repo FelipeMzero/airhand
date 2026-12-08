@@ -237,22 +237,30 @@ jobs:
           foreach ($targetSvg in @("$engineDst\data\flutter_assets\assets\logo.svg", "$engineDst\data\flutter_assets\assets\icon.svg")) {
             if (Test-Path $targetSvg) { Copy-Item $logoSvg $targetSvg -Force }
           }
-          $res = [ordered]@{}
+          $res = [ordered]@{
+            "windows/vdd/MttVDD.inf" = "vdd/MttVDD.inf"
+            "windows/vdd/mttvdd.cat" = "vdd/mttvdd.cat"
+            "windows/vdd/MttVDD.dll" = "vdd/MttVDD.dll"
+            "windows/vdd/LICENSE.txt" = "vdd/LICENSE.txt"
+            "windows/usbip/LICENSE.txt" = "usbip/LICENSE.txt"
+          }
           Get-ChildItem -Path $engineDst -Recurse -File | ForEach-Object {
             $rel = $_.FullName.Substring($engineDst.Length + 1).Replace('\', '/')
             $res["engine/$rel"] = "engine/$rel"
           }
           @{ bundle = @{ resources = $res } } | ConvertTo-Json -Depth 5 | Set-Content -Path "client\src-tauri\tauri.hybrid.json" -Encoding UTF8
-          Write-Host "Prepared embedded engine for Hybrid iRemote at ${engineDst} ($($res.Count) files mapped into MSI/NSIS)"
+          Write-Host "Prepared embedded engine + VDD/USBIP resources for Hybrid iRemote at ${engineDst} ($($res.Count) files mapped into MSI/NSIS)"
 
       - name: Build Hybrid Windows MSI and NSIS installers (OTA enabled for ${{ github.repository }})
         working-directory: client
         shell: bash
         run: npx tauri build --bundles msi,nsis --config src-tauri/tauri.hybrid.json
 
-      - name: Run Windows desktop keyboard hook unit tests
+      - name: Run Windows desktop keyboard hook & external ID unit tests
         shell: bash
-        run: cargo test --manifest-path client/src-tauri/Cargo.toml --release --lib kbd_hook
+        run: |
+          cargo test --manifest-path client/src-tauri/Cargo.toml --release --lib kbd_hook
+          cargo test --manifest-path client/src-tauri/Cargo.toml --release --lib external::tests
 
       - name: Collect iRemote Hybrid Windows installers
         shell: bash

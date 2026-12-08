@@ -237,6 +237,8 @@ export interface ExternalEngineState {
   relayServer: string;
   relayKey: string;
   savedPeers: ExternalPeerView[];
+  /** Último erro ao obter/gerar o ID de 9 dígitos (quando houver) */
+  lastError?: string | null;
 }
 
 export interface ExternalConnectRequest {
@@ -840,6 +842,8 @@ export interface Backend {
   externalSetRelayServer?(rendezvousServer: string, key: string): Promise<ExternalEngineState>;
   /** Gerencia dispositivos externos salvos e suas senhas no cofre DPAPI */
   externalManagePeer?(request: ExternalPeerManageRequest): Promise<ExternalEngineState>;
+  /** Gera um novo ID externo de 9 dígitos (inclusive para recuperação automática em caso de erro) */
+  externalRegenerateId?(): Promise<ExternalEngineState>;
   /** Executa diagnóstico de rede (Relay + LAN + DNS) */
   diagnoseNetwork?(): Promise<NetworkDiagnostics>;
   /** Ativa ou desativa a captura nativa de atalhos de teclado do Windows (WH_KEYBOARD_LL, somente desktop) */
