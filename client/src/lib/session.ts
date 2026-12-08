@@ -408,12 +408,20 @@ export class RemoteSession implements GamepadTarget {
       this.emit();
       this.onInputSettingsChange?.(this);
     };
-    // 网页版：在画面上按粘贴键时，浏览器给的剪贴板里有这里复制的文件就先公告给对方（见 files.ts），粘贴键随后才发。
-    // 桌面版的本机剪贴板由 Rust 端自己同步
+    // 网页版：在画面上按粘贴键时，先同步剪贴板里的文件或文本给对方，粘贴键随后以正确顺序发给对方
+    // 桌面版的本机剪贴板由 Rust 端实时双向同步（文本、图片、文件）
     if (api.kind === "web") {
       input.onPaste = (e) => {
         const files = LocalFiles.fromDataTransfer(e.clipboardData);
-        if (files && this.offerFiles(files)) e.preventDefault();
+        if (files && this.offerFiles(files)) {
+          e.preventDefault();
+          return;
+        }
+        const text = e.clipboardData?.getData("text/plain");
+        if (text && this.clipboardSync && this.sid !== null) {
+          this.command({ cmd: "clipboard", sid: this.sid, text });
+          e.preventDefault();
+        }
       };
     }
     return input;
@@ -719,6 +727,11 @@ export class RemoteSession implements GamepadTarget {
         this.fitCodec();
         this.layout();
         this.updateView();
+        // Ao entrar ao vivo na tela de projeção, já foca o teclado no remoto automaticamente (estilo AnyDesk)
+        const doc = this.screen.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+        if (this.interactive && !doc?.querySelector?.(".popover, dialog[open]")) {
+          this.focus();
+        }
         break;
       case "displays":
         // 对方补上了显示器（虚拟显示器）、插回了显示器：撤下"没有显示器"
@@ -1478,9 +1491,26 @@ export class RemoteSession implements GamepadTarget {
   setInteractive(v: boolean) {
     this.interactive = v;
     this.input.interactive = v;
-    if (!v) this.releaseAll();
+    if (!v) {
+      this.releaseAll();
+    } else if (this.state === "live") {
+      const doc = this.screen.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+      if (!doc?.querySelector?.(".popover, dialog[open]")) this.focus();
+    }
     this.syncGamepads();
     this.layout();
+  }
+
+  /** Encaminha atalhos e teclas recebidas na janela direto para a máquina remota durante a projeção (estilo AnyDesk). */
+  handleWindowKey(e: KeyboardEvent, down: boolean): boolean {
+    if (!this.interactive || this.state !== "live" || this.sid === null) return false;
+    if (down) {
+      this.focus();
+      this.input.handleKeyDown(e);
+    } else {
+      this.input.handleKeyUp(e);
+    }
+    return true;
   }
 
   updateSettings(s: QualitySettings) {
@@ -1774,7 +1804,7 @@ export class RemoteSession implements GamepadTarget {
     this.focus();
   }
 
-  focus() { this.input.focus(); }
+  focus() { this.input.focus?.(); }
   private releaseAll() { this.input.releaseAll(); }
   private enqueue(events: InputEvent[], urgent: boolean) { this.input.enqueue(events, urgent); }
 }

@@ -245,7 +245,7 @@ export function clearHistory(opts: { includePassword?: boolean; includePaired?: 
   if (store.get().devicesSaved) {
     void api.saveDevices([]).catch((e) => console.warn("can't clear saved devices", e));
   }
-  if (api.externalManagePeer && store.get().app?.edition === "external") {
+  if (api.externalManagePeer) {
     void api
       .externalManagePeer({ action: "clearAll" })
       .then(store.setExternalEngine)

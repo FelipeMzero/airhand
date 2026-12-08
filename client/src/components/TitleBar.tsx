@@ -37,39 +37,56 @@ import {
   IconWinRestore,
 } from "./Icons";
 import { BrandLogos } from "./BrandLogos";
-import { ExternalModal } from "./ExternalModal";
 import { Logo } from "./Logo";
 
 export function TitleBar() {
   const t = useT();
   const app = useStore((s) => s.app);
-  const isExternal = app?.edition === "external";
-  const [extOpen, setExtOpen] = useState(false);
+  const homeMode = useStore((s) => s.homeMode);
+  const isExternalOnly = app?.edition === "external";
+  const isHybrid = !isExternalOnly && !!api.externalEngineStatus;
+  const showingExternal = isExternalOnly || (isHybrid && homeMode === "external");
   return (
-    <>
-      <header className={`titlebar ${NATIVE_WINDOW_BUTTONS ? "native-buttons" : ""}`} data-tauri-drag-region="deep">
-        <BrandLogos compact />
-        <TabStrip />
-        <div className="title-actions">
-          {!isExternal && api.externalAppStatus && (
+    <header className={`titlebar ${NATIVE_WINDOW_BUTTONS ? "native-buttons" : ""}`} data-tauri-drag-region="deep">
+      <BrandLogos compact />
+      <TabStrip />
+      <div className="title-actions">
+        {isHybrid && (
+          <div className="segmented small hybrid-switch" role="group" aria-label={t("hybrid.switchLabel")}>
             <button
               type="button"
-              className="title-ext-btn"
-              title={t("external.title")}
-              onClick={() => setExtOpen(true)}
+              className={homeMode === "local" ? "active" : ""}
+              aria-pressed={homeMode === "local"}
+              onMouseDown={keepFocus}
+              onClick={() => {
+                store.setHomeMode("local");
+                store.setView("home");
+              }}
             >
-              <IconExternal size={14} />
-              <span>{t("external.button")}</span>
+              {t("hybrid.local")}
             </button>
-          )}
-          {!isExternal && <ControlledIndicator />}
-          {isExternal ? <ExternalEngineIndicator /> : <ServerIndicator />}
-          <SettingsButton />
-        </div>
-        {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons />}
-      </header>
-      {!isExternal && api.externalAppStatus && <ExternalModal open={extOpen} onClose={() => setExtOpen(false)} />}
-    </>
+            <button
+              type="button"
+              className={homeMode === "external" ? "active" : ""}
+              aria-pressed={homeMode === "external"}
+              onMouseDown={keepFocus}
+              onClick={() => {
+                store.setHomeMode("external");
+                store.setView("home");
+                void api.externalEngineStatus?.().then(store.setExternalEngine).catch(() => {});
+              }}
+            >
+              <IconExternal size={13} />
+              <span>{t("hybrid.external")}</span>
+            </button>
+          </div>
+        )}
+        {!isExternalOnly && <ControlledIndicator />}
+        {showingExternal ? <ExternalEngineIndicator /> : <ServerIndicator />}
+        <SettingsButton />
+      </div>
+      {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons />}
+    </header>
   );
 }
 

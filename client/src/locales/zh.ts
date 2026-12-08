@@ -752,4 +752,8 @@ export default {
   "extEngine.customKeyLabel": "服务器公钥（可选）",
   "extEngine.customKeyPlaceholder": "留空以使用公共 P2P",
   "extEngine.resetPublicP2P": "恢复公共 P2P（免服务器）",
+
+  "hybrid.switchLabel": "切换连接模式（内网或外网）",
+  "hybrid.local": "内网 (AD / LAN)",
+  "hybrid.external": "外网 (P2P)",
 } satisfies Record<string, Msg>;

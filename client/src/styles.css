@@ -3530,3 +3530,13 @@ label.row-title {
   height: 30px;
   font-size: 12.5px;
 }
+/* Seletor Híbrido (Interno AD/LAN | Externo P2P) na barra superior */
+.hybrid-switch {
+  margin-right: 4px;
+}
+.hybrid-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}

@@ -735,6 +735,10 @@ const pt: Record<MsgKey, Msg> = {
   "extEngine.customKeyLabel": "Chave pública do servidor (opcional)",
   "extEngine.customKeyPlaceholder": "Deixe vazio para rede pública P2P",
   "extEngine.resetPublicP2P": "Usar rede pública P2P (sem servidor)",
+
+  "hybrid.switchLabel": "Alternar modo de conexão (Interno ou Externo)",
+  "hybrid.local": "Interno (AD / LAN)",
+  "hybrid.external": "Externo (P2P)",
 };
 
 export default pt;

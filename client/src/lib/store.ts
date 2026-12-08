@@ -97,7 +97,9 @@ interface State {
   host: HostState | null;
   /** 自动更新（桌面版）；网页版、还没读到时为 null */
   update: UpdateStatus | null;
-  /** Estado do motor externo RustDesk embarcado (usado no iRemote Externo) */
+  /** Modo ativo na tela inicial híbrida: interno (AD / LAN) ou externo (P2P sem servidor) */
+  homeMode: "local" | "external";
+  /** Estado do motor externo RustDesk embarcado (usado no modo Híbrido e no iRemote Externo) */
   externalEngine: ExternalEngineState | null;
   decoders: Codec[];
   immersive: boolean;
@@ -135,6 +137,15 @@ const LEGACY_UNATTENDED_REM_KEY = "airhand.rememberUnattended";
 const FAVORITES_KEY = "iremote.favorites";
 const SEARCH_HISTORY_KEY = "iremote.searchHistory";
 const DIR_CACHE_KEY = "iremote.directoryCache";
+const HOME_MODE_KEY = "iremote.homeMode";
+
+function loadHomeMode(): "local" | "external" {
+  try {
+    return globalThis.localStorage?.getItem(HOME_MODE_KEY) === "external" ? "external" : "local";
+  } catch {
+    return "local";
+  }
+}
 
 /** Hook opcional (desktop DPAPI) para salvar/apagar senha criptografada sem escrever em localStorage */
 let securePasswordSaver: ((password: string | null) => void) | null = null;
@@ -296,6 +307,7 @@ let state: State = {
   app: null,
   host: null,
   update: null,
+  homeMode: loadHomeMode(),
   externalEngine: null,
   decoders: ["h264"],
   immersive: false,
@@ -387,7 +399,15 @@ export const store = {
   hostOnline: (code: number) => {
     for (const s of state.sessions) s.hostOnline(code);
   },
-  setApp: (app: AppInfo) => set({ app }),
+  setApp: (app: AppInfo) =>
+    set({
+      app,
+      homeMode: app.edition === "external" ? "external" : state.homeMode,
+    }),
+  setHomeMode: (homeMode: "local" | "external") => {
+    saveLocal(HOME_MODE_KEY, homeMode);
+    set({ homeMode, view: state.view === "settings" ? "home" : state.view });
+  },
   setSecurePasswordSaver: (saver: ((password: string | null) => void) | null) => {
     securePasswordSaver = saver;
   },

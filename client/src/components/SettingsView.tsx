@@ -223,7 +223,7 @@ function GeneralPage() {
   const t = useT();
   const app = useStore((s) => s.app);
   const externalPeersCount = useStore((s) => s.externalEngine?.savedPeers.length ?? 0);
-  const devicesCount = useStore((s) => s.devices.length) + (app?.edition === "external" ? externalPeersCount : 0);
+  const devicesCount = useStore((s) => s.devices.length) + externalPeersCount;
   const favCount = useStore((s) => s.favorites.length);
   const searchCount = useStore((s) => s.searchHistory.length);
   const web = api.kind === "web";
@@ -490,6 +490,8 @@ function HostPage({ host }: { host: HostState }) {
           </Row>
         </Group>
       )}
+
+      {api.externalEngineStatus && <ExternalHostGroups includeDefaultConnect={false} />}
     </>
   );
 }
@@ -656,6 +658,17 @@ function DefaultConnectPasswordRow() {
 /** Página "Este dispositivo" dedicada ao iRemote Externo: serviço Windows + cadastro pós-instalação da senha de acesso remoto. */
 function ExternalHostPage() {
   const t = useT();
+  return (
+    <>
+      <h1 className="page-title">{t("settings.host")}</h1>
+      <ExternalHostGroups includeDefaultConnect />
+    </>
+  );
+}
+
+/** Grupos de configuração do motor externo (usados tanto no iRemote Híbrido quanto no iRemote Externo). */
+function ExternalHostGroups({ includeDefaultConnect }: { includeDefaultConnect: boolean }) {
+  const t = useT();
   const engine = useStore((s) => s.externalEngine);
   const [pw, setPw] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -728,8 +741,6 @@ function ExternalHostPage() {
 
   return (
     <>
-      <h1 className="page-title">{t("settings.host")}</h1>
-
       <Group title={t("extEngine.serviceGroupTitle")}>
         <Row title={t("extEngine.idLabel")} desc={t("extEngine.idSettingsHint")}>
           {engine?.deviceId ? (
@@ -887,7 +898,7 @@ function ExternalHostPage() {
           </div>
         </Row>
 
-        <DefaultConnectPasswordRow />
+        {includeDefaultConnect && <DefaultConnectPasswordRow />}
       </Group>
     </>
   );
@@ -895,6 +906,17 @@ function ExternalHostPage() {
 
 /** Página "Servidor" dedicada ao iRemote Externo (Rede Pública P2P por padrão, servidor próprio opcional). */
 function ExternalServerPage() {
+  const t = useT();
+  return (
+    <>
+      <h1 className="page-title">{t("settings.server")}</h1>
+      <ExternalServerGroup />
+    </>
+  );
+}
+
+/** Grupo de configuração da rede externa P2P (usado tanto no iRemote Híbrido quanto no iRemote Externo). */
+function ExternalServerGroup() {
   const t = useT();
   const engine = useStore((s) => s.externalEngine);
   const [server, setServer] = useState(engine?.relayServer ?? "");
@@ -928,9 +950,7 @@ function ExternalServerPage() {
   };
 
   return (
-    <>
-      <h1 className="page-title">{t("settings.server")}</h1>
-      <Group title={t("extEngine.networkTitle")} foot={t("extEngine.networkFoot")}>
+    <Group title={t("extEngine.networkTitle")} foot={t("extEngine.networkFoot")}>
         <Row
           title={engine?.relayServer ? t("extEngine.statusCustomServer") : t("extEngine.statusP2P")}
           desc={engine?.relayServer ? engine.relayServer : t("extEngine.publicNetworkDesc")}
@@ -996,7 +1016,6 @@ function ExternalServerPage() {
           </div>
         </div>
       </Group>
-    </>
   );
 }
 
@@ -1076,6 +1095,7 @@ function ServerPage() {
           ))}
       </Group>
       {api.diagnoseNetwork && <NetworkDiagGroup />}
+      {api.externalEngineStatus && <ExternalServerGroup />}
     </>
   );
 }

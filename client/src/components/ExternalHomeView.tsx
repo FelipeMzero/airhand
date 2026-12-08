@@ -170,6 +170,25 @@ function ExternalThisDevice({
         <div className="alert bad" role="alert">
           <IconWarn size={16} />
           <span className="alert-text">{t("extEngine.missingDetail")}</span>
+          {api.installExternalApp && (
+            <button
+              type="button"
+              className="primary-btn small"
+              disabled={svcBusy}
+              onClick={() => {
+                setSvcBusy(true);
+                setSvcError(null);
+                void api
+                  .installExternalApp?.()
+                  .then(() => onRefresh())
+                  .catch((e) => setSvcError(e instanceof Error ? e.message : String(e)))
+                  .finally(() => setSvcBusy(false));
+              }}
+            >
+              <IconDownload size={14} />
+              <span>{t("external.install")}</span>
+            </button>
+          )}
         </div>
       )}
 

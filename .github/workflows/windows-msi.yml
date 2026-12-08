@@ -122,9 +122,9 @@ jobs:
             fi
             echo ""
             echo "### Instaladores incluídos (somente Windows x64)"
-            echo "- **iRemote Local / Corporativo (AD + LAN Direta):** \`iRemote_${NEW_VER}_x64-setup.exe\` (NSIS / OTA) e \`iRemote_${NEW_VER}_x64_pt-BR.msi\` (GPO/MSI)"
+            echo "- **iRemote Híbrido (Interno AD/LAN + Externo P2P no mesmo app):** \`iRemote_${NEW_VER}_x64-setup.exe\` (NSIS / OTA) e \`iRemote_${NEW_VER}_x64_pt-BR.msi\` (GPO/MSI)"
             if [ "$BUILD_EXT" = "true" ]; then
-              echo "- **iRemote Externo (RustDesk sem servidor próprio):** \`iRemote-Externo_${NEW_VER}_x64-setup.exe\`"
+              echo "- **iRemote Externo Standalone (somente P2P sem servidor):** \`iRemote-Externo_${NEW_VER}_x64-setup.exe\`"
             fi
             echo "- **Verificação de integridade:** \`SHA256SUMS.txt\`"
             echo ""
@@ -139,7 +139,7 @@ jobs:
           path: release_notes.md
 
   build-iremote-local:
-    name: Build Windows x64 — iRemote Local (AD / LAN / OTA)
+    name: Build Windows x64 — iRemote Híbrido (Interno AD/LAN + Externo P2P + OTA)
     needs: prepare-release
     runs-on: windows-latest
     timeout-minutes: 60
@@ -151,6 +151,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Sync HRMJ and ISMS logos into frontend assets
+        shell: pwsh
+        run: |
+          Copy-Item "logo\hrmj.png" "client\src\assets\logos\hrmj.png" -Force
+          Copy-Item "logo\isms.png" "client\src\assets\logos\isms.png" -Force
 
       - uses: actions/setup-node@v4
         with:
@@ -193,10 +199,60 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
-      - name: Build Windows MSI and NSIS installers (OTA enabled for ${{ github.repository }})
+      - name: Bundle embedded RustDesk P2P engine into Hybrid iRemote (rebranded with iRemote icon & logo)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RD_TAG: ${{ inputs.rustdesk_tag || '' }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:RD_TAG)) {
+            $rel = gh api repos/rustdesk/rustdesk/releases/latest | ConvertFrom-Json
+          } else {
+            $rel = gh api "repos/rustdesk/rustdesk/releases/tags/$($env:RD_TAG)" | ConvertFrom-Json
+          }
+          $msiAsset = $rel.assets | Where-Object { $_.name -match 'x86_64\.msi$' } | Select-Object -First 1
+          if (-not $msiAsset) { throw "No Windows x86_64 .msi found in rustdesk/rustdesk $($rel.tag_name)" }
+          New-Item -ItemType Directory -Force -Path hybrid-work\msi_extract | Out-Null
+          $msiPath = (Resolve-Path "hybrid-work").Path + "\rustdesk.msi"
+          $extDir = (Resolve-Path "hybrid-work\msi_extract").Path
+          Invoke-WebRequest -Uri $msiAsset.browser_download_url -OutFile $msiPath
+          $p = Start-Process msiexec.exe -ArgumentList "/a `"$msiPath`" /qn TARGETDIR=`"$extDir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec admin extract failed with exit code $($p.ExitCode)" }
+          $rdExe = Get-ChildItem -Path $extDir -Recurse -Filter "RustDesk.exe" | Select-Object -First 1
+          if (-not $rdExe) { throw "RustDesk.exe not found inside extracted MSI" }
+          $engineSrc = $rdExe.Directory.FullName
+          $engineDst = (Resolve-Path "client\src-tauri").Path + "\engine"
+          if (Test-Path $engineDst) { Remove-Item -Recurse -Force $engineDst }
+          Copy-Item -Path $engineSrc -Destination $engineDst -Recurse -Force
+          if (Test-Path "$engineDst\drivers") { Remove-Item -Recurse -Force "$engineDst\drivers" }
+          try {
+            $rcedit = (Resolve-Path "hybrid-work").Path + "\rcedit-x64.exe"
+            Invoke-WebRequest -Uri "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe" -OutFile $rcedit
+            $iconPath = (Resolve-Path "client\src-tauri\icons\icon.ico").Path
+            $engineExe = Join-Path $engineDst "RustDesk.exe"
+            $ver = "${{ needs.prepare-release.outputs.version }}"
+            & $rcedit $engineExe `
+              --set-icon $iconPath `
+              --set-version-string "ProductName" "iRemote Externo" `
+              --set-version-string "FileDescription" "iRemote Externo (HRMJ / ISMS)" `
+              --set-version-string "CompanyName" "HRMJ / Instituto Mais Saude" `
+              --set-file-version "$ver.0" `
+              --set-product-version "$ver.0"
+          } catch {
+            Write-Warning "Could not patch hybrid engine icon via rcedit: $_"
+          }
+          $logoSvg = (Resolve-Path "external\rustdesk-branding\iremote-logo.svg").Path
+          foreach ($targetSvg in @("$engineDst\data\flutter_assets\assets\logo.svg", "$engineDst\data\flutter_assets\assets\icon.svg")) {
+            if (Test-Path $targetSvg) { Copy-Item $logoSvg $targetSvg -Force }
+          }
+          Set-Content -Path "client\src-tauri\tauri.hybrid.json" -Value '{"bundle":{"resources":{"engine/**/*":"engine/"}}}' -Encoding UTF8
+          Write-Host "Prepared embedded engine for Hybrid iRemote at ${engineDst}"
+
+      - name: Build Hybrid Windows MSI and NSIS installers (OTA enabled for ${{ github.repository }})
         working-directory: client
         shell: bash
-        run: npx tauri build --bundles msi,nsis
+        run: npx tauri build --bundles msi,nsis --config src-tauri/tauri.hybrid.json
 
       - name: Collect iRemote Local Windows installers
         shell: bash
@@ -226,6 +282,12 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v4
+
+      - name: Sync HRMJ and ISMS logos into frontend assets
+        shell: pwsh
+        run: |
+          Copy-Item "logo\hrmj.png" "client\src\assets\logos\hrmj.png" -Force
+          Copy-Item "logo\isms.png" "client\src\assets\logos\isms.png" -Force
 
       - uses: actions/setup-node@v4
         with:

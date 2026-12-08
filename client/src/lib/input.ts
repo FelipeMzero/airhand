@@ -138,6 +138,8 @@ export class RemoteInput {
   private buttons = 0;
   /** 拦下来的快捷键：抬起时也不发 */
   private swallowed = new Set<string>();
+  /** Tecla de colar (Ctrl+V / Shift+Insert) aguardando evento `paste` do navegador (mantém ordem down→up) */
+  private pendingPaste: { code: string; timer: ReturnType<typeof setTimeout> } | null = null;
   private abort = new AbortController();
 
   // ── 相对移动 ──
@@ -300,6 +302,10 @@ export class RemoteInput {
     this.scheduled = false;
     this.queue = [];
     this.pressed.clear();
+    if (this.pendingPaste) {
+      clearTimeout(this.pendingPaste.timer);
+      this.pendingPaste = null;
+    }
     this.buttons = 0;
     this.wheel = { x: 0, y: 0 };
     this.lastPointer = null;
@@ -626,56 +632,75 @@ export class RemoteInput {
       this.enqueue([{ type: "wheel", dx: clamp(dx), dy: clamp(dy) }], true);
     }, { passive: false });
     on("paste", e => { if (this._interactive) this.onPaste?.(e); });
-    on("keydown", e => {
-      if (!this._interactive) return;
-      // 粘贴键：不拦住浏览器，它接着触发 paste 事件（见 onPaste）；这个键放到它后面发
-      const paste = this.onPaste !== null && !e.repeat && isPasteKey(e);
-      if (!paste) e.preventDefault();
-      e.stopPropagation();
-      const code = physicalCode(e);
-      if (!code) return;
-      if (!this.pressed.size) this.swapForChord = this.shouldSwapCtrlCommand?.() ?? false;
-      if (paste) {
-        this.pressed.add(code);
-        setTimeout(() => this.enqueue([{ type: "key", code, down: true }], true), 0);
-        return;
-      }
-      if (isLockShortcut(e)) {
-        if (!e.repeat) this.toggleGame();
-        this.swallowed.add(code);
-        return;
-      }
-      // 锁定时的 Esc（全屏时浏览器不再用它解除锁定）：照常发给对方，按住够久就解除，松开之前不发自动重复
-      if (code === "Escape" && (this.escHeld || this.locked)) {
-        if (e.repeat) return;
-        this.holdEsc();
-      }
-      if (IS_MAC && code === "CapsLock") return this.tapCaps();
-      if (e.repeat && !this.pressed.has(code)) return;
-      this.pressed.add(code);
-      this.enqueue([{ type: "key", code: this.outgoingCode(code), down: true }], true);
-    });
-    on("keyup", e => {
-      if (!this._interactive) return;
-      e.preventDefault(); e.stopPropagation();
-      const code = physicalCode(e);
-      if (!code) return;
-      if (this.swallowed.delete(code)) return;
-      if (code === "Escape") this.cancelEscHold();
-      if (IS_MAC && code === "CapsLock") return this.tapCaps();
-      this.pressed.delete(code);
-      const events: InputEvent[] = [];
-      if (IS_MAC && META_KEYS.has(code)) {
-        for (const held of this.pressed) {
-          if (MODIFIERS.has(held)) continue;
-          this.pressed.delete(held);
-          events.push({ type: "key", code: held, down: false });
-        }
-      }
-      events.push({ type: "key", code: this.outgoingCode(code), down: false });
-      this.enqueue(events, true);
-    });
+    on("keydown", e => this.handleKeyDown(e));
+    on("keyup", e => this.handleKeyUp(e));
     on("blur", () => { this.cancelEscHold(); this.releaseAll(); });
+  }
+
+  private flushPendingPaste() {
+    if (!this.pendingPaste) return;
+    const { code, timer } = this.pendingPaste;
+    this.pendingPaste = null;
+    clearTimeout(timer);
+    this.enqueue([{ type: "key", code: this.outgoingCode(code), down: true }], true);
+  }
+
+  /** Processa keydown (tanto direto no canvas quanto encaminhado da janela durante a projeção, igual ao AnyDesk). */
+  handleKeyDown(e: KeyboardEvent) {
+    if (!this._interactive) return;
+    // 粘贴键：不拦住浏览器，它接着触发 paste 事件（见 onPaste）；这个键放到它后面发
+    const paste = this.onPaste !== null && !e.repeat && isPasteKey(e);
+    if (!paste) e.preventDefault();
+    e.stopPropagation();
+    const code = physicalCode(e);
+    if (!code) return;
+    if (!this.pressed.size) this.swapForChord = this.shouldSwapCtrlCommand?.() ?? false;
+    if (paste) {
+      this.flushPendingPaste();
+      this.pressed.add(code);
+      const timer = setTimeout(() => this.flushPendingPaste(), 0);
+      this.pendingPaste = { code, timer };
+      return;
+    }
+    if (isLockShortcut(e)) {
+      if (!e.repeat) this.toggleGame();
+      this.swallowed.add(code);
+      return;
+    }
+    // 锁定时的 Esc（全屏时浏览器不再用它解除锁定）：照常发给对方，按住够久就解除，松开之前不发自动重复
+    if (code === "Escape" && (this.escHeld || this.locked)) {
+      if (e.repeat) return;
+      this.holdEsc();
+    }
+    if (IS_MAC && code === "CapsLock") return this.tapCaps();
+    if (e.repeat && !this.pressed.has(code)) return;
+    this.pressed.add(code);
+    this.enqueue([{ type: "key", code: this.outgoingCode(code), down: true }], true);
+  }
+
+  /** Processa keyup (tanto direto no canvas quanto encaminhado da janela durante a projeção). */
+  handleKeyUp(e: KeyboardEvent) {
+    if (!this._interactive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const code = physicalCode(e);
+    if (!code) return;
+    // Se o usuário soltou Ctrl+V rápido antes do setTimeout(0), garante que KeyV+ vá antes de KeyV-
+    if (this.pendingPaste) this.flushPendingPaste();
+    if (this.swallowed.delete(code)) return;
+    if (code === "Escape") this.cancelEscHold();
+    if (IS_MAC && code === "CapsLock") return this.tapCaps();
+    this.pressed.delete(code);
+    const events: InputEvent[] = [];
+    if (IS_MAC && META_KEYS.has(code)) {
+      for (const held of this.pressed) {
+        if (MODIFIERS.has(held)) continue;
+        this.pressed.delete(held);
+        events.push({ type: "key", code: held, down: false });
+      }
+    }
+    events.push({ type: "key", code: this.outgoingCode(code), down: false });
+    this.enqueue(events, true);
   }
 
   private tapCaps() {

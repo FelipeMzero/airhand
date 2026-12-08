@@ -737,6 +737,10 @@ const en: Record<MsgKey, Msg> = {
   "extEngine.customKeyLabel": "Server public key (optional)",
   "extEngine.customKeyPlaceholder": "Leave empty for public P2P",
   "extEngine.resetPublicP2P": "Use public P2P (no server)",
+
+  "hybrid.switchLabel": "Switch connection mode (Internal or External)",
+  "hybrid.local": "Internal (AD / LAN)",
+  "hybrid.external": "External (P2P)",
 };
 
 export default en;

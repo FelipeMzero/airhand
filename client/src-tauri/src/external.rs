@@ -301,11 +301,14 @@ fn find_engine_exe() -> Option<PathBuf> {
         {
             candidates.push(dir.join("engine").join("RustDesk.exe"));
             candidates.push(dir.join("engine").join("rustdesk.exe"));
+            candidates.push(dir.join("resources").join("engine").join("RustDesk.exe"));
             candidates.push(dir.join("rustdesk-engine.exe"));
         }
         for env_key in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
             if let Ok(base) = std::env::var(env_key) {
                 let p = PathBuf::from(&base);
+                candidates.push(p.join("iRemote").join("engine").join("RustDesk.exe"));
+                candidates.push(p.join("iRemote").join("resources").join("engine").join("RustDesk.exe"));
                 candidates.push(p.join("iRemote Externo").join("engine").join("RustDesk.exe"));
                 candidates.push(p.join("iRemote Externo").join("engine").join("rustdesk.exe"));
                 candidates.push(p.join("RustDesk").join("rustdesk.exe"));

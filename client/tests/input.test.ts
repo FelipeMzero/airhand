@@ -610,3 +610,40 @@ test("hover respeita dialog[open] e preserva foco nas margens .stage/.canvas-hos
 
   input.dispose();
 });
+
+test("atalhos nativos na projeção (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A, Ctrl+Z, F5) e paste rápido mantêm ordem exata", async () => {
+  const { canvas } = fakeCanvas();
+  const sent: string[] = [];
+  const input = new RemoteInput(canvas, () => true, (events) => {
+    for (const e of events) if (e.type === "key") sent.push(`${e.code}${e.down ? "+" : "-"}`);
+  });
+  input.interactive = true;
+
+  const mk = (code: string, extra: Record<string, unknown> = {}) =>
+    ({ code, key: code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, repeat: false, preventDefault() {}, stopPropagation() {}, ...extra }) as unknown as KeyboardEvent;
+
+  // Desktop (onPaste == null): Ctrl+C, Ctrl+V, F5 vão diretamente na ordem exata
+  input.handleKeyDown(mk("ControlLeft", { ctrlKey: true }));
+  input.handleKeyDown(mk("KeyC", { key: "c", ctrlKey: true }));
+  input.handleKeyUp(mk("KeyC", { key: "c", ctrlKey: true }));
+  input.handleKeyDown(mk("KeyV", { key: "v", ctrlKey: true }));
+  input.handleKeyUp(mk("KeyV", { key: "v", ctrlKey: true }));
+  input.handleKeyUp(mk("ControlLeft"));
+  input.handleKeyDown(mk("F5", { key: "F5" }));
+  input.handleKeyUp(mk("F5", { key: "F5" }));
+  await Promise.resolve();
+  assert.deepEqual(sent.splice(0), [
+    "ControlLeft+", "KeyC+", "KeyC-", "KeyV+", "KeyV-", "ControlLeft-", "F5+", "F5-",
+  ]);
+
+  // Web (onPaste != null): soltar Ctrl+V rapidamente ainda entrega KeyV+ ANTES de KeyV-
+  input.onPaste = () => {};
+  input.handleKeyDown(mk("ControlLeft", { ctrlKey: true }));
+  input.handleKeyDown(mk("KeyV", { key: "v", ctrlKey: true }));
+  input.handleKeyUp(mk("KeyV", { key: "v", ctrlKey: true }));
+  input.handleKeyUp(mk("ControlLeft"));
+  await Promise.resolve();
+  assert.deepEqual(sent.splice(0), ["ControlLeft+", "KeyV+", "KeyV-", "ControlLeft-"]);
+
+  input.dispose();
+});

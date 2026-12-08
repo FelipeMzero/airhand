@@ -56,8 +56,9 @@ const PAIRING_PROBLEMS = new Set([
 
 export function HomeView() {
   const app = useStore((s) => s.app);
+  const homeMode = useStore((s) => s.homeMode);
   const host = useStore((s) => s.host);
-  if (app?.edition === "external") {
+  if (app?.edition === "external" || (api.externalEngineStatus && homeMode === "external")) {
     return <ExternalHomeView />;
   }
   // 桌面版：本机的卡片（读到状态之前先占着位置，页面不会跳一下）。调试构建只当控制端时没有

@@ -28,20 +28,37 @@ export function App() {
   return unsupported ? <WebUnsupported reason={unsupported} /> : <Main />;
 }
 
+function isEditableTarget(el: EventTarget | null): boolean {
+  if (!(el instanceof Element)) return false;
+  const tag = el.tagName?.toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return (el as HTMLElement).isContentEditable === true;
+}
+
+/** Verifica se a tela de projeção remota está ativa e pronta para receber atalhos nativos (estilo AnyDesk). */
+function activeProjectionSession() {
+  const st = store.get();
+  if (st.confirm || st.view === "home" || st.view === "settings" || st.view === "grid") return null;
+  if (document.querySelector("dialog[open], .popover")) return null;
+  const active = st.sessions.find((s) => s.id === st.view);
+  if (!active || !isDesktop(active) || active.state !== "live") return null;
+  return active;
+}
+
 /**
  * 标签页的快捷键（桌面版；网页版里浏览器自己要用这些键）。
- * 正在看一台连着的电脑时一律不处理：键盘归对方（远程画面有焦点时按键根本到不了这里）。
+ * 正在看一台连着的电脑时一律不处理：所有快捷键（Ctrl+C/V/X/A/Z/F/R/W/T/P、F5、Alt+Tab 等）直接归远端（类似 AnyDesk）。
  */
 function shortcut(e: KeyboardEvent): boolean {
   if (api.kind !== "desktop" || !e.ctrlKey || e.altKey || e.metaKey) return false;
   const st = store.get();
   const active = st.sessions.find((s) => s.id === st.view);
-  const remoteFocused =
+  const remoteActive =
     active?.state === "live" &&
     (isDesktop(active)
-      ? document.activeElement === active.screen
+      ? !document.querySelector("dialog[open], .popover") && !isEditableTarget(document.activeElement)
       : active.element.contains(document.activeElement));
-  if (st.confirm || remoteFocused) return false;
+  if (st.confirm || remoteActive) return false;
   const key = e.key.toLowerCase();
   if (e.key === "Tab" || e.key === "PageDown" || e.key === "PageUp") {
     store.cycle(e.shiftKey || e.key === "PageUp" ? -1 : 1);
@@ -70,7 +87,7 @@ function Main() {
     void api.appInfo().then((info) => {
       store.setApp(info);
       setLang(info.lang);
-      if (info.edition === "external" && api.externalEngineStatus) {
+      if (api.externalEngineStatus) {
         void api.externalEngineStatus().then(store.setExternalEngine).catch(() => {});
       }
     });
@@ -99,15 +116,39 @@ function Main() {
     const unOnline = api.onHostOnline(store.hostOnline);
     // 关闭窗口（标题栏的关闭按钮、任务栏、Alt+F4、macOS 的红灯）：有会话时先确认
     const unClose = api.frame?.onCloseRequested(allowClose);
-    const onKey = (e: KeyboardEvent) => {
-      // 屏蔽 WebView 自带的刷新/查找/打印等快捷键，避免误触
+    const onKeyDown = (e: KeyboardEvent) => {
+      // Na tela de projeção ativa (sem modal/popover/input), encaminha TODOS os atalhos nativamente ao remoto (Ctrl+C/V/X/A/Z/R/F/P/W/T, F5, Alt+Tab, Win...)
+      const proj = activeProjectionSession();
+      if (proj && !isEditableTarget(e.target) && !isEditableTarget(document.activeElement)) {
+        if (e.target !== proj.screen && !proj.screen.contains(e.target as Node | null)) {
+          if (proj.handleWindowKey(e, true)) return;
+        }
+        return;
+      }
+      // Fora da projeção: bloqueia atalhos do WebView (F5, Ctrl+R/P/F/G/J/U) e processa atalhos de abas
       if (e.key === "F5" || ((e.ctrlKey || e.metaKey) && ["r", "p", "f", "g", "j", "u"].includes(e.key.toLowerCase()))) {
         e.preventDefault();
       } else if (shortcut(e)) {
         e.preventDefault();
       }
     };
-    window.addEventListener("keydown", onKey);
+    const onKeyUp = (e: KeyboardEvent) => {
+      const proj = activeProjectionSession();
+      if (proj && !isEditableTarget(e.target) && !isEditableTarget(document.activeElement)) {
+        if (e.target !== proj.screen && !proj.screen.contains(e.target as Node | null)) {
+          proj.handleWindowKey(e, false);
+        }
+      }
+    };
+    const onWindowFocus = () => {
+      const proj = activeProjectionSession();
+      if (proj && !isEditableTarget(document.activeElement)) {
+        proj.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("focus", onWindowFocus);
     const noMenu = (e: MouseEvent) => {
       if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) e.preventDefault();
     };
@@ -134,7 +175,9 @@ function Main() {
       unUpdate?.();
       unClose?.();
       unWinFs();
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("focus", onWindowFocus);
       window.removeEventListener("contextmenu", noMenu);
       window.removeEventListener("beforeunload", confirmLeave);
       document.removeEventListener("fullscreenchange", onFullscreenChange);
