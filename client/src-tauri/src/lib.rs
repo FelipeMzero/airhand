@@ -397,6 +397,9 @@ fn apply_theme(app: &AppHandle, theme: theme::Theme) {
         if let Err(e) = config::save_theme(theme) {
             warn!("can't save the theme: {e:#}");
         }
+        if config::is_external_edition() {
+            external::sync_appearance(Some(theme.code()), None);
+        }
     });
 }
 
@@ -408,6 +411,10 @@ fn set_lang(app: &AppHandle, lang: Lang) {
     }
     // 选的和现在的一样也记下：可能只是碰巧和系统语言一样，用户选的是它
     save_language(&state, lang);
+    if config::is_external_edition() {
+        let code = lang.code();
+        std::thread::spawn(move || external::sync_appearance(None, Some(code)));
+    }
     // 总是通知状态循环刷新托盘菜单：勾选项被点击时系统会自动翻转勾选状态，需要重建菜单恢复
     state.hub.send_modify(|_| {});
 }
@@ -1296,6 +1303,13 @@ pub fn run() {
             let dev_controller =
                 cfg!(debug_assertions) && std::env::var_os("AIRHAND_DEV_CONTROLLER").is_some();
             // 被控端一直运行，打开控制台也不停 (na edição externa o host é o motor RustDesk P2P)
+            if external_edition {
+                let theme_code = config::settings().theme.code();
+                let lang_code = i18n::current().code();
+                std::thread::spawn(move || {
+                    external::sync_appearance(Some(theme_code), Some(lang_code));
+                });
+            }
             let hosting = if external_edition {
                 None
             } else if service_mode {

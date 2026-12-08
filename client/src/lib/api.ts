@@ -243,7 +243,10 @@ export interface ExternalConnectRequest {
   peerId: string;
   authMode: "password" | "consent" | "temporary";
   password?: string | null;
+  /** `"desktop"` | `"file-transfer"` */
   mode: "desktop" | "file-transfer";
+  /** Preset de qualidade do iRemote (`saver` | `balanced` | `smooth` | `hd` | `native`) */
+  quality?: string | null;
   saveDevice?: boolean;
   savePassword?: boolean;
   useDefaultPassword?: boolean;

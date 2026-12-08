@@ -296,6 +296,35 @@ jobs:
           Copy-Item -Path $engineSrc -Destination $engineDst -Recurse -Force
           # Remove drivers opcionais pesados se não necessários para manter o instalador enxuto
           if (Test-Path "$engineDst\drivers") { Remove-Item -Recurse -Force "$engineDst\drivers" }
+          # Aplica ícone oficial do iRemote e metadados "iRemote Externo" no executável do motor
+          try {
+            $rcedit = (Resolve-Path "external-work").Path + "\rcedit-x64.exe"
+            Invoke-WebRequest -Uri "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe" -OutFile $rcedit
+            $iconPath = (Resolve-Path "client\src-tauri\icons\icon.ico").Path
+            $engineExe = Join-Path $engineDst "RustDesk.exe"
+            $ver = "${{ needs.prepare-release.outputs.version }}"
+            & $rcedit $engineExe `
+              --set-icon $iconPath `
+              --set-version-string "ProductName" "iRemote Externo" `
+              --set-version-string "FileDescription" "iRemote Externo (HRMJ / ISMS)" `
+              --set-version-string "CompanyName" "HRMJ / Instituto Mais Saude" `
+              --set-file-version "$ver.0" `
+              --set-product-version "$ver.0"
+            Write-Host "Applied iRemote icon and metadata to engine\RustDesk.exe"
+          } catch {
+            Write-Warning "Could not patch engine icon via rcedit: $_"
+          }
+          # Substitui o logo SVG do Flutter assets pelo logo oficial do iRemote
+          $logoSvg = (Resolve-Path "external\rustdesk-branding\iremote-logo.svg").Path
+          foreach ($targetSvg in @(
+            "$engineDst\data\flutter_assets\assets\logo.svg",
+            "$engineDst\data\flutter_assets\assets\icon.svg"
+          )) {
+            if (Test-Path $targetSvg) {
+              Copy-Item $logoSvg $targetSvg -Force
+              Write-Host "Replaced $targetSvg with iRemote logo"
+            }
+          }
           Write-Host "Extracted RustDesk engine files from ${engineSrc}:"
           Get-ChildItem -Path $engineDst | Select-Object Name, Length | Format-Table -AutoSize
 

@@ -1,10 +1,11 @@
-// Tela inicial do iRemote Externo (motor RustDesk P2P embarcado — sem servidor próprio).
-// Mantém exatamente o mesmo layout, identidade (HRMJ + ISMS) e método de conexão em 3 modos do iRemote Local,
-// com atalho direto para o cadastro pós-instalação da senha de acesso remoto nas Configurações.
-import { useEffect, useState } from "react";
+// Tela inicial do iRemote Externo — 100% unificada à UI do iRemote Local (HomeView.tsx):
+// mesmos cartões (Este dispositivo + Conectar), 9 caixinhas de ID externo + alternância IP/Hostname,
+// seletor de Qualidade (presets do iRemote), 3 modos de autenticação e seção Meus dispositivos com DPAPI.
+import { useEffect, useRef, useState } from "react";
 import { api, type ExternalEngineState, type ExternalPeerView } from "../lib/api";
 import { relativeTime } from "../lib/devices";
 import { getLang, useT } from "../lib/i18n";
+import { PRESETS, presetDesc, presetName } from "../lib/presets";
 import { store, useStore } from "../lib/store";
 import {
   IconCheck,
@@ -15,8 +16,8 @@ import {
   IconKey,
   IconPencil,
   IconRefresh,
+  IconSearch,
   IconSettings,
-  IconTrash,
   IconWarn,
 } from "./Icons";
 
@@ -28,6 +29,8 @@ export function fmtExternalId(id: string): string {
   }
   return id;
 }
+
+const SEARCH_FROM = 7;
 
 export function ExternalHomeView() {
   const engine = useStore((s) => s.externalEngine);
@@ -92,6 +95,8 @@ function ExternalOtaBanner() {
   );
 }
 
+// ───────────────────────── Este dispositivo (idêntico ao host-card do iRemote Local) ─────────────────────────
+
 function ExternalThisDevice({
   engine,
   refreshing,
@@ -150,7 +155,7 @@ function ExternalThisDevice({
     <section className="card host-card" aria-labelledby="ext-host-title">
       <header className="card-head">
         <div className="card-heading">
-          <div className="eyebrow">{t("extEngine.thisDeviceEyebrow")}</div>
+          <div className="eyebrow">{t("host.title")}</div>
           <h2 id="ext-host-title" className="card-title" title={name}>
             {name}
           </h2>
@@ -199,8 +204,8 @@ function ExternalThisDevice({
               <button
                 type="button"
                 className="icon-btn"
-                title={t("common.copy")}
-                aria-label={t("common.copy")}
+                title={t("host.copyCode")}
+                aria-label={t("host.copyCode")}
                 disabled={!id}
                 onClick={copyId}
               >
@@ -265,11 +270,19 @@ function ExternalThisDevice({
   );
 }
 
+// ───────────────────────── Conectar (idêntico ao connect-card do iRemote Local) ─────────────────────────
+
 function ExternalConnectCard({ engine }: { engine: ExternalEngineState | null }) {
   const t = useT();
+  const preset = useStore((s) => s.draft.preset);
+  const homeFocus = useStore((s) => s.homeFocus);
   const defaultPassword = useStore((s) => s.unattendedPassword);
   const searchHistory = useStore((s) => s.searchHistory);
-  const [peerId, setPeerId] = useState("");
+  const inputs = useRef<(HTMLInputElement | null)[]>([]);
+
+  const [connectMode, setConnectMode] = useState<"id" | "host">("id");
+  const [digits, setDigits] = useState<string[]>(() => Array(9).fill(""));
+  const [hostTarget, setHostTarget] = useState("");
   const [authMode, setAuthMode] = useState<"password" | "consent" | "temporary">("password");
   const [password, setPassword] = useState("");
   const [savePassword, setSavePassword] = useState(true);
@@ -277,11 +290,49 @@ function ExternalConnectCard({ engine }: { engine: ExternalEngineState | null })
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const cleanPeer = peerId.replace(/\s+/g, "").trim();
+  useEffect(() => {
+    if (connectMode !== "id") return;
+    const i = digits.findIndex((d) => !d);
+    inputs.current[i < 0 ? 8 : i]?.focus();
+  }, [homeFocus, connectMode]);
+
+  const idCode = digits.join("");
+  const targetRaw = connectMode === "id" ? idCode : hostTarget.trim();
+  const cleanPeer = targetRaw.replace(/\s+/g, "");
+  const ready = connectMode === "id" ? /^\d{7,12}$/.test(cleanPeer) : cleanPeer.length >= 3;
   const matchedPeer = cleanPeer
     ? engine?.savedPeers.find((p) => p.id.toLowerCase() === cleanPeer.toLowerCase())
     : undefined;
-  const canConnect = cleanPeer.length >= 4 && !busy && !!engine?.available;
+  const canConnect = ready && !busy && !!engine?.available;
+
+  const setFrom = (start: number, text: string) => {
+    const trimmed = text.trim();
+    // Se colar IP (ex.: 192.168.1.50) ou hostname, alterna automaticamente para IP / Hostname (igual ao iRemote Local)
+    if (start === 0 && /[a-zA-Z.:]/.test(trimmed) && !/^[\d\s]+$/.test(trimmed)) {
+      setConnectMode("host");
+      setHostTarget(trimmed);
+      setError(null);
+      return;
+    }
+    const only = text.replace(/\D/g, "");
+    if (!only) return;
+    // Se o ID colado tiver mais de 9 dígitos (ex.: 10 dígitos), muda para campo livre para não truncar
+    if (start === 0 && only.length > 9) {
+      setConnectMode("host");
+      setHostTarget(only);
+      setError(null);
+      return;
+    }
+    const next = [...digits];
+    let i = start;
+    for (const ch of only) {
+      if (i > 8) break;
+      next[i++] = ch;
+    }
+    setDigits(next);
+    setError(null);
+    inputs.current[Math.min(i, 8)]?.focus();
+  };
 
   const connect = async (mode: "desktop" | "file-transfer") => {
     if (!canConnect || !api.externalConnectPeer) return;
@@ -289,12 +340,13 @@ function ExternalConnectCard({ engine }: { engine: ExternalEngineState | null })
     setError(null);
     setFeedback(null);
     try {
-      store.addSearchHistory(peerId.trim());
+      store.addSearchHistory(targetRaw);
       const next = await api.externalConnectPeer({
-        peerId: peerId.trim(),
+        peerId: targetRaw,
         authMode,
         password: authMode === "consent" ? null : password.trim() || null,
         mode,
+        quality: preset,
         saveDevice: true,
         savePassword: authMode === "password" && savePassword && password.trim().length > 0,
         useDefaultPassword: authMode === "password",
@@ -315,52 +367,145 @@ function ExternalConnectCard({ engine }: { engine: ExternalEngineState | null })
         <div className="card-heading">
           <div className="eyebrow">{t("connect.eyebrow")}</div>
           <h2 id="ext-connect-title" className="card-title">
-            {t("extEngine.connectTitle")}
+            {t("connect.title")}
           </h2>
         </div>
-        <span className="badge">{t("extEngine.noServerBadge")}</span>
+        <div className="segmented small" role="group" aria-label={t("connect.title")}>
+          <button
+            type="button"
+            className={connectMode === "id" ? "active" : ""}
+            aria-pressed={connectMode === "id"}
+            disabled={busy}
+            onClick={() => {
+              setConnectMode("id");
+              setError(null);
+            }}
+          >
+            {t("connect.modeCode")}
+          </button>
+          <button
+            type="button"
+            className={connectMode === "host" ? "active" : ""}
+            aria-pressed={connectMode === "host"}
+            disabled={busy}
+            onClick={() => {
+              setConnectMode("host");
+              setError(null);
+            }}
+          >
+            {t("connect.modeHost")}
+          </button>
+        </div>
       </header>
 
-      <div className="field">
-        <div className="field-label">
-          <span>
-            {t("extEngine.remoteIdLabel")}
-            {matchedPeer?.alias && (
-              <span className="field-known">{t("devices.known", { name: matchedPeer.alias })}</span>
+      {connectMode === "id" ? (
+        <div className="field">
+          <div className="field-label">
+            <span>
+              {t("extEngine.remoteIdLabel")}
+              {matchedPeer?.alias && (
+                <span className="field-known">{t("devices.known", { name: matchedPeer.alias })}</span>
+              )}
+            </span>
+            {idCode.length > 0 && !busy && (
+              <button
+                type="button"
+                className="text-btn"
+                onClick={() => (setDigits(Array(9).fill("")), setError(null), inputs.current[0]?.focus())}
+              >
+                {t("connect.clear")}
+              </button>
             )}
-          </span>
-          {peerId.length > 0 && !busy && (
-            <button type="button" className="text-btn" onClick={() => (setPeerId(""), setError(null))}>
-              {t("connect.clear")}
-            </button>
-          )}
-        </div>
-        <input
-          list="iremote-ext-history"
-          className={`text-input mono ${error ? "invalid" : ""}`}
-          value={peerId}
-          placeholder={t("extEngine.remoteIdPlaceholder")}
-          autoComplete="off"
-          disabled={busy}
-          onChange={(e) => {
-            setPeerId(e.target.value);
-            setError(null);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") void connect("desktop");
-          }}
-        />
-        {searchHistory.length > 0 && (
-          <datalist id="iremote-ext-history">
-            {searchHistory.map((item) => (
-              <option key={item} value={item} />
+          </div>
+          <div
+            className={`code-inputs ext-9 ${error ? "invalid" : ""}`}
+            onPaste={(e) => (e.preventDefault(), setFrom(0, e.clipboardData.getData("text")))}
+          >
+            {digits.map((d, i) => (
+              <input
+                key={i}
+                ref={(el) => {
+                  inputs.current[i] = el;
+                }}
+                className={`code-box ${d ? "filled" : ""} ${i === 3 || i === 6 ? "gap" : ""}`}
+                value={d}
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={1}
+                disabled={busy}
+                aria-label={`${t("extEngine.remoteIdLabel")} ${i + 1}`}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v.length > 1) return setFrom(i, v);
+                  if (/^\d$/.test(v)) setFrom(i, v);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Backspace") {
+                    e.preventDefault();
+                    const next = [...digits];
+                    if (next[i]) next[i] = "";
+                    else if (i > 0) {
+                      next[i - 1] = "";
+                      inputs.current[i - 1]?.focus();
+                    }
+                    setDigits(next);
+                    setError(null);
+                  } else if (e.key === "Delete") {
+                    e.preventDefault();
+                    const next = [...digits];
+                    next[i] = "";
+                    setDigits(next);
+                    setError(null);
+                  } else if (e.key === "ArrowLeft" && i > 0) inputs.current[i - 1]?.focus();
+                  else if (e.key === "ArrowRight" && i < 8) inputs.current[i + 1]?.focus();
+                  else if (e.key === "Home") inputs.current[0]?.focus();
+                  else if (e.key === "End") inputs.current[8]?.focus();
+                  else if (e.key === "Enter") void connect("desktop");
+                }}
+              />
             ))}
-          </datalist>
-        )}
-        <div className="field-hint">{t("extEngine.remoteIdHint")}</div>
-      </div>
+          </div>
+          <div className="field-hint">{t("extEngine.remoteIdHint")}</div>
+        </div>
+      ) : (
+        <div className="field">
+          <div className="field-label">
+            <span>{t("connect.hostLabel")}</span>
+            {hostTarget.length > 0 && !busy && (
+              <button type="button" className="text-btn" onClick={() => (setHostTarget(""), setError(null))}>
+                {t("connect.clear")}
+              </button>
+            )}
+          </div>
+          <input
+            list="iremote-ext-history"
+            className={`text-input ${error ? "invalid" : ""}`}
+            value={hostTarget}
+            placeholder={t("extEngine.remoteIdPlaceholder")}
+            autoComplete="off"
+            disabled={busy}
+            autoFocus
+            onChange={(e) => {
+              setHostTarget(e.target.value);
+              setError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void connect("desktop");
+            }}
+          />
+          {searchHistory.length > 0 && (
+            <datalist id="iremote-ext-history">
+              {searchHistory.map((item) => (
+                <option key={item} value={item} />
+              ))}
+            </datalist>
+          )}
+          <div className="field-hint">{t("extEngine.remoteIdHint")}</div>
+        </div>
+      )}
 
-      {/* Mesmo seletor em 3 modos do iRemote Local */}
+      {/* 3 modos de autenticação idênticos ao iRemote Local */}
       <div className="field">
         <div className="segmented" role="group" aria-label={t("connect.unattendedPassword")}>
           <button
@@ -413,7 +558,7 @@ function ExternalConnectCard({ engine }: { engine: ExternalEngineState | null })
                 if (e.key === "Enter") void connect("desktop");
               }}
             />
-            <label className="check-row" style={{ marginTop: 6 }}>
+            <label className="remember-check">
               <input
                 type="checkbox"
                 checked={savePassword}
@@ -434,10 +579,11 @@ function ExternalConnectCard({ engine }: { engine: ExternalEngineState | null })
         {authMode === "temporary" && (
           <input
             type="text"
-            className="text-input mono"
+            className="pairing-input"
             style={{ marginTop: 8 }}
             value={password}
-            placeholder={t("extEngine.tempPasswordPlaceholder")}
+            inputMode="numeric"
+            placeholder="000 000"
             autoComplete="off"
             disabled={busy}
             onChange={(e) => setPassword(e.target.value)}
@@ -448,33 +594,51 @@ function ExternalConnectCard({ engine }: { engine: ExternalEngineState | null })
         )}
       </div>
 
+      {/* Seletor de Qualidade idêntico ao iRemote Local */}
+      <div className="field">
+        <div className="field-label">
+          <span>{t("connect.quality")}</span>
+        </div>
+        <div className="segmented presets" role="group" aria-label={t("connect.quality")}>
+          {PRESETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className={preset === p.id ? "active" : ""}
+              aria-pressed={preset === p.id}
+              title={presetDesc(p.id)}
+              onClick={() => store.patchDraft({ preset: p.id })}
+              disabled={busy}
+            >
+              {presetName(p.id)}
+            </button>
+          ))}
+        </div>
+        <div className="field-hint">{presetDesc(preset)}</div>
+      </div>
+
       {error && (
         <div className="alert bad" role="alert">
-          <IconWarn size={15} />
+          <IconWarn size={16} />
           <span className="alert-text">{error}</span>
         </div>
       )}
 
       {feedback && (
         <div className="alert" role="status">
-          <IconCheck size={15} />
+          <IconCheck size={16} />
           <span className="alert-text">{feedback}</span>
         </div>
       )}
 
-      <div className="connect-actions">
-        <button
-          type="button"
-          className="primary-btn"
-          disabled={!canConnect}
-          onClick={() => void connect("desktop")}
-        >
-          {busy ? <span className="spinner tiny" /> : null}
-          <span>{t("connect.go")}</span>
+      <div className="card-actions">
+        <button type="button" className="primary-btn large" disabled={!canConnect} onClick={() => void connect("desktop")}>
+          {busy && <span className="spinner" />}
+          <span>{busy ? t("connect.busy") : t("connect.go")}</span>
         </button>
         <button
           type="button"
-          className="ghost-btn"
+          className="ghost-btn large"
           disabled={!canConnect}
           onClick={() => void connect("file-transfer")}
         >
@@ -485,16 +649,35 @@ function ExternalConnectCard({ engine }: { engine: ExternalEngineState | null })
   );
 }
 
+// ───────────────────────── Meus dispositivos (100% igual ao MyDevices do iRemote Local) ─────────────────────────
+
 function ExternalSavedPeers({ engine }: { engine: ExternalEngineState | null }) {
   const t = useT();
+  const preset = useStore((s) => s.draft.preset);
+  const favorites = useStore((s) => s.favorites);
   const peers = engine?.savedPeers ?? [];
+  const [query, setQuery] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [aliasDraft, setAliasDraft] = useState("");
   const [pwPeerId, setPwPeerId] = useState<string | null>(null);
   const [pwDraft, setPwDraft] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  if (peers.length === 0) return null;
+  if (peers.length === 0) {
+    return (
+      <section className="devices">
+        <div className="section-head">
+          <h2 className="section-title">{t("devices.title")}</h2>
+        </div>
+        <p className="devices-empty">{t("devices.empty")}</p>
+      </section>
+    );
+  }
+
+  const favSet = new Set(favorites);
+  const q = query.trim().toLowerCase();
+  const shown = peers
+    .filter((p) => !q || p.id.toLowerCase().includes(q) || (p.alias ?? "").toLowerCase().includes(q))
+    .sort((a, b) => Number(favSet.has(b.id)) - Number(favSet.has(a.id)));
 
   const reconnect = async (peer: ExternalPeerView, mode: "desktop" | "file-transfer") => {
     if (!api.externalConnectPeer) return;
@@ -505,6 +688,7 @@ function ExternalSavedPeers({ engine }: { engine: ExternalEngineState | null }) 
         authMode: "password",
         password: null,
         mode,
+        quality: preset,
         saveDevice: true,
         savePassword: false,
         useDefaultPassword: true,
@@ -515,10 +699,10 @@ function ExternalSavedPeers({ engine }: { engine: ExternalEngineState | null }) 
     }
   };
 
-  const commitRename = async (id: string) => {
+  const commitRename = async (id: string, value: string | null) => {
     setEditingId(null);
-    if (!api.externalManagePeer) return;
-    const next = await api.externalManagePeer({ action: "rename", peerId: id, alias: aliasDraft.trim() || null });
+    if (value === null || !api.externalManagePeer) return;
+    const next = await api.externalManagePeer({ action: "rename", peerId: id, alias: value.trim() || null });
     store.setExternalEngine(next);
   };
 
@@ -538,67 +722,168 @@ function ExternalSavedPeers({ engine }: { engine: ExternalEngineState | null }) 
 
   const removePeer = async (id: string) => {
     if (!api.externalManagePeer) return;
+    store.removeFavorite(id);
     const next = await api.externalManagePeer({ action: "remove", peerId: id });
     store.setExternalEngine(next);
   };
 
+  const localeTag = getLang() === "zh" ? "zh-CN" : getLang() === "pt" ? "pt-BR" : "en";
+
   return (
-    <section className="devices-section" aria-labelledby="ext-devices-title">
+    <section className="devices" aria-labelledby="ext-devices-title">
       <div className="section-head">
         <h2 id="ext-devices-title" className="section-title">
           {t("devices.title")}
+          <span className="count">{peers.length}</span>
         </h2>
-        <span className="section-count">{peers.length}</span>
+        {peers.length >= SEARCH_FROM ? (
+          <label className="search">
+            <IconSearch size={14} />
+            <input
+              value={query}
+              placeholder={t("devices.search")}
+              aria-label={t("devices.search")}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+            />
+          </label>
+        ) : (
+          <span className="section-hint">{t("devices.hint")}</span>
+        )}
       </div>
+
       <div className="device-grid">
-        {peers.map((peer) => {
+        {shown.map((peer) => {
           const title = peer.alias || fmtExternalId(peer.id);
+          const pinned = favSet.has(peer.id);
+          const editing = editingId === peer.id;
+          const off = busyId === peer.id;
+          const status = peer.lastUsed > 0 ? relativeTime(peer.lastUsed, Date.now(), localeTag) : "";
           return (
-            <div key={peer.id} className="device-card">
-              <div className="device-main">
-                <span className="avatar">{title.slice(0, 1).toUpperCase()}</span>
-                <div className="device-info">
-                  {editingId === peer.id ? (
-                    <input
-                      className="text-input small"
-                      value={aliasDraft}
-                      autoFocus
-                      onChange={(e) => setAliasDraft(e.target.value)}
-                      onBlur={() => void commitRename(peer.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") void commitRename(peer.id);
-                        if (e.key === "Escape") setEditingId(null);
-                      }}
-                    />
-                  ) : (
-                    <div className="device-name-row">
-                      <span className="device-name" title={title}>
-                        {title}
+            <div
+              key={peer.id}
+              role="button"
+              tabIndex={0}
+              className={`device-item ${off ? "disabled" : ""} ${editing ? "editing" : ""}`}
+              style={pwPeerId === peer.id ? { flexWrap: "wrap" } : undefined}
+              title={[peer.alias, fmtExternalId(peer.id)].filter(Boolean).join(" · ")}
+              aria-disabled={off}
+              onClick={() => !off && !editing && pwPeerId !== peer.id && void reconnect(peer, "desktop")}
+              onKeyDown={(e) => {
+                if ((e.key === "Enter" || e.key === " ") && !off && !editing && pwPeerId !== peer.id) {
+                  e.preventDefault();
+                  void reconnect(peer, "desktop");
+                }
+              }}
+            >
+              <span className="avatar">{title.slice(0, 1).toUpperCase()}</span>
+              <span className="device-meta">
+                {editing ? (
+                  <input
+                    className="device-rename"
+                    autoFocus
+                    defaultValue={peer.alias ?? ""}
+                    maxLength={60}
+                    aria-label={t("devices.rename")}
+                    onClick={(e) => e.stopPropagation()}
+                    onFocus={(e) => e.target.select()}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Enter") void commitRename(peer.id, e.currentTarget.value);
+                      else if (e.key === "Escape") void commitRename(peer.id, null);
+                    }}
+                    onBlur={(e) => void commitRename(peer.id, e.currentTarget.value)}
+                  />
+                ) : (
+                  <span className="device-name">
+                    {pinned && (
+                      <span className="fav-star" aria-hidden="true">
+                        ★{" "}
                       </span>
-                      {peer.hasSavedPassword && (
-                        <span className="badge" title={t("extEngine.peerSavedPasswordBadge")}>
-                          <IconKey size={11} />
-                        </span>
-                      )}
-                    </div>
-                  )}
-                  <div className="device-sub mono">
-                    {fmtExternalId(peer.id)}
-                    {peer.lastUsed > 0 && ` · ${relativeTime(peer.lastUsed, Date.now(), getLang())}`}
-                  </div>
-                </div>
-              </div>
+                    )}
+                    {title}
+                    {peer.hasSavedPassword && (
+                      <span
+                        className="badge"
+                        style={{ marginLeft: 6 }}
+                        title={t("extEngine.peerSavedPasswordBadge")}
+                      >
+                        <IconKey size={11} />
+                      </span>
+                    )}
+                  </span>
+                )}
+                <span className="device-sub">
+                  <span className="device-code">{fmtExternalId(peer.id)}</span>
+                  {status && <span className="ellipsis">· {status}</span>}
+                </span>
+              </span>
+
+              {!editing && (
+                <span className="device-actions">
+                  <button
+                    type="button"
+                    className={`icon-btn pin-btn ${pinned ? "pinned" : ""}`}
+                    title={t(pinned ? "devices.unpin" : "devices.pin")}
+                    aria-label={t(pinned ? "devices.unpin" : "devices.pin")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      store.toggleFavorite(peer.id);
+                    }}
+                  >
+                    {pinned ? "★" : "☆"}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title={t("extEngine.peerPasswordAction")}
+                    aria-label={t("extEngine.peerPasswordAction")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPwPeerId(pwPeerId === peer.id ? null : peer.id);
+                      setPwDraft("");
+                    }}
+                  >
+                    <IconKey size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title={t("devices.rename")}
+                    aria-label={t("devices.rename")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingId(peer.id);
+                    }}
+                  >
+                    <IconPencil size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title={t("devices.forget")}
+                    aria-label={t("devices.forget")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void removePeer(peer.id);
+                    }}
+                  >
+                    <IconClose size={13} />
+                  </button>
+                </span>
+              )}
 
               {pwPeerId === peer.id && (
-                <div className="local-pw-row" style={{ marginTop: 8 }}>
+                <div className="device-pw-bar" onClick={(e) => e.stopPropagation()}>
                   <input
                     type="password"
-                    className="text-input small"
+                    className="text-input"
                     value={pwDraft}
                     placeholder={t("extEngine.passwordPlaceholder")}
                     autoFocus
                     onChange={(e) => setPwDraft(e.target.value)}
                     onKeyDown={(e) => {
+                      e.stopPropagation();
                       if (e.key === "Enter") void commitPeerPassword(peer.id);
                       if (e.key === "Escape") (setPwPeerId(null), setPwDraft(""));
                     }}
@@ -632,51 +917,11 @@ function ExternalSavedPeers({ engine }: { engine: ExternalEngineState | null }) 
                   </button>
                 </div>
               )}
-
-              <div className="device-actions">
-                <button
-                  type="button"
-                  className="primary-btn small"
-                  disabled={busyId === peer.id}
-                  onClick={() => void reconnect(peer, "desktop")}
-                >
-                  {t("connect.go")}
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title={t("extEngine.peerPasswordAction")}
-                  onClick={() => {
-                    setPwPeerId(pwPeerId === peer.id ? null : peer.id);
-                    setPwDraft("");
-                  }}
-                >
-                  <IconKey size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title={t("devices.rename")}
-                  onClick={() => {
-                    setEditingId(peer.id);
-                    setAliasDraft(peer.alias ?? "");
-                  }}
-                >
-                  <IconPencil size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn danger"
-                  title={t("devices.forget")}
-                  onClick={() => void removePeer(peer.id)}
-                >
-                  <IconTrash size={14} />
-                </button>
-              </div>
             </div>
           );
         })}
       </div>
+      {shown.length === 0 && <p className="devices-empty">{t("devices.noMatch")}</p>}
     </section>
   );
 }

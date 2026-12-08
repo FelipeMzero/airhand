@@ -68,6 +68,9 @@ pub struct ExternalConnectRequest {
     /// `"desktop"` | `"file-transfer"`
     #[serde(default = "default_conn_mode")]
     pub mode: String,
+    /// Preset de qualidade do iRemote (`saver` | `balanced` | `smooth` | `hd` | `native`)
+    #[serde(default)]
+    pub quality: Option<String>,
     /// Salvar dispositivo na lista "Meus dispositivos"
     #[serde(default = "default_true")]
     pub save_device: bool,
@@ -616,6 +619,100 @@ pub fn set_relay_server(
     Ok(build_state(&store))
 }
 
+/// Sincroniza tema (claro/escuro/sistema) e idioma do iRemote no motor RustDesk embarcado
+/// para que as janelas de sessão tenham a mesma aparência e idioma do iRemote.
+pub fn sync_appearance(theme_code: Option<&str>, lang_code: Option<&str>) {
+    let Some(engine) = find_engine_exe() else {
+        return;
+    };
+    if let Some(theme) = theme_code {
+        let rd_theme = match theme {
+            "dark" => "dark",
+            "light" => "light",
+            _ => "system",
+        };
+        let _ = run_engine_cli(&engine, &["--option", "theme", rd_theme]);
+    }
+    if let Some(lang) = lang_code {
+        let rd_lang = match lang {
+            "pt" => "ptbr",
+            "zh" => "cn",
+            _ => "en",
+        };
+        let _ = run_engine_cli(&engine, &["--option", "lang", rd_lang]);
+    }
+    // Aparência limpa na barra de ferramentas da sessão remota
+    let _ = run_engine_cli(&engine, &["--option", "show-monitors-toolbar", "Y"]);
+    let _ = run_engine_cli(&engine, &["--option", "view-style", "shrink"]);
+}
+
+/// Aplica o preset de qualidade escolhido na UI do iRemote no motor RustDesk antes da sessão.
+fn apply_quality_preset(engine: &Path, quality: Option<&str>) {
+    let Some(q) = quality.map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let rd_quality = match q {
+        "saver" => "low",
+        "balanced" => "balanced",
+        "smooth" | "hd" | "native" => "best",
+        _ => "balanced",
+    };
+    let _ = run_engine_cli(engine, &["--option", "image-quality", rd_quality]);
+}
+
+/// No Windows, renomeia silenciosamente janelas de sessão do motor embarcado para exibir
+/// "iRemote Externo" em vez de "RustDesk" na barra de título e barra de tarefas.
+#[cfg(windows)]
+fn rebrand_session_window(pid: u32, peer_label: String) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GW_HWNDNEXT, GetTopWindow, GetWindow, GetWindowTextW, GetWindowThreadProcessId,
+        SetWindowTextW,
+    };
+    use windows::core::HSTRING;
+
+    std::thread::spawn(move || {
+        for _ in 0..24 {
+            std::thread::sleep(Duration::from_millis(350));
+            let Ok(mut hwnd) = (unsafe { GetTopWindow(None) }) else {
+                continue;
+            };
+            let mut renamed = false;
+            let mut guard = 0usize;
+            while !hwnd.0.is_null() && guard < 4096 {
+                guard += 1;
+                let mut win_pid = 0u32;
+                unsafe {
+                    GetWindowThreadProcessId(hwnd, Some(&mut win_pid));
+                }
+                if win_pid == pid {
+                    let mut buf = [0u16; 512];
+                    let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
+                    if len > 0 {
+                        let title = String::from_utf16_lossy(&buf[..len as usize]);
+                        if title.contains("RustDesk") {
+                            let new_title = title.replace("RustDesk", "iRemote Externo");
+                            let _ = unsafe { SetWindowTextW(hwnd, &HSTRING::from(new_title)) };
+                            renamed = true;
+                        } else if title.eq_ignore_ascii_case("rustdesk") || title == peer_label {
+                            let new_title = format!("{peer_label} — iRemote Externo");
+                            let _ = unsafe { SetWindowTextW(hwnd, &HSTRING::from(new_title)) };
+                            renamed = true;
+                        }
+                    }
+                }
+                hwnd = match unsafe { GetWindow(hwnd, GW_HWNDNEXT) } {
+                    Ok(next) => next,
+                    Err(_) => break,
+                };
+            }
+            if renamed {
+                // Faz mais 2 passagens curtas caso o Flutter atualize o título após autenticar
+                std::thread::sleep(Duration::from_millis(900));
+            }
+        }
+    });
+}
+
 /// Conecta a uma máquina remota pelo motor externo usando o mesmo método de conexão do iRemote
 /// (ID/IP + Senha de acesso remoto / Pedir aceite / Código temporário 6 dígitos + cofre DPAPI).
 pub fn connect_peer(req: ExternalConnectRequest) -> Result<ExternalEngineState, String> {
@@ -626,6 +723,9 @@ pub fn connect_peer(req: ExternalConnectRequest) -> Result<ExternalEngineState, 
     if clean_id.is_empty() {
         return Err("Informe um ID externo ou endereço IP válido.".into());
     }
+
+    // Aplica o preset de qualidade escolhido na UI do iRemote antes de abrir a sessão.
+    apply_quality_preset(&engine, req.quality.as_deref());
 
     let mut store = load_store();
     let existing = store.peers.iter().find(|p| p.id == clean_id);
@@ -669,8 +769,9 @@ pub fn connect_peer(req: ExternalConnectRequest) -> Result<ExternalEngineState, 
         }
     };
 
-    // Inicia a sessão remota no motor RustDesk embarcado.
+    // Inicia a sessão remota no motor RustDesk embarcado com identidade iRemote Externo.
     let mut cmd = Command::new(&engine);
+    cmd.env("RUSTDESK_APPNAME", "iRemote Externo");
     if req.mode == "file-transfer" {
         cmd.arg("--file-transfer").arg(&clean_id);
     } else {
@@ -679,8 +780,14 @@ pub fn connect_peer(req: ExternalConnectRequest) -> Result<ExternalEngineState, 
     if let Some(ref pw) = effective_password {
         cmd.arg("--password").arg(pw);
     }
-    cmd.spawn()
+    let child = cmd
+        .spawn()
         .map_err(|e| format!("Falha ao iniciar sessão externa: {e}"))?;
+
+    #[cfg(windows)]
+    rebrand_session_window(child.id(), clean_id.clone());
+    #[cfg(not(windows))]
+    let _ = child;
 
     // Atualiza histórico "Meus Dispositivos" e cofre DPAPI do peer.
     if req.save_device {
