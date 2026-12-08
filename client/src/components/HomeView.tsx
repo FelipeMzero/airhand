@@ -1039,7 +1039,7 @@ function HostDirectory() {
   const online = server.state === "connected";
   const preconfigured = !!app?.unattendedPreconfigured;
   const ldapActive = !!app?.ldapEnabled;
-  const serverDisabled = app?.unattendedEnabled === false;
+  const serverDisabled = online && app?.unattendedEnabled === false;
   const canSearch = online && !loading && !serverDisabled && (preconfigured || unattendedPassword.trim().length > 0);
 
   const runSearch = useCallback(

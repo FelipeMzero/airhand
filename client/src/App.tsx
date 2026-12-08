@@ -93,6 +93,11 @@ function Main() {
 
   useEffect(() => {
     const unLang = api.onLangChanged(setLang);
+    const refreshAppInfo = () =>
+      void api.appInfo().then((info) => {
+        store.setApp(info);
+        setLang(info.lang);
+      }).catch(() => {});
     void api.appInfo().then((info) => {
       store.setApp(info);
       setLang(info.lang);
@@ -100,7 +105,16 @@ function Main() {
         void api.externalEngineStatus().then(store.setExternalEngine).catch(() => {});
       }
     });
-    void api.serverStatus().then(store.setServer);
+    const applyServerStatus = (next: Parameters<typeof store.setServer>[0]) => {
+      const prevState = store.get().server.state;
+      store.setServer(next);
+      // Ao conectar no servidor (LAN ou fallback playit.gg), atualiza appInfo para refletir
+      // unattendedEnabled e ldapEnabled reais anunciados no ServerHello.
+      if (next.state === "connected" && (prevState !== "connected" || store.get().app?.unattendedEnabled === false)) {
+        refreshAppInfo();
+      }
+    };
+    void api.serverStatus().then(applyServerStatus);
     // 本机的被控端（桌面版）：主页上的控制码、谁在控制本机，设置里本机的选项
     const unHost = api.host?.onChanged(store.setHost);
     void api.host?.state().then(store.setHost);
@@ -121,7 +135,7 @@ function Main() {
       if (pw) store.hydrateUnattendedPassword(pw);
     }).catch(() => {});
     void supportedDecoders().then(store.setDecoders);
-    const unStatus = api.onServerStatus(store.setServer);
+    const unStatus = api.onServerStatus(applyServerStatus);
     const unOnline = api.onHostOnline(store.hostOnline);
     // 关闭窗口（标题栏的关闭按钮、任务栏、Alt+F4、macOS 的红灯）：有会话时先确认
     const unClose = api.frame?.onCloseRequested(allowClose);
