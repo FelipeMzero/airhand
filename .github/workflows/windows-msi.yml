@@ -296,7 +296,7 @@ jobs:
           Copy-Item -Path $engineSrc -Destination $engineDst -Recurse -Force
           # Remove drivers opcionais pesados se não necessários para manter o instalador enxuto
           if (Test-Path "$engineDst\drivers") { Remove-Item -Recurse -Force "$engineDst\drivers" }
-          Write-Host "Extracted RustDesk engine files from $engineSrc:"
+          Write-Host "Extracted RustDesk engine files from ${engineSrc}:"
           Get-ChildItem -Path $engineDst | Select-Object Name, Length | Format-Table -AutoSize
 
       - name: Build iRemote Externo NSIS installer (PT-BR / HRMJ / ISMS / Sem Servidor + Senha pós-instalação)
