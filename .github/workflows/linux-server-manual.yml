@@ -1,0 +1,42 @@
+name: Build Linux Server & Web (Manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux-server:
+    name: Build Linux x64 Server & Web (Debian 12)
+    runs-on: ubuntu-latest
+    container:
+      image: rust:1-bookworm
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run server, link, proto and web tests
+        run: |
+          cargo test --workspace
+          cargo test --manifest-path web/Cargo.toml
+
+      - name: Build release Linux x64 binaries (airhand-server & airhand-web)
+        run: |
+          cargo build --release -p airhand-server
+          cargo build --release --manifest-path web/Cargo.toml
+          mkdir -p dist-linux
+          cp target/release/airhand-server dist-linux/airhand-server
+          cp web/target/release/airhand-web dist-linux/airhand-web
+          (cd dist-linux && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist-linux
+
+      - name: Upload Linux server binaries artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: iremote-linux-x64-server
+          path: dist-linux/*
+          if-no-files-found: error

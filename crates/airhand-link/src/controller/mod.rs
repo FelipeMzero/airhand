@@ -380,6 +380,9 @@ pub struct ConnectOptions {
     /// 可选的服务器无人值守访问密码：通过服务器校验后可免配对码建立端到端加密会话
     #[serde(default)]
     pub unattended_password: Option<String>,
+    /// Solicita aceite interativo na tela do usuário remoto (Aceitar / Recusar).
+    #[serde(default)]
+    pub request_consent: bool,
 }
 
 impl std::fmt::Debug for ConnectOptions {
@@ -396,6 +399,7 @@ impl std::fmt::Debug for ConnectOptions {
             .field("view", &self.view)
             .field("privacy", &self.privacy)
             .field("terminal", &self.terminal)
+            .field("request_consent", &self.request_consent)
             .field(
                 "has_unattended_password",
                 &self
@@ -539,6 +543,16 @@ impl ControllerService {
             opts.privacy,
         );
         intro.terminal = opts.terminal;
+        intro.request_consent = opts.request_consent;
+        let unattended_password = opts
+            .unattended_password
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        // Também envia a senha no intro criptografado (Noise) para permitir validação local no host
+        // quando configurada uma senha local de acesso não supervisionado.
+        if opts.pairing.is_none() && !opts.request_consent {
+            intro.local_password = unattended_password.clone();
+        }
         let (initiator, init) = secure::initiate(InitiatorParams {
             code,
             me: &self.inner.identity,
@@ -547,10 +561,6 @@ impl ControllerService {
             intro: &intro,
         })
         .map_err(Problem::failed)?;
-        let unattended_password = opts
-            .unattended_password
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
         let resume = opts.resume;
         let live = self
             .inner
@@ -699,6 +709,188 @@ impl ControllerService {
             host_name: grant.host_name,
             host_os: grant.host_os,
             resume: grant.resume,
+            host_key: secure::hex(&peer),
+            safety,
+        })
+    }
+
+    /// Descobre computadores iRemote diretamente na rede local (LAN), sem precisar do servidor relay.
+    pub async fn search_lan(&self, query: &str) -> Vec<crate::lan::LanHostInfo> {
+        crate::lan::discover(query, Duration::from_millis(500)).await
+    }
+
+    /// Conecta diretamente a um host na rede local (`ip`, `ip:porta` ou `hostname`) via QUIC + Noise E2E,
+    /// sem depender do servidor relay.
+    pub async fn connect_direct(
+        &self,
+        addr: &str,
+        code: Option<&str>,
+        opts: ConnectOptions,
+        ui: Arc<dyn SessionUi>,
+        frontend: Frontend,
+    ) -> Result<SessionInfo, Problem> {
+        let trimmed = addr.trim();
+        if trimmed.is_empty() {
+            return Err(Problem::failed("target address is empty"));
+        }
+        let sock_addr: std::net::SocketAddr = if let Ok(sa) = trimmed.parse() {
+            sa
+        } else if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
+            std::net::SocketAddr::new(ip, crate::lan::DIRECT_PORT)
+        } else {
+            let target = if trimmed.contains(':') {
+                trimmed.to_string()
+            } else {
+                format!("{trimmed}:{}", crate::lan::DIRECT_PORT)
+            };
+            tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host(target))
+                .await
+                .map_err(|_| Problem::failed("hostname resolution timed out"))?
+                .map_err(|e| Problem::failed(format!("cannot resolve host '{trimmed}': {e}")))?
+                .find(|a| a.is_ipv4())
+                .ok_or_else(|| Problem::failed(format!("no IPv4 address found for '{trimmed}'")))?
+        };
+
+        let parsed_code = code.and_then(airhand_proto::parse_code).unwrap_or(0);
+        let pairing = match opts.pairing.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(p) => Some(airhand_proto::parse_pairing(p).ok_or(Problem::PairingFailed)?),
+        };
+        let host_key = match opts.host_key.as_deref() {
+            None | Some("") => None,
+            Some(k) => {
+                Some(secure::unhex32(k).ok_or_else(|| Problem::failed("invalid saved host key"))?)
+            }
+        };
+        let mut intro = secure::controller_intro(
+            &self.inner.cfg.name,
+            &self.inner.cfg.os,
+            opts.settings,
+            opts.audio,
+            opts.view,
+            opts.privacy,
+        );
+        intro.terminal = opts.terminal;
+        intro.request_consent = opts.request_consent;
+        let local_pw = opts
+            .unattended_password
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if pairing.is_none() && !opts.request_consent {
+            intro.local_password = local_pw;
+        }
+        let (initiator, init) = secure::initiate(InitiatorParams {
+            code: parsed_code,
+            me: &self.inner.identity,
+            host_key,
+            pairing: pairing.as_deref(),
+            intro: &intro,
+        })
+        .map_err(Problem::failed)?;
+
+        let (endpoint, conn, router, router_task, grant) = crate::lan::connect_direct_quic(
+            sock_addr,
+            init,
+            parsed_code,
+            &self.inner.cfg.name,
+        )
+        .await
+        .map_err(|e| Problem::from_error(e, Problem::failed))?;
+
+        let link = establish(&router, &conn, grant.session_id, initiator)
+            .await
+            .map_err(|e| Problem::from_error(e, Problem::failed))?;
+        let (peer, safety) = (link.peer, link.safety.clone());
+        let arrivals = Arc::new(Mutex::new(session::arrivals()));
+
+        let sid = self.inner.next_sid.fetch_add(1, Ordering::Relaxed) + 1;
+        let (tx, rx) = queue::channel();
+        let (bulk_tx, bulk_rx) = mpsc::channel(BULK_QUEUE);
+        let (mic_tx, mic_rx) = mpsc::channel(MIC_QUEUE);
+        let mic = Mic {
+            tx: mic_tx,
+            on: AtomicBool::new(false),
+        };
+        let (file_keys, file_streams) = link.files;
+        let (files, files_task) = Files::start(
+            grant.session_id,
+            link.paths.clone(),
+            file_keys,
+            None,
+            ControllerPeer(Mutex::new(Some((tx.clone(), bulk_tx.clone())))),
+            file_streams,
+        );
+        let remote: Arc<Mutex<Option<RemoteOffer>>> = Arc::default();
+        let feedback = Arc::new(session::Feedback::new(link.datagrams));
+        let (offers_tx, _offers_rx) = mpsc::channel(1);
+        let (mode, clipboard) = match frontend {
+            Frontend::Desktop { clipboard, sync } => {
+                let enabled = Arc::new(AtomicBool::new(sync));
+                let mode = session::Mode::Desktop {
+                    clip: Arc::new(Mutex::new(clipboard)),
+                    enabled: enabled.clone(),
+                };
+                (mode, Some(enabled))
+            }
+            Frontend::Browser => (session::Mode::Browser, None),
+        };
+        let io = session::SessionIo {
+            control: link.control,
+            bulk: (link.bulk.0, bulk_rx, link.bulk.1),
+            bulk_tx: bulk_tx.clone(),
+            recv: link.receiver,
+            ui,
+            mode,
+            arrivals: arrivals.clone(),
+            feedback: feedback.clone(),
+            paths: link.paths,
+            direct: session::Direct {
+                offers: offers_tx,
+                task: Box::pin(std::future::pending()),
+            },
+            mic: (grant.session_id, mic_rx, link.mic),
+            files: (files.clone(), files_task),
+            remote: remote.clone(),
+        };
+        let registration = link.registration;
+        let inner = self.inner.clone();
+        let tx2 = tx.clone();
+        let mut sessions = self.inner.sessions.lock().unwrap();
+        let handle = self.inner.rt.spawn(async move {
+            let _endpoint = endpoint;
+            let _conn = conn;
+            let _router_task = router_task;
+            let _registration = registration;
+            session::run(sid, io, tx2, rx).await;
+            inner.sessions.lock().unwrap().remove(&sid);
+        });
+        sessions.insert(
+            sid,
+            SessionHandle {
+                tx,
+                bulk: bulk_tx,
+                task: handle.abort_handle(),
+                clipboard,
+                arrivals,
+                feedback,
+                mic,
+                files,
+                held: Arc::default(),
+                remote,
+            },
+        );
+        let display_code = if grant.code != 0 {
+            airhand_proto::format_code(grant.code)
+        } else {
+            format!("LAN:{sock_addr}")
+        };
+        info!(sid, %sock_addr, host = %grant.host_name, %safety, "direct LAN session established");
+        Ok(SessionInfo {
+            sid,
+            code: display_code,
+            host_name: grant.host_name,
+            host_os: grant.host_os,
+            resume: ResumeToken::default(),
             host_key: secure::hex(&peer),
             safety,
         })

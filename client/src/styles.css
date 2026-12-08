@@ -3281,3 +3281,198 @@ label.row-title {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ───────── Logos Institucionais HRMJ + ISMS (canto superior esquerdo) ───────── */
+.brand-logos {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  border-radius: var(--r);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.brand-logos.compact {
+  height: 28px;
+  padding: 2px 9px;
+  margin-left: 8px;
+  margin-right: 4px;
+  gap: 8px;
+  border-radius: 7px;
+  align-self: center;
+}
+:root[data-theme="dark"] .brand-logos {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.brand-logo {
+  display: block;
+  height: 30px;
+  width: auto;
+  object-fit: contain;
+}
+.brand-logos.compact .brand-logo {
+  height: 20px;
+}
+.brand-logos.compact .brand-logo.isms {
+  height: 18px;
+}
+.brand-sep {
+  width: 1px;
+  height: 18px;
+  background: #d4d4d8;
+  flex-shrink: 0;
+}
+.brand-logos.compact .brand-sep {
+  height: 14px;
+}
+
+/* ───────── Botão Acesso Externo (RustDesk) na barra superior ───────── */
+.title-ext-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: background 120ms var(--ease), color 120ms var(--ease);
+}
+.title-ext-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* ───────── Banner OTA na Home e Notas de Versão ───────── */
+.ota-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border-radius: var(--r-md);
+  background: var(--good-soft);
+  border: 1px solid color-mix(in srgb, var(--good) 28%, transparent);
+}
+.ota-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 13px;
+}
+.ota-banner-snippet {
+  color: var(--text-2);
+}
+.ota-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.update-notes {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  background: var(--sunken);
+  border: 1px solid var(--border);
+}
+.update-notes-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  margin-bottom: 6px;
+}
+.update-notes-body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+/* ───────── LAN Direta, Aceite Interativo, Limpar Histórico e Diagnóstico ───────── */
+.badge.lan {
+  background: var(--good-soft);
+  color: var(--good);
+  border: 1px solid color-mix(in srgb, var(--good) 28%, transparent);
+}
+.consent-request-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+.consent-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 10px 0 14px;
+}
+.consent-countdown {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--warn);
+}
+.consent-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.confirm-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  margin: 12px 0 16px;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  background: var(--sunken);
+}
+.local-pw-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  margin-top: 6px;
+}
+.local-pw-row .text-input {
+  flex: 1;
+  min-width: 180px;
+}
+.diag-results {
+  gap: 8px;
+}
+.diag-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.diag-line .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.diag-line.good .dot {
+  background: var(--good-dot);
+}
+.diag-line.bad .dot {
+  background: var(--bad-dot);
+}
+.ext-status-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}

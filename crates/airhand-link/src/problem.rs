@@ -68,6 +68,12 @@ pub enum Problem {
     PeerIncompatible { peer: u16, ours: u16 },
     /// 要开远程终端，对方不提供：那台设备不支持（手机），或者对方的用户关掉了"允许远程终端"。不自动重连
     TerminalUnavailable,
+    /// O usuário na máquina remota recusou a solicitação de acesso interativo.
+    ConsentDenied,
+    /// Tempo esgotado aguardando o usuário remoto aceitar a solicitação de acesso.
+    ConsentTimeout,
+    /// Aceite interativo indisponível nesta máquina remota.
+    ConsentUnavailable,
 
     // ── 会话 ──
     /// 被控端结束了会话（会话流关闭）
@@ -126,6 +132,9 @@ impl Problem {
                 | Problem::PairingUnavailable
                 | Problem::PeerIncompatible { .. }
                 | Problem::TerminalUnavailable
+                | Problem::ConsentDenied
+                | Problem::ConsentTimeout
+                | Problem::ConsentUnavailable
                 | Problem::InvalidUnattendedPassword
                 | Problem::UnattendedDisabled
         )
@@ -173,6 +182,13 @@ impl fmt::Display for Problem {
             ),
             Problem::TerminalUnavailable => {
                 f.write_str("the host doesn't offer a remote terminal (unsupported or turned off)")
+            }
+            Problem::ConsentDenied => f.write_str("the user at the host declined the connection"),
+            Problem::ConsentTimeout => {
+                f.write_str("timed out waiting for the user at the host to accept")
+            }
+            Problem::ConsentUnavailable => {
+                f.write_str("interactive approval is not available on this host")
             }
             Problem::HostEnded => f.write_str("the host ended the session"),
             Problem::HostUnresponsive => f.write_str("the host stopped responding"),

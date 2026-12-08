@@ -16,6 +16,7 @@ import type {
   FileEntry,
   FileError,
   HostDirectoryEntry,
+  LanHostInfo,
   Problem,
   ServerState,
   SessionEvent,
@@ -184,7 +185,7 @@ export class ConsoleLink {
     this.worker.postMessage(m, transfer);
   }
 
-  private call<T>(cmd: string, args: object = {}): Promise<T> {
+  private call<T>(cmd: string, args: object = {}, timeoutMs = CALL_TIMEOUT_MS): Promise<T> {
     if (!this.connected) return Promise.reject(LOST);
     if (this.pending.size >= MAX_PENDING) {
       this.post({ t: "close", reason: "too many pending calls" });
@@ -197,7 +198,7 @@ export class ConsoleLink {
         reject(LOST);
         // 回复丢了（不应该发生）：断开重来，免得那边留下没人管的会话
         this.post({ t: "close", reason: "command timeout" });
-      }, CALL_TIMEOUT_MS);
+      }, timeoutMs);
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
       this.post({ t: "send", text: JSON.stringify({ id, cmd, ...args }) });
     });
@@ -392,6 +393,10 @@ export class ConsoleLink {
     });
   }
 
+  searchLan(query: string): Promise<LanHostInfo[]> {
+    return this.call<LanHostInfo[]>("searchLan", { query });
+  }
+
   view(canvas: HTMLCanvasElement, out: ViewOutput): MediaView {
     const id = this.nextView++;
     const offscreen = canvas.transferControlToOffscreen();
@@ -432,7 +437,36 @@ export class ConsoleLink {
     if (view) this.post({ t: "bind", ch, id: view.id });
     try {
       // connect 命令是控制码、ch、剪贴板开关加上 ConnectOptions 的字段（和 Android 一样）
-      const info = await this.call<SessionInfo>("connect", { ...opts, code, ch, clipboard });
+      const timeout = opts.requestConsent ? 60_000 : CALL_TIMEOUT_MS;
+      const info = await this.call<SessionInfo>("connect", { ...opts, code, ch, clipboard }, timeout);
+      chan.sid = info.sid;
+      if (this.chans.get(ch) === chan) this.post({ t: "sid", ch, sid: info.sid });
+      return info;
+    } catch (e) {
+      this.unbind(ch);
+      throw e;
+    }
+  }
+
+  async connectDirect(
+    addr: string,
+    code: string | null,
+    opts: ConnectOptions,
+    view: MediaView | null,
+    onEvent: (ev: SessionEvent) => void,
+    clipboard: boolean,
+  ): Promise<SessionInfo> {
+    const ch = this.nextCh++;
+    const chan: Chan = { sid: null, onEvent };
+    this.chans.set(ch, chan);
+    if (view) this.post({ t: "bind", ch, id: view.id });
+    try {
+      const timeout = opts.requestConsent ? 60_000 : CALL_TIMEOUT_MS;
+      const info = await this.call<SessionInfo>(
+        "connectDirect",
+        { ...opts, addr, code, ch, clipboard },
+        timeout,
+      );
       chan.sid = info.sid;
       if (this.chans.get(ch) === chan) this.post({ t: "sid", ch, sid: info.sid });
       return info;

@@ -2,7 +2,17 @@
 // "我的设备"保存在 config.toml 里（见 actions.ts 的 saveDevices）；画面增强、本地光标、滚屏方式是这台电脑自己显示的偏好，
 // 和对方无关，存在 WebView / 浏览器的 localStorage 里；其余只在控制台打开期间有效。
 import { useCallback, useSyncExternalStore } from "react";
-import type { AppInfo, Codec, HostState, Problem, QualitySettings, SavedDevice, ServerState, UpdateStatus } from "./api";
+import type {
+  AppInfo,
+  Codec,
+  HostDirectoryEntry,
+  HostState,
+  Problem,
+  QualitySettings,
+  SavedDevice,
+  ServerState,
+  UpdateStatus,
+} from "./api";
 import { fmtCode } from "./devices";
 import { ENHANCE_LEVELS, type EnhanceLevel } from "./enhance";
 import { SCROLL_STYLES, type ScrollStyle } from "./scroll-style";
@@ -50,6 +60,7 @@ export type Confirm =
   | { kind: "close"; sessions: number }
   | { kind: "newCode" }
   | { kind: "forgetPaired"; n: number }
+  | { kind: "clearHistory" }
   | { kind: "quit" };
 
 interface State {
@@ -104,9 +115,14 @@ interface State {
   unattendedPreloaded: boolean;
   /** Códigos de dispositivos fixados/favoritos (exibidos primeiro em Meus dispositivos) */
   favorites: string[];
+  /** Histórico recente de IPs / hostnames pesquisados ou conectados */
+  searchHistory: string[];
+  /** Cache local do último diretório AD consultado (para resiliência em oscilações de rede) */
+  cachedDirectory: { entries: HostDirectoryEntry[]; savedAt: number } | null;
 }
 
 const MAX_RECENT = 8;
+const MAX_SEARCH_HISTORY = 15;
 const ENHANCE_KEY = "airhand.enhance";
 const LOCAL_CURSOR_KEY = "airhand.localCursor";
 const SCROLL_STYLE_KEY = "airhand.scrollStyle";
@@ -114,6 +130,8 @@ const LEGACY_UNATTENDED_PW_KEY = "airhand.unattendedPassword";
 const UNATTENDED_REM_KEY = "iremote.rememberUnattended";
 const LEGACY_UNATTENDED_REM_KEY = "airhand.rememberUnattended";
 const FAVORITES_KEY = "iremote.favorites";
+const SEARCH_HISTORY_KEY = "iremote.searchHistory";
+const DIR_CACHE_KEY = "iremote.directoryCache";
 
 /** Hook opcional (desktop DPAPI) para salvar/apagar senha criptografada sem escrever em localStorage */
 let securePasswordSaver: ((password: string | null) => void) | null = null;
@@ -126,6 +144,33 @@ function loadFavorites(): string[] {
     return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string") : [];
   } catch {
     return [];
+  }
+}
+
+function loadSearchHistory(): string[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(SEARCH_HISTORY_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr)
+      ? arr.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, MAX_SEARCH_HISTORY)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadCachedDirectory(): { entries: HostDirectoryEntry[]; savedAt: number } | null {
+  try {
+    const raw = globalThis.sessionStorage?.getItem(DIR_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { entries?: unknown; savedAt?: unknown };
+    if (Array.isArray(parsed.entries) && typeof parsed.savedAt === "number") {
+      return { entries: parsed.entries as HostDirectoryEntry[], savedAt: parsed.savedAt };
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -257,6 +302,8 @@ let state: State = {
   rememberUnattended: loadRememberUnattended(),
   unattendedPreloaded: initialWebPw.trim().length > 0,
   favorites: loadFavorites(),
+  searchHistory: loadSearchHistory(),
+  cachedDirectory: loadCachedDirectory(),
 };
 
 const listeners = new Set<() => void>();
@@ -482,6 +529,44 @@ export const store = {
     if (v) store.setView(v);
   },
   setDevices: (devices: SavedDevice[], saved = state.devicesSaved) => set({ devices, devicesSaved: saved }),
+
+  addSearchHistory: (query: string) => {
+    const q = query.trim();
+    if (!q) return;
+    const next = [q, ...state.searchHistory.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(
+      0,
+      MAX_SEARCH_HISTORY,
+    );
+    saveLocal(SEARCH_HISTORY_KEY, JSON.stringify(next));
+    set({ searchHistory: next });
+  },
+
+  setCachedDirectory: (entries: HostDirectoryEntry[]) => {
+    const payload = { entries, savedAt: Date.now() };
+    try {
+      globalThis.sessionStorage?.setItem(DIR_CACHE_KEY, JSON.stringify(payload));
+    } catch {
+      // sessionStorage indisponível
+    }
+    set({ cachedDirectory: payload });
+  },
+
+  clearHistoryState: () => {
+    try {
+      globalThis.localStorage?.removeItem(FAVORITES_KEY);
+      globalThis.localStorage?.removeItem(SEARCH_HISTORY_KEY);
+      globalThis.sessionStorage?.removeItem(DIR_CACHE_KEY);
+    } catch {
+      // storage indisponível
+    }
+    set({
+      devices: [],
+      recent: [],
+      favorites: [],
+      searchHistory: [],
+      cachedDirectory: null,
+    });
+  },
 
   setConfirm: (confirm: Confirm) => set({ confirm }),
 };

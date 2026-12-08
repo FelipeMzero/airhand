@@ -110,6 +110,7 @@ const GIVE_UP = new Set<Problem["kind"]>([
   "codeNotFound", "rateLimited", "invalidCode", "kicked",
   "invalidUnattendedPassword", "unattendedDisabled",
   "hostKeyChanged", "pairingRequired", "pairingFailed", "pairingUnavailable", "peerIncompatible",
+  "consentDenied", "consentTimeout", "consentUnavailable",
 ]);
 /** 与服务器（网页版还有控制端服务）的连接断了：等重新连上再试，不计入重试次数 */
 const NO_SERVER = new Set<Problem["kind"]>(["notConnected", "serverLost", "serverUnreachable", "consoleLost"]);
@@ -241,6 +242,10 @@ export class RemoteSession implements GamepadTarget {
   private pairing: string | null = null;
   /** Senha de acesso não supervisionado (quando usada) */
   private unattendedPassword: string | null = null;
+  /** Solicitar aceite interativo na tela do usuário remoto */
+  private requestConsent = false;
+  /** Endereço IP:porta LAN direto (quando conectando sem servidor relay) */
+  readonly directAddr: string | null = null;
   /** 最近一次开始连接、最近一次收到对方上线通知的时刻 */
   private attemptAt = 0;
   private onlineAt = -1;
@@ -311,6 +316,8 @@ export class RemoteSession implements GamepadTarget {
     saved?: Pick<SavedDevice, "resume" | "name" | "os" | "hostKey" | "mouse" | "swapCtrlCommand">,
     pairing?: string | null,
     unattendedPassword?: string | null,
+    requestConsent = false,
+    directAddr?: string | null,
   ) {
     this.code = code;
     this.codeNum = Number(code.replace(/\D/g, ""));
@@ -323,6 +330,8 @@ export class RemoteSession implements GamepadTarget {
     }
     this.pairing = pairing ?? null;
     this.unattendedPassword = unattendedPassword || null;
+    this.requestConsent = requestConsent;
+    this.directAddr = directAddr || null;
     this.screen = document.createElement("div");
     this.screen.className = "remote-screen";
     this.screen.tabIndex = 0;
@@ -468,22 +477,33 @@ export class RemoteSession implements GamepadTarget {
     this.placeCanvases(view.map((v) => v.display));
     this.sentView = null;
     try {
-      info = await api.connect(
-        this.code,
-        {
-          resume: this.resume,
-          hostKey: this.hostKey,
-          pairing: this.pairing,
-          settings: sent,
-          audio,
-          view,
-          privacy: this.privacyWanted,
-          ...(this.unattendedPassword ? { unattendedPassword: this.unattendedPassword } : {}),
-        },
-        this.view,
-        onEvent,
-        this.clipboardSync,
-      );
+      const connectOpts = {
+        resume: this.resume,
+        hostKey: this.hostKey,
+        pairing: this.pairing,
+        settings: sent,
+        audio,
+        view,
+        privacy: this.privacyWanted,
+        ...(this.unattendedPassword ? { unattendedPassword: this.unattendedPassword } : {}),
+        ...(this.requestConsent ? { requestConsent: true } : {}),
+      };
+      info = this.directAddr
+        ? await api.connectDirect(
+            this.directAddr,
+            /^\d{6}$/.test(this.code) ? this.code : null,
+            connectOpts,
+            this.view,
+            onEvent,
+            this.clipboardSync,
+          )
+        : await api.connect(
+            this.code,
+            connectOpts,
+            this.view,
+            onEvent,
+            this.clipboardSync,
+          );
     } catch (e) {
       // A Closed event already decided whether to retry. An old failure must
       // not overwrite that decision, or restart a deliberately declined call.
@@ -501,6 +521,7 @@ export class RemoteSession implements GamepadTarget {
     this.hostKey = info.hostKey;
     this.safety = info.safety;
     this.pairing = null;
+    this.requestConsent = false;
     this.connectedOnce = true;
     this.sid = info.sid;
     this.hostName = info.hostName;

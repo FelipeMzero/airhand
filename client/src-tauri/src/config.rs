@@ -161,6 +161,10 @@ pub struct Settings {
     pub remote_terminal: bool,
     /// Permite acesso não supervisionado mediante senha configurada no servidor (`unattended_access`, padrão `true`).
     pub unattended_access: bool,
+    /// Permite que o usuário logado aceite ou recuse conexões interativamente (`allow_interactive_consent`, padrão `true`).
+    pub allow_interactive_consent: bool,
+    /// Hash salgado (`v1$<salt>$<sha256>`) da senha local de acesso não supervisionado (modo LAN sem servidor).
+    pub local_unattended_hash: Option<String>,
     /// 远程终端里跑什么 shell（`terminal_shell`，模板里没有它）：Windows 是一整条命令行（例如
     /// `"C:\Program Files\Git\bin\bash.exe" --login -i`），macOS / Linux 是 shell 的路径。没写：用登录的用户平时用的
     pub terminal_shell: Option<String>,
@@ -198,6 +202,8 @@ impl Default for Settings {
             lock_on_end: true,
             remote_terminal: true,
             unattended_access: true,
+            allow_interactive_consent: true,
+            local_unattended_hash: None,
             terminal_shell: None,
             prevent_sleep: false,
             pause_awdl: false,
@@ -325,6 +331,14 @@ fn parse(text: &str) -> Result<Settings> {
     }
     if let Some(v) = doc.get("unattended_access").and_then(|v| v.as_bool()) {
         s.unattended_access = v;
+    }
+    if let Some(v) = doc.get("allow_interactive_consent").and_then(|v| v.as_bool()) {
+        s.allow_interactive_consent = v;
+    }
+    if let Some(v) = doc.get("local_unattended_hash").and_then(|v| v.as_str())
+        && !v.trim().is_empty()
+    {
+        s.local_unattended_hash = Some(v.trim().to_string());
     }
     if let Some(v) = doc.get("terminal_shell").and_then(|v| v.as_str())
         && !v.trim().is_empty()
@@ -1366,6 +1380,140 @@ fn unattended_access_note() -> String {
         "# Allow unattended access: when the relay server has an unattended password configured, controllers that provide it can connect without this computer's pairing code (end-to-end encryption still applies). Default true\n",
         "# Permitir acesso não supervisionado: quando o servidor tiver uma senha de acesso não supervisionado configurada, controladores com essa senha podem conectar sem o código de pareamento local (criptografia ponta a ponta mantida). Padrão true\n"
     )
+}
+
+static RUNTIME_ALLOW_CONSENT: LazyLock<std::sync::atomic::AtomicBool> =
+    LazyLock::new(|| std::sync::atomic::AtomicBool::new(settings().allow_interactive_consent));
+
+static RUNTIME_LOCAL_UNATTENDED_HASH: LazyLock<Mutex<Option<String>>> =
+    LazyLock::new(|| Mutex::new(settings().local_unattended_hash.clone()));
+
+/// Retorna se o host aceita pedidos interativos (Aceitar / Recusar) em tempo real.
+pub fn allow_interactive_consent() -> bool {
+    RUNTIME_ALLOW_CONSENT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Salva e aplica imediatamente a opção de aceite interativo (`allow_interactive_consent`).
+pub fn save_allow_consent(on: bool) -> Result<()> {
+    edit(|doc| {
+        put_setting(
+            doc,
+            "allow_interactive_consent",
+            toml_edit::value(on),
+            || {
+                tr!(
+                    "# 允许本机用户交互式同意/拒绝连接请求。默认 true\n",
+                    "# Allow the signed-in user to interactively accept or decline incoming connection requests. Default true\n",
+                    "# Permitir que o usuário logado aceite ou recuse solicitações de acesso interativamente. Padrão true\n"
+                )
+            },
+        );
+        Ok(())
+    })?;
+    RUNTIME_ALLOW_CONSENT.store(on, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
+fn hash_local_password(salt: &[u8; 16], password: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"iremote-local-unattended-v1:");
+    h.update(salt);
+    h.update(b":");
+    h.update(password.as_bytes());
+    let mut out: [u8; 32] = h.finalize().into();
+    // Key stretching leve (10k iterações SHA-256) para resistir a brute-force offline em config.toml.
+    for _ in 0..10_000u32 {
+        let mut step = Sha256::new();
+        step.update(salt);
+        step.update(out);
+        out = step.finalize().into();
+    }
+    out
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Indica se existe uma senha local de acesso não supervisionado configurada neste computador.
+pub fn has_local_unattended_password() -> bool {
+    RUNTIME_LOCAL_UNATTENDED_HASH
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_deref()
+        .is_some_and(|s| !s.is_empty())
+}
+
+/// Define ou remove a senha local de acesso não supervisionado (armazenada apenas como hash salgado).
+pub fn save_local_unattended_password(password: Option<&str>) -> Result<()> {
+    let encoded = password.map(str::trim).filter(|s| !s.is_empty()).map(|pw| {
+        let salt: [u8; 16] = rand::random();
+        let digest = hash_local_password(&salt, pw);
+        format!(
+            "v1${}${}",
+            airhand_link::secure::hex(&salt),
+            airhand_link::secure::hex(&digest)
+        )
+    });
+    edit(|doc| {
+        match &encoded {
+            Some(h) => {
+                put_setting(
+                    doc,
+                    "local_unattended_hash",
+                    toml_edit::value(h.as_str()),
+                    || {
+                        tr!(
+                            "# 本机局域网直连免值守密码哈希（无需中转服务器）\n",
+                            "# Salted hash of this computer's local unattended password (for direct LAN connections without a server)\n",
+                            "# Hash salgado da senha local de acesso não supervisionado (para conexões LAN diretas sem servidor)\n"
+                        )
+                    },
+                );
+            }
+            None => {
+                doc.remove("local_unattended_hash");
+            }
+        }
+        Ok(())
+    })?;
+    *RUNTIME_LOCAL_UNATTENDED_HASH
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = encoded;
+    Ok(())
+}
+
+/// Verifica se a senha informada corresponde à senha local configurada nesta máquina.
+pub fn verify_local_unattended_password(candidate: &str) -> bool {
+    let stored = RUNTIME_LOCAL_UNATTENDED_HASH
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let Some(stored) = stored else {
+        return false;
+    };
+    let mut parts = stored.split('$');
+    let (Some("v1"), Some(salt_hex), Some(hash_hex), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let (Some(salt), Some(expected)) = (
+        airhand_link::secure::unhex::<16>(salt_hex),
+        airhand_link::secure::unhex::<32>(hash_hex),
+    ) else {
+        return false;
+    };
+    let got = hash_local_password(&salt, candidate.trim());
+    constant_time_eq(&got, &expected)
 }
 
 /// `remote_terminal` 前面的说明

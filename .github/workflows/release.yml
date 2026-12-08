@@ -41,13 +41,12 @@
 # 合成多平台镜像、打上标签。用的是 GITHUB_TOKEN，不用另外配置 Secret。
 # 包第一次推送后默认是私有的：在仓库首页 Packages → 包 → Package settings → Change visibility 改成 Public（两个包各改一次），
 # 别人才能不登录直接 docker pull。
-name: Release
+name: Release (Upstream Multiplatform — Manual Only)
 
+# Desativado no disparo automático por tag para evitar builds Android/iOS/macOS no fork Windows-only.
+# Releases oficiais Windows + OTA Update são publicados por `.github/workflows/windows-msi.yml`.
 on:
-  push:
-    tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"
-      - "v[0-9]+.[0-9]+.[0-9]+-*"
+  workflow_dispatch:
 
 permissions:
   contents: read

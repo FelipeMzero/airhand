@@ -230,6 +230,12 @@ pub struct ControllerIntro {
     /// 被控端不提供终端时拒绝（[`Refusal::TerminalUnavailable`]）。false 时不写进线上的数组
     #[cbor(n(7), skip_if = "crate::session::is_false")]
     pub terminal: bool,
+    /// Solicita aceite interativo na tela do usuário remoto (Aceitar / Recusar) quando não há pareamento ou senha.
+    #[cbor(n(8), default, skip_if = "crate::session::is_false")]
+    pub request_consent: bool,
+    /// Senha local opcional de acesso não supervisionado (usada em conexões diretas LAN sem servidor relay).
+    #[cbor(n(9), default, skip_if = "Option::is_none")]
+    pub local_password: Option<String>,
 }
 
 /// 被控端的决定（加密，见 [`HandshakeReply::verdict`]）。
@@ -252,6 +258,14 @@ open_enum! {
         PairingRequired = 1 => "pairingRequired",
         /// 要的是终端会话（[`ControllerIntro::terminal`]），被控端不提供终端：平台不支持，或者本机用户没有允许
         TerminalUnavailable = 2 => "terminalUnavailable",
+        /// O usuário remoto recusou o pedido de conexão interativo.
+        ConsentDenied = 3 => "consentDenied",
+        /// O pedido de conexão interativo expirou sem resposta do usuário remoto.
+        ConsentTimeout = 4 => "consentTimeout",
+        /// O host não pode exibir pedido de aceite interativo agora (desativado ou sem sessão interativa).
+        ConsentUnavailable = 5 => "consentUnavailable",
+        /// Senha local de acesso não supervisionado incorreta.
+        InvalidPassword = 6 => "invalidPassword",
     }
 }
 

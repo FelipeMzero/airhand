@@ -30,10 +30,17 @@ use crate::status::StatusHub;
 pub use install::{Target, open_url};
 
 /// 更新源：GitHub 仓库 `owner/repo`，构建时用环境变量 `AIRHAND_UPDATE_REPO` 指定（见模块说明）。
-/// 没有设置（或者是空的）时为 `None`：不检查更新
+/// No Windows, aponta por padrão para o fork `FelipeMzero/airhand` caso a variável não seja definida.
 pub const REPO: Option<&str> = match option_env!("AIRHAND_UPDATE_REPO") {
     Some(r) if !r.is_empty() => Some(r),
-    _ => None,
+    Some(_) => None,
+    None => {
+        if cfg!(windows) {
+            Some("FelipeMzero/airhand")
+        } else {
+            None
+        }
+    }
 };
 
 // 写错了在编译时就报错（拼进 URL 里，只允许 GitHub 用户名、仓库名里的字符）
@@ -124,6 +131,9 @@ pub struct Release {
     pub prerelease: bool,
     /// 发布页面（更新说明、手动下载）
     pub page: String,
+    /// Descrição / notas da versão (body do GitHub Release) exibidas no app.
+    #[serde(default)]
+    pub notes: String,
     /// 本平台的安装包
     #[serde(skip)]
     pub asset: Asset,
@@ -239,6 +249,8 @@ pub struct GhRelease {
     #[serde(default)]
     pub html_url: String,
     #[serde(default)]
+    pub body: String,
+    #[serde(default)]
     pub assets: Vec<GhAsset>,
 }
 
@@ -284,12 +296,13 @@ pub fn pick(
             if (channel == Channel::Stable && pre) || v <= *current {
                 return None;
             }
+            let iremote_nsis = format!("iRemote_{v}_x64-setup.exe");
             let iremote_name = format!("iRemote_{v}_{suffix}");
             let legacy_name = format!("Airhand_{v}_{suffix}");
             let a = r
                 .assets
                 .iter()
-                .find(|a| a.name == iremote_name || a.name == legacy_name)?;
+                .find(|a| a.name == iremote_nsis || a.name == iremote_name || a.name == legacy_name)?;
             let name = a.name.clone();
             if !a.browser_download_url.starts_with(&download) {
                 return None;
@@ -309,6 +322,7 @@ pub fn pick(
                 } else {
                     format!("https://github.com/{repo}/releases/tag/{}", r.tag_name)
                 },
+                notes: r.body.trim().to_string(),
                 asset: Asset {
                     name,
                     url: a.browser_download_url.clone(),
@@ -666,6 +680,7 @@ mod tests {
             draft: false,
             prerelease,
             html_url: format!("https://github.com/{REPO}/releases/tag/{tag}"),
+            body: String::new(),
             assets,
         }
     }

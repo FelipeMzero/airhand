@@ -29,6 +29,7 @@ mod devices;
 #[cfg(test)]
 mod e2e;
 mod ephemeral;
+mod external;
 mod fullscreen;
 pub mod host;
 #[cfg(target_os = "macos")]
@@ -178,6 +179,46 @@ impl Hosting {
                 PairingCmd::NewCode => winsvc::ipc::ToAgent::NewPairingCode,
                 PairingCmd::Forget => winsvc::ipc::ToAgent::ForgetPaired,
             }),
+        }
+    }
+
+    fn respond_consent(&self, id: u64, allow: bool, remember: bool) {
+        match self {
+            Hosting::InProcess(h) => {
+                h.gate().respond_consent(id, allow, remember);
+            }
+            #[cfg(windows)]
+            Hosting::Service(link) => link.send(winsvc::ipc::ToAgent::RespondConsent {
+                id,
+                allow,
+                remember,
+            }),
+        }
+    }
+
+    fn set_allow_consent(&self, hub: &StatusHub, on: bool) {
+        match self {
+            Hosting::InProcess(_) => {
+                let hub = hub.clone();
+                std::thread::spawn(move || host::set_allow_consent(&hub, on));
+            }
+            #[cfg(windows)]
+            Hosting::Service(link) => link.send(winsvc::ipc::ToAgent::SetAllowConsent { on }),
+        }
+    }
+
+    fn set_local_unattended_password(&self, hub: &StatusHub, password: Option<String>) {
+        match self {
+            Hosting::InProcess(_) => {
+                let hub = hub.clone();
+                std::thread::spawn(move || {
+                    host::set_local_unattended_password(&hub, password.as_deref())
+                });
+            }
+            #[cfg(windows)]
+            Hosting::Service(link) => {
+                link.send(winsvc::ipc::ToAgent::SetLocalUnattendedPassword { password })
+            }
         }
     }
 }
@@ -964,6 +1005,57 @@ fn update_set_auto_check(app: AppHandle, on: bool) {
     set_update_prefs(&app, None, Some(on));
 }
 
+/// Responde a um pedido interativo de acesso remoto (Aceitar / Aceitar e lembrar / Recusar).
+#[tauri::command]
+fn respond_consent(state: tauri::State<'_, AppState>, id: u64, allow: bool, remember: bool) {
+    if let Some(h) = &state.services.lock().unwrap().host {
+        h.respond_consent(id, allow, remember);
+    }
+}
+
+/// Ativa ou desativa pedidos interativos de aceite neste computador.
+#[tauri::command]
+fn set_allow_consent(state: tauri::State<'_, AppState>, on: bool) {
+    if let Some(h) = &state.services.lock().unwrap().host {
+        h.set_allow_consent(&state.hub, on);
+    }
+}
+
+/// Define ou remove a senha local de acesso não supervisionado (modo LAN sem servidor).
+#[tauri::command]
+fn set_local_unattended_password(state: tauri::State<'_, AppState>, password: Option<String>) {
+    if let Some(h) = &state.services.lock().unwrap().host {
+        h.set_local_unattended_password(&state.hub, password);
+    }
+}
+
+/// Verifica se o aplicativo iRemote Externo (RustDesk) está instalado neste Windows.
+#[tauri::command]
+fn external_app_status() -> external::ExternalAppStatus {
+    external::status()
+}
+
+/// Abre o aplicativo iRemote Externo (RustDesk) instalado.
+#[tauri::command]
+fn launch_external_app(peer_id: Option<String>) -> Result<(), String> {
+    external::launch(peer_id)
+}
+
+/// Baixa e instala o iRemote Externo direto do último Release do fork no GitHub (com verificação SHA-256).
+#[tauri::command]
+async fn install_external_app() -> Result<String, String> {
+    tokio::task::spawn_blocking(external::install_latest)
+        .await
+        .map_err(|e| format!("Falha interna ao instalar iRemote Externo: {e}"))?
+}
+
+/// Executa diagnóstico de rede (Relay + LAN + DNS + IPs locais).
+#[tauri::command]
+async fn diagnose_network(state: tauri::State<'_, AppState>) -> external::NetworkDiagnostics {
+    let lan_port = state.hub.borrow().host.lan_port;
+    external::diagnose(lan_port).await
+}
+
 // ───────────────────────────── 入口 ─────────────────────────────
 
 pub fn run() {
@@ -1098,6 +1190,13 @@ pub fn run() {
             update_open_page,
             update_set_channel,
             update_set_auto_check,
+            respond_consent,
+            set_allow_consent,
+            set_local_unattended_password,
+            external_app_status,
+            launch_external_app,
+            install_external_app,
+            diagnose_network,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1168,6 +1267,15 @@ pub fn run() {
                     tray::refresh(&handle, &st);
                     // 主窗口的"本机"：只在变了的时候发（主窗口打开时自己取一次，见 host_state）
                     let view = host_view(&handle.state::<AppState>());
+                    let new_consent = view.pending_consent.as_ref().map(|c| c.id);
+                    let prev_consent = host
+                        .as_ref()
+                        .and_then(|h: &status::HostView| h.pending_consent.as_ref().map(|c| c.id));
+                    if new_consent.is_some() && new_consent != prev_consent {
+                        // Traz a janela principal para frente para o usuário aceitar ou recusar imediatamente.
+                        let h2 = handle.clone();
+                        let _ = handle.run_on_main_thread(move || open_console(&h2));
+                    }
                     if host.as_ref() != Some(&view) {
                         let _ = handle.emit_to(CONSOLE, "host-changed", &view);
                         host = Some(view);

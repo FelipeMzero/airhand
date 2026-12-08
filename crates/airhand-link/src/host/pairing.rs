@@ -209,6 +209,23 @@ impl Pairing {
         self.lock().saved.paired.iter().any(|p| p.key == k)
     }
 
+    /// Memoriza a chave pública de um controlador aprovado interativamente pelo usuário.
+    pub fn remember(&self, key: PublicKey, name: &str) {
+        let mut st = self.lock();
+        let k = hex(&key);
+        let paired = &mut st.saved.paired;
+        paired.retain(|p| p.key != k);
+        paired.push(Paired {
+            key: k,
+            name: name.chars().take(MAX_NAME).collect(),
+            since: now_ms(),
+        });
+        let extra = paired.len().saturating_sub(MAX_PAIRED);
+        paired.drain(..extra);
+        self.store.changed(&st.saved);
+        info!("remembered interactively approved controller");
+    }
+
     #[cfg(test)]
     fn pending(&self) -> u32 {
         self.lock().pending

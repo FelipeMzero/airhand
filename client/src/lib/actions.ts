@@ -18,6 +18,8 @@ let pending: Session | null = null;
 export interface OpenOptions {
   pairing?: string | null;
   unattendedPassword?: string | null;
+  requestConsent?: boolean;
+  directAddr?: string | null;
 }
 
 /**
@@ -38,12 +40,18 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   }
   if (st.draft.busy) return;
   if (st.view !== "home") store.setView("home");
-  store.patchDraft({ digits: code.split(""), busy: true, error: null, terminal: false });
+  const isSixDigits = /^\d{6}$/.test(code);
+  store.patchDraft({
+    digits: isSixDigits ? code.split("") : st.draft.digits,
+    busy: true,
+    error: null,
+    terminal: false,
+  });
   // 我的设备里有：带着上次的重连凭证连（对方不在线时等它上线，而不是报错），连上之前就显示它的名字；
   // 只认记着的对方公钥（带着配对码时认配对码，连上之后记下对方现在的公钥）
-  const saved = st.devices.find((d) => d.code === code);
+  const saved = isSixDigits ? st.devices.find((d) => d.code === code) : undefined;
   const pw = opts.unattendedPassword !== undefined ? opts.unattendedPassword : st.unattendedPassword.trim() ? st.unattendedPassword : null;
-  const s = new RemoteSession(code, settings, saved, opts.pairing, pw);
+  const s = new RemoteSession(code, settings, saved, opts.pairing, pw, !!opts.requestConsent, opts.directAddr);
   pending = s;
   try {
     await s.open();
@@ -54,8 +62,10 @@ export async function openSession(code: string, settings: QualitySettings, opts:
     }
     store.add(s);
     // 连上了就记进我的设备（在等对方上线的，等连上时再记）；之后每次重连、改画质也更新
-    if (s.sid !== null) rememberSession(s);
-    s.onConnected = rememberSession;
+    if (s.sid !== null && /^\d{6}$/.test(s.code)) rememberSession(s);
+    s.onConnected = (sess) => {
+      if (/^\d{6}$/.test(sess.code)) rememberSession(sess);
+    };
     s.onSettingsChange = rememberQuality;
     s.onInputSettingsChange = rememberInputSettings;
   } catch (e) {
@@ -74,15 +84,21 @@ export async function openTerminal(code: string, opts: OpenOptions = {}): Promis
   const st = store.get();
   if (st.draft.busy) return;
   if (st.view !== "home") store.setView("home");
-  store.patchDraft({ digits: code.split(""), busy: true, error: null, terminal: true });
+  const isSixDigits = /^\d{6}$/.test(code);
+  store.patchDraft({
+    digits: isSixDigits ? code.split("") : st.draft.digits,
+    busy: true,
+    error: null,
+    terminal: true,
+  });
   // 和桌面会话一样：我的设备里有的带着上次的重连凭证、只认记着的对方公钥
-  const saved = st.devices.find((d) => d.code === code);
+  const saved = isSixDigits ? st.devices.find((d) => d.code === code) : undefined;
   // 终端（xterm.js）用到时才加载：不开终端的不用多下载它
   let s: TerminalSession;
   try {
     const { TerminalSession } = await import("./terminal");
     const pw = opts.unattendedPassword !== undefined ? opts.unattendedPassword : st.unattendedPassword.trim() ? st.unattendedPassword : null;
-    s = new TerminalSession(code, saved, opts.pairing, pw);
+    s = new TerminalSession(code, saved, opts.pairing, pw, !!opts.requestConsent, opts.directAddr);
   } catch (e) {
     store.patchDraft({ busy: false, error: toProblem(e) });
     return;
@@ -95,8 +111,10 @@ export async function openTerminal(code: string, opts: OpenOptions = {}): Promis
       return;
     }
     store.add(s);
-    if (s.sid !== null) rememberTerminal(s);
-    s.onConnected = rememberTerminal;
+    if (s.sid !== null && /^\d{6}$/.test(s.code)) rememberTerminal(s);
+    s.onConnected = (sess) => {
+      if (/^\d{6}$/.test(sess.code)) rememberTerminal(sess);
+    };
   } catch (e) {
     s.dispose();
     if (pending === s) store.patchDraft({ busy: false, error: toProblem(e) });
@@ -220,6 +238,20 @@ export const forgetDevice = (code: string) => {
   setDevices(devices.forgetDevice(store.get().devices, code));
 };
 export const restoreDevice = (d: SavedDevice) => setDevices(devices.restoreDevice(store.get().devices, d));
+
+/** Limpa todo o histórico local (dispositivos salvos, favoritos, buscas recentes e cache). */
+export function clearHistory(opts: { includePassword?: boolean; includePaired?: boolean } = {}) {
+  store.clearHistoryState();
+  if (store.get().devicesSaved) {
+    void api.saveDevices([]).catch((e) => console.warn("can't clear saved devices", e));
+  }
+  if (opts.includePassword) {
+    store.clearUnattendedPassword();
+  }
+  if (opts.includePaired) {
+    hostAction({ cmd: "forgetPaired" });
+  }
+}
 
 /** 等正在保存的存完（关闭窗口之前） */
 const devicesSaved = () => Promise.race([saving, new Promise((r) => setTimeout(r, 1500))]);

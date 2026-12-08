@@ -25,6 +25,7 @@ import {
 } from "../lib/store";
 import {
   IconClose,
+  IconExternal,
   IconGrid,
   IconPlus,
   IconSettings,
@@ -35,19 +36,38 @@ import {
   IconWinMinimize,
   IconWinRestore,
 } from "./Icons";
+import { BrandLogos } from "./BrandLogos";
+import { ExternalModal } from "./ExternalModal";
 import { Logo } from "./Logo";
 
 export function TitleBar() {
+  const t = useT();
+  const [extOpen, setExtOpen] = useState(false);
   return (
-    <header className={`titlebar ${NATIVE_WINDOW_BUTTONS ? "native-buttons" : ""}`} data-tauri-drag-region="deep">
-      <TabStrip />
-      <div className="title-actions">
-        <ControlledIndicator />
-        <ServerIndicator />
-        <SettingsButton />
-      </div>
-      {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons />}
-    </header>
+    <>
+      <header className={`titlebar ${NATIVE_WINDOW_BUTTONS ? "native-buttons" : ""}`} data-tauri-drag-region="deep">
+        <BrandLogos compact />
+        <TabStrip />
+        <div className="title-actions">
+          {api.externalAppStatus && (
+            <button
+              type="button"
+              className="title-ext-btn"
+              title={t("external.title")}
+              onClick={() => setExtOpen(true)}
+            >
+              <IconExternal size={14} />
+              <span>{t("external.button")}</span>
+            </button>
+          )}
+          <ControlledIndicator />
+          <ServerIndicator />
+          <SettingsButton />
+        </div>
+        {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons />}
+      </header>
+      {api.externalAppStatus && <ExternalModal open={extOpen} onClose={() => setExtOpen(false)} />}
+    </>
   );
 }
 

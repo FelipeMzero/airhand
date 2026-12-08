@@ -1,4 +1,4 @@
-name: Build iRemote Windows MSI & Server (PT-BR)
+name: Release iRemote Windows (Local/AD + Externo RustDesk + OTA)
 
 on:
   push:
@@ -6,12 +6,32 @@ on:
       - windows-msi-ptbr
   workflow_dispatch:
     inputs:
+      bump:
+        description: "Tipo de incremento de versão SemVer"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+        default: "patch"
+      release_description:
+        description: "Descrição personalizada das novidades deste release (opcional)"
+        required: false
+        default: ""
+      build_external:
+        description: "Gerar instalador iRemote Externo (RustDesk sem servidor)"
+        type: boolean
+        default: true
+      rustdesk_tag:
+        description: "Versão/tag do repositório rustdesk/rustdesk (vazio = última estável)"
+        required: false
+        default: ""
       server:
-        description: "iRemote relay server (host:port)"
+        description: "Servidor relay interno iRemote (host:porta)"
         required: false
         default: "10.172.2.181:4433"
       fingerprint:
-        description: "Relay TLS certificate SHA-256 fingerprint (64 hex digits)"
+        description: "Impressão digital SHA-256 do certificado TLS do servidor"
         required: false
         default: "98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2"
 
@@ -19,17 +39,114 @@ permissions:
   contents: write
 
 concurrency:
-  group: windows-msi-${{ github.ref_name }}
-  cancel-in-progress: true
+  group: iremote-windows-release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
-  build-windows-msi:
-    name: Build Windows x64 MSI & NSIS
+  prepare-release:
+    name: Calcular nova versão patch e notas de release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      prev_tag: ${{ steps.ver.outputs.prev_tag }}
+      build_external: ${{ steps.ver.outputs.build_external }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Calculate next SemVer patch version and generate changelog
+        id: ver
+        env:
+          BUMP_TYPE: ${{ inputs.bump || 'patch' }}
+          CUSTOM_DESC: ${{ inputs.release_description || '' }}
+          BUILD_EXT: ${{ inputs.build_external == false && 'false' || 'true' }}
+          SERVER_ADDR: ${{ inputs.server || '10.172.2.181:4433' }}
+          SERVER_FP: ${{ inputs.fingerprint || '98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2' }}
+        run: |
+          set -euo pipefail
+          # Última tag SemVer estável (vX.Y.Z) existente no repositório
+          LAST_TAG=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+          BASE_VER=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("client/src-tauri/tauri.conf.json","utf8")).version)')
+
+          # Usa a maior versão entre a última tag e o tauri.conf.json
+          HIGHEST="$BASE_VER"
+          if [ -n "$LAST_TAG" ]; then
+            TAG_VER="${LAST_TAG#v}"
+            HIGHEST=$(printf "%s\n%s\n" "$BASE_VER" "$TAG_VER" | sort -V | tail -n 1)
+          fi
+
+          IFS='.' read -r MAJ MIN PAT <<< "$HIGHEST"
+          case "$BUMP_TYPE" in
+            major) MAJ=$((MAJ + 1)); MIN=0; PAT=0 ;;
+            minor) MIN=$((MIN + 1)); PAT=0 ;;
+            *)     PAT=$((PAT + 1)) ;;
+          esac
+          NEW_VER="${MAJ}.${MIN}.${PAT}"
+          NEW_TAG="v${NEW_VER}"
+
+          # Garante que a tag nunca colida com uma tag pré-existente
+          while git rev-parse "$NEW_TAG" >/dev/null 2>&1; do
+            PAT=$((PAT + 1))
+            NEW_VER="${MAJ}.${MIN}.${PAT}"
+            NEW_TAG="v${NEW_VER}"
+          done
+
+          echo "version=${NEW_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${NEW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "prev_tag=${LAST_TAG}" >> "$GITHUB_OUTPUT"
+          echo "build_external=${BUILD_EXT}" >> "$GITHUB_OUTPUT"
+
+          # Gera descrição detalhada do Release (também exibida dentro do OTA Update no app!)
+          {
+            if [ -n "$CUSTOM_DESC" ]; then
+              echo "$CUSTOM_DESC"
+              echo ""
+            else
+              echo "Atualização **iRemote ${NEW_TAG} (Windows x64 — HRMJ / Instituto Mais Saúde)**."
+              echo ""
+            fi
+            echo "### Novidades nesta versão"
+            if [ -n "$LAST_TAG" ]; then
+              LOG=$(git log "${LAST_TAG}..HEAD" --no-merges --pretty=format:"- %s (%h)" -n 25 || true)
+            else
+              LOG=$(git log -n 10 --no-merges --pretty=format:"- %s (%h)" || true)
+            fi
+            if [ -n "$LOG" ]; then
+              echo "$LOG"
+            else
+              echo "- Build de manutenção e melhorias gerais de estabilidade."
+            fi
+            echo ""
+            echo "### Instaladores incluídos (somente Windows x64)"
+            echo "- **iRemote Local / Corporativo (AD + LAN Direta):** \`iRemote_${NEW_VER}_x64-setup.exe\` (NSIS / OTA) e \`iRemote_${NEW_VER}_x64_pt-BR.msi\` (GPO/MSI)"
+            if [ "$BUILD_EXT" = "true" ]; then
+              echo "- **iRemote Externo (RustDesk sem servidor próprio):** \`iRemote-Externo_${NEW_VER}_x64-setup.exe\`"
+            fi
+            echo "- **Verificação de integridade:** \`SHA256SUMS.txt\`"
+            echo ""
+            echo "_Servidor corporativo pré-configurado: \`${SERVER_ADDR}\` · SHA-256: \`${SERVER_FP}\`_"
+          } > release_notes.md
+
+          cat release_notes.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release_notes.md
+
+  build-iremote-local:
+    name: Build Windows x64 — iRemote Local (AD / LAN / OTA)
+    needs: prepare-release
     runs-on: windows-latest
     timeout-minutes: 60
     env:
       AIRHAND_SERVER: ${{ inputs.server || '10.172.2.181:4433' }}
       AIRHAND_SERVER_FP: ${{ inputs.fingerprint || '98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2' }}
+      AIRHAND_UPDATE_REPO: ${{ github.repository }}
       CARGO_TERM_COLOR: always
 
     steps:
@@ -45,7 +162,13 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: client/src-tauri
+          workspaces: |
+            .
+            client/src-tauri
+
+      - name: Apply new patch version (${{ needs.prepare-release.outputs.version }})
+        shell: bash
+        run: node .github/scripts/set-version.mjs "${{ needs.prepare-release.outputs.version }}"
 
       - name: Install NASM (optional)
         shell: bash
@@ -56,6 +179,13 @@ jobs:
             echo "::warning::NASM unavailable, continuing without x86 asm"
           fi
 
+      - name: Run Rust protocol & LAN unit tests
+        shell: bash
+        run: |
+          cargo test -p airhand-proto
+          cargo test -p airhand-link --features console --lib secure
+          cargo test -p airhand-link --features console --lib lan
+
       - name: Install frontend dependencies and run tests
         working-directory: client
         shell: bash
@@ -63,76 +193,123 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
-      - name: Build Windows MSI and NSIS installers
+      - name: Build Windows MSI and NSIS installers (OTA enabled for ${{ github.repository }})
         working-directory: client
         shell: bash
-        run: |
-          npx tauri build --bundles msi,nsis
+        run: npx tauri build --bundles msi,nsis
 
-      - name: Collect installers and checksums
+      - name: Collect iRemote Local Windows installers
         shell: bash
         run: |
-          mkdir -p dist
-          cp client/src-tauri/target/release/bundle/msi/*.msi dist/
-          cp client/src-tauri/target/release/bundle/nsis/*-setup.exe dist/
-          (cd dist && sha256sum * > SHA256SUMS.txt)
-          ls -lh dist
-          cat dist/SHA256SUMS.txt
+          mkdir -p dist-local
+          cp client/src-tauri/target/release/bundle/msi/*.msi dist-local/
+          cp client/src-tauri/target/release/bundle/nsis/*-setup.exe dist-local/
+          ls -lh dist-local
 
-      - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: iremote-windows-x64-msi
-          path: dist/*
+          name: dist-iremote-local
+          path: dist-local/*
           if-no-files-found: error
 
-      - name: Publish GitHub Release with direct download links
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="windows-msi-ptbr"
-          NOTES="Build automático do iRemote Windows (PT-BR) pré-configurado para \`${AIRHAND_SERVER}\` (SHA-256: \`${AIRHAND_SERVER_FP}\`). Inclui acesso não supervisionado por senha do servidor ou LDAP/Active Directory, conexão por código/IP/hostname, teclado automático ao passar o mouse na tela remota e suporte multi-estação para Windows Server (RDS)."
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-            gh release edit "$TAG" --title "iRemote Windows MSI (PT-BR) - ${AIRHAND_SERVER}" --notes "$NOTES"
-          else
-            gh release create "$TAG" dist/* \
-              --title "iRemote Windows MSI (PT-BR) - ${AIRHAND_SERVER}" \
-              --notes "$NOTES" \
-              --prerelease
-          fi
-
-  build-linux-server:
-    name: Build Linux x64 Server & Web (Debian 12)
-    runs-on: ubuntu-latest
-    container:
-      image: rust:1-bookworm
+  build-iremote-external:
+    name: Build Windows x64 — iRemote Externo (RustDesk sem servidor)
+    needs: prepare-release
+    if: needs.prepare-release.outputs.build_external == 'true'
+    runs-on: windows-latest
     timeout-minutes: 30
-    env:
-      CARGO_TERM_COLOR: always
-
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run server, link, proto and web tests
+      - name: Fetch latest official RustDesk Windows x64 executable (https://github.com/rustdesk/rustdesk)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RD_TAG: ${{ inputs.rustdesk_tag || '' }}
         run: |
-          cargo test --workspace
-          cargo test --manifest-path web/Cargo.toml
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:RD_TAG)) {
+            $rel = gh api repos/rustdesk/rustdesk/releases/latest | ConvertFrom-Json
+          } else {
+            $rel = gh api "repos/rustdesk/rustdesk/releases/tags/$($env:RD_TAG)" | ConvertFrom-Json
+          }
+          Write-Host "Using RustDesk release: $($rel.tag_name)"
+          $asset = $rel.assets | Where-Object {
+            $_.name -match 'x86_64\.exe$' -and $_.name -notmatch 'sciter'
+          } | Select-Object -First 1
+          if (-not $asset) {
+            $asset = $rel.assets | Where-Object { $_.name -match 'x86_64\.exe$' } | Select-Object -First 1
+          }
+          if (-not $asset) {
+            throw "No Windows x86_64 .exe found in rustdesk/rustdesk $($rel.tag_name)"
+          }
+          Write-Host "Downloading $($asset.name)..."
+          New-Item -ItemType Directory -Force -Path external-work | Out-Null
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "external-work\rustdesk-portable.exe"
+          Get-Item "external-work\rustdesk-portable.exe"
 
-      - name: Build release Linux x64 binaries (airhand-server & airhand-web)
+      - name: Build iRemote Externo NSIS installer (PT-BR / HRMJ / ISMS / Sem Servidor)
+        shell: pwsh
         run: |
-          cargo build --release -p airhand-server
-          cargo build --release --manifest-path web/Cargo.toml
-          mkdir -p dist-linux
-          cp target/release/airhand-server dist-linux/airhand-server
-          cp web/target/release/airhand-web dist-linux/airhand-web
-          (cd dist-linux && sha256sum * > SHA256SUMS.txt)
-          ls -lh dist-linux
+          $ErrorActionPreference = "Stop"
+          $ver = "${{ needs.prepare-release.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path dist-external | Out-Null
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
+          if (-not $makensis) {
+            choco install nsis -y --no-progress
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          $srcExe = (Resolve-Path "external-work\rustdesk-portable.exe").Path
+          $outExe = Join-Path (Resolve-Path "dist-external").Path "iRemote-Externo_${ver}_x64-setup.exe"
+          & $makensis "/DAPP_VERSION=$ver" "/DSOURCE_EXE=$srcExe" "/DOUT_FILE=$outExe" "external\rustdesk-branding\iremote-externo.nsi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist-external
 
-      - name: Upload Linux server binaries artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: iremote-linux-x64-server
-          path: dist-linux/*
+          name: dist-iremote-external
+          path: dist-external/*
           if-no-files-found: error
+
+  publish-release:
+    name: Publicar Release Oficial Windows (OTA ${{ needs.prepare-release.outputs.tag }})
+    needs: [prepare-release, build-iremote-local, build-iremote-external]
+    if: always() && needs.prepare-release.result == 'success' && needs.build-iremote-local.result == 'success' && (needs.build-iremote-external.result == 'success' || needs.build-iremote-external.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: .
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-iremote-local
+          path: release-assets
+
+      - uses: actions/download-artifact@v4
+        if: needs.build-iremote-external.result == 'success'
+        with:
+          name: dist-iremote-external
+          path: release-assets
+
+      - name: Generate unified SHA256SUMS.txt
+        run: |
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-assets
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Create SemVer tag and publish Latest GitHub Release (OTA source)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW_TAG: ${{ needs.prepare-release.outputs.tag }}
+          NEW_VER: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          gh release create "$NEW_TAG" release-assets/* \
+            --target "${{ github.sha }}" \
+            --title "iRemote ${NEW_TAG} (Windows — HRMJ / ISMS)" \
+            --notes-file release_notes.md \
+            --latest

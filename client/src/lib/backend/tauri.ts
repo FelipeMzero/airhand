@@ -8,8 +8,10 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   Backend,
+  ExternalAppStatus,
   HostState,
   LocalHost,
+  NetworkDiagnostics,
   PopoutFrames,
   SavedDevice,
   ServerConfig,
@@ -110,6 +112,34 @@ class DesktopConsole extends ConsoleLink implements Backend {
 
   saveSavedUnattendedPassword(password: string | null) {
     return invoke<void>("unattended_password_save", { password });
+  }
+
+  respondConsent(id: number, allow: boolean, remember: boolean) {
+    return invoke<void>("respond_consent", { id, allow, remember });
+  }
+
+  setAllowConsent(on: boolean) {
+    return invoke<void>("set_allow_consent", { on });
+  }
+
+  setLocalUnattendedPassword(password: string | null) {
+    return invoke<void>("set_local_unattended_password", { password });
+  }
+
+  externalAppStatus() {
+    return invoke<ExternalAppStatus>("external_app_status");
+  }
+
+  launchExternalApp(peerId?: string | null) {
+    return invoke<void>("launch_external_app", { peerId: peerId ?? null });
+  }
+
+  installExternalApp() {
+    return invoke<string>("install_external_app");
+  }
+
+  diagnoseNetwork() {
+    return invoke<NetworkDiagnostics>("diagnose_network");
   }
 
   setLanguage(lang: Lang) {

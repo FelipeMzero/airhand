@@ -120,6 +120,20 @@ pub enum ToAgent {
         server: String,
         fingerprint: String,
     },
+    /// Resposta do usuário logado ao pedido interativo de conexão (Aceitar / Aceitar e lembrar / Recusar).
+    RespondConsent {
+        id: u64,
+        allow: bool,
+        remember: bool,
+    },
+    /// Ativa ou desativa pedidos interativos de acesso (Aceitar / Recusar).
+    SetAllowConsent {
+        on: bool,
+    },
+    /// Define ou remove a senha local de acesso não supervisionado (modo LAN).
+    SetLocalUnattendedPassword {
+        password: Option<String>,
+    },
 }
 
 async fn send_line<W: AsyncWrite + Unpin>(w: &mut W, msg: &impl Serialize) -> Result<()> {
@@ -313,6 +327,8 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub, allow_machine_conf
                 | ToAgent::SetAutostart { .. }
                 | ToAgent::SetLockOnEnd { .. }
                 | ToAgent::SetRemoteTerminal { .. }
+                | ToAgent::SetAllowConsent { .. }
+                | ToAgent::SetLocalUnattendedPassword { .. }
                 | ToAgent::SetServer { .. }
         )
     {
@@ -425,6 +441,25 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub, allow_machine_conf
                 Ok(Err(e)) => warn!("can't save the devices: {e:#}"),
                 Err(e) => warn!("can't save the devices: {e}"),
             }
+        }
+        ToAgent::RespondConsent {
+            id,
+            allow,
+            remember,
+        } => {
+            agent.gate.respond_consent(id, allow, remember);
+        }
+        ToAgent::SetAllowConsent { on } => {
+            let hub = hub.clone();
+            let _ =
+                tokio::task::spawn_blocking(move || crate::host::set_allow_consent(&hub, on)).await;
+        }
+        ToAgent::SetLocalUnattendedPassword { password } => {
+            let hub = hub.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::host::set_local_unattended_password(&hub, password.as_deref())
+            })
+            .await;
         }
     }
 }

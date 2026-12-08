@@ -69,6 +69,8 @@ fn signal_and_handshake_layout() {
             view: vec![],
             privacy: false,
             terminal: false,
+            request_consent: false,
+            local_password: None,
         },
         "8601625043615785181e190fa0190438f500f580",
     );
@@ -83,6 +85,8 @@ fn signal_and_handshake_layout() {
             view: vec![],
             privacy: false,
             terminal: true,
+            request_consent: false,
+            local_password: None,
         },
         "8801625043615785181e190fa0190438f500f480f4f5",
     );
@@ -97,6 +101,8 @@ fn signal_and_handshake_layout() {
             view: vec![],
             privacy: true,
             terminal: false,
+            request_consent: false,
+            local_password: None,
         },
         "8701625043615785181e190fa0190438f500f580f5",
     );

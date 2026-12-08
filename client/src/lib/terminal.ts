@@ -147,6 +147,8 @@ export class TerminalSession {
   private resume: ResumeToken | null = null;
   private pairing: string | null = null;
   private unattendedPassword: string | null = null;
+  private requestConsent = false;
+  readonly directAddr: string | null = null;
   private connectedOnce = false;
   private attemptAt = 0;
   private onlineAt = -1;
@@ -176,6 +178,8 @@ export class TerminalSession {
     saved?: Pick<SavedDevice, "resume" | "name" | "os" | "hostKey">,
     pairing?: string | null,
     unattendedPassword?: string | null,
+    requestConsent = false,
+    directAddr?: string | null,
   ) {
     this.code = code;
     this.codeNum = Number(code.replace(/\D/g, ""));
@@ -187,6 +191,8 @@ export class TerminalSession {
     }
     this.pairing = pairing ?? null;
     this.unattendedPassword = unattendedPassword || null;
+    this.requestConsent = requestConsent;
+    this.directAddr = directAddr || null;
     this.element = document.createElement("div");
     this.element.className = "term-host";
     this.term = new Terminal({
@@ -237,22 +243,33 @@ export class TerminalSession {
     this.attemptAt = performance.now();
     let info;
     try {
-      info = await api.connect(
-        this.code,
-        {
-          resume: this.resume,
-          hostKey: this.hostKey,
-          pairing: this.pairing,
-          // 终端会话用不上画质和声音，Rust 那边按默认的
-          settings: { fps: 30, bitrateKbps: 4000, maxShort: 1080, adaptive: true, codec: "h264" },
-          audio: false,
-          terminal: true,
-          ...(this.unattendedPassword ? { unattendedPassword: this.unattendedPassword } : {}),
-        },
-        null,
-        onEvent,
-        false,
-      );
+      const connectOpts = {
+        resume: this.resume,
+        hostKey: this.hostKey,
+        pairing: this.pairing,
+        // 终端会话用不上画质和声音，Rust 那边按默认的
+        settings: { fps: 30, bitrateKbps: 4000, maxShort: 1080, adaptive: true, codec: "h264" as const },
+        audio: false,
+        terminal: true,
+        ...(this.unattendedPassword ? { unattendedPassword: this.unattendedPassword } : {}),
+        ...(this.requestConsent ? { requestConsent: true } : {}),
+      };
+      info = this.directAddr
+        ? await api.connectDirect(
+            this.directAddr,
+            /^\d{6}$/.test(this.code) ? this.code : null,
+            connectOpts,
+            null,
+            onEvent,
+            false,
+          )
+        : await api.connect(
+            this.code,
+            connectOpts,
+            null,
+            onEvent,
+            false,
+          );
     } catch (e) {
       if (!this.attempt.accepts(gen) || this.disposed) return;
       throw e;
@@ -267,6 +284,7 @@ export class TerminalSession {
     this.hostKey = info.hostKey;
     this.safety = info.safety;
     this.pairing = null;
+    this.requestConsent = false;
     this.connectedOnce = true;
     this.sid = info.sid;
     this.hostName = info.hostName;

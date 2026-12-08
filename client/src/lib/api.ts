@@ -104,6 +104,9 @@ export type Problem =
   | { kind: "peerIncompatible"; peer: number; ours: number }
   /** 要开远程终端，对方不提供（手机，或者对方关掉了"允许远程终端"）：不自动重连 */
   | { kind: "terminalUnavailable" }
+  | { kind: "consentDenied" }
+  | { kind: "consentTimeout" }
+  | { kind: "consentUnavailable" }
   // 会话
   | { kind: "hostEnded" }
   | { kind: "hostUnresponsive" }
@@ -172,6 +175,55 @@ export interface HostDirectoryEntry {
   displayName?: string;
   department?: string;
   dnsName?: string;
+  /** Verdadeiro quando o computador foi descoberto diretamente na rede local (LAN sem servidor) */
+  lanDirect?: boolean;
+  /** Endereço IP:porta direto na LAN (ex.: 10.172.2.45:4435) */
+  lanAddr?: string;
+}
+
+/** Computador descoberto localmente na LAN via broadcast/multicast/unicast (sem servidor) */
+export interface LanHostInfo {
+  hostname: string;
+  dnsName: string;
+  os: string;
+  username: string;
+  station: string;
+  sessionId: number | null;
+  code: number | null;
+  localIps: string[];
+  lanPort: number;
+  addr: string;
+  hostKeyFp: string;
+}
+
+/** Solicitação pendente de aceite interativo (Aceitar / Recusar) na máquina host */
+export interface PendingConsent {
+  id: number;
+  name: string;
+  os: string;
+  safety: string;
+  terminal: boolean;
+  timeoutSecs: number;
+}
+
+/** Status do aplicativo iRemote Externo (RustDesk) instalado neste Windows */
+export interface ExternalAppStatus {
+  installed: boolean;
+  path: string | null;
+  variant: "iremote-externo" | "rustdesk" | null;
+  releaseUrl: string;
+}
+
+/** Resultado do diagnóstico rápido de rede (Relay + LAN + DNS) */
+export interface NetworkDiagnostics {
+  server: string;
+  relayResolved: string | null;
+  relayReachable: boolean;
+  relayRttMs: number | null;
+  lanDiscoveryPort: number;
+  lanDirectPort: number | null;
+  lanPeersFound: number;
+  localIps: string[];
 }
 
 /** 中转服务器的设置（桌面版，与 Rust 的 config::ServerConfig 对应） */
@@ -234,6 +286,14 @@ export interface HostState {
   userInstall: boolean;
   /** macOS：可以在设置里卸载 */
   canUninstall: boolean;
+  /** Solicitação pendente de aceite interativo na tela */
+  pendingConsent?: PendingConsent | null;
+  /** Porta LAN direta ativa neste host */
+  lanPort?: number | null;
+  /** Permite pedidos interativos de aceite neste host */
+  allowConsent?: boolean | null;
+  /** Indica se há senha local de acesso não supervisionado configurada */
+  hasLocalPassword?: boolean;
 }
 
 /** 主窗口里对本机和 Airhand 本身的操作（与 Rust 的 Action 对应，以 cmd 区分） */
@@ -280,6 +340,8 @@ export interface UpdateRelease {
   prerelease: boolean;
   /** 发布页面（更新说明、手动下载） */
   page: string;
+  /** Descrição / changelog do Release no GitHub */
+  notes?: string;
 }
 
 /** 为什么没能更新（update::UpdateProblem）。detail 是技术信息（英文） */
@@ -385,6 +447,8 @@ export interface ConnectOptions {
   terminal?: boolean;
   /** Senha de acesso não supervisionado configurada no servidor */
   unattendedPassword?: string | null;
+  /** Solicitar aceite interativo na tela do usuário remoto (Aceitar / Recusar) */
+  requestConsent?: boolean;
 }
 
 /** 终端的大小（字符数，airhand_proto::terminal::TermSize） */
@@ -643,6 +707,17 @@ export interface Backend {
   onHostOnline(cb: (code: number) => void): () => void;
   /** Busca computadores e estações online por IP local, hostname, usuário, estação ou código */
   searchHosts(query: string, unattendedPassword?: string | null): Promise<HostDirectoryEntry[]>;
+  /** Descobre computadores diretamente na rede local (LAN), sem precisar do servidor relay */
+  searchLan(query: string): Promise<LanHostInfo[]>;
+  /** Conecta diretamente a um host na LAN por IP/hostname, sem depender do servidor relay */
+  connectDirect(
+    addr: string,
+    code: string | null,
+    opts: ConnectOptions,
+    view: MediaView | null,
+    onEvent: (ev: SessionEvent) => void,
+    clipboard: boolean,
+  ): Promise<SessionInfo>;
   /** 对会话的操作（画面的确认由 Worker 在收到画面时自己发） */
   command(c: Command): Promise<void>;
   /** 读取本机剪贴板文本（用于"作为按键输入"） */
@@ -675,6 +750,20 @@ export interface Backend {
   loadSavedUnattendedPassword?(): Promise<string | null>;
   /** Salva ou apaga a senha não supervisionada/AD criptografada via DPAPI no Windows (desktop) */
   saveSavedUnattendedPassword?(password: string | null): Promise<void>;
+  /** Responde a uma solicitação interativa de acesso remoto */
+  respondConsent?(id: number, allow: boolean, remember: boolean): Promise<void>;
+  /** Ativa ou desativa pedidos interativos de aceite neste computador */
+  setAllowConsent?(on: boolean): Promise<void>;
+  /** Define ou remove a senha local de acesso não supervisionado (modo LAN) */
+  setLocalUnattendedPassword?(password: string | null): Promise<void>;
+  /** Verifica instalação do aplicativo iRemote Externo (RustDesk) */
+  externalAppStatus?(): Promise<ExternalAppStatus>;
+  /** Abre o aplicativo iRemote Externo (RustDesk) */
+  launchExternalApp?(peerId?: string | null): Promise<void>;
+  /** Baixa e instala o iRemote Externo direto do último Release do GitHub */
+  installExternalApp?(): Promise<string>;
+  /** Executa diagnóstico de rede (Relay + LAN + DNS) */
+  diagnoseNetwork?(): Promise<NetworkDiagnostics>;
   /**
    * 剪贴板里的文件（见 files.ts）。这里复制的文件（粘贴到画面上、拖到画面上的）公告给被控端，它粘贴时才来取
    * （由 `files` 读）；桌面版的本机剪贴板由 Rust 端自己同步，只有拖放走这里

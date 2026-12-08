@@ -58,6 +58,30 @@ pub struct HostStatus {
     /// 被控端、服务里的被控端是旧版本），托盘里不显示这一项
     #[serde(default)]
     pub remote_terminal: Option<bool>,
+    /// Pedido pendente de aceite interativo aguardando o usuário logado clicar em Aceitar / Recusar.
+    #[serde(default)]
+    pub pending_consent: Option<PendingConsent>,
+    /// Porta UDP/QUIC onde o host escuta conexões diretas LAN (sem servidor).
+    #[serde(default)]
+    pub lan_port: Option<u16>,
+    /// Permite que o usuário local aceite conexões interativamente.
+    #[serde(default)]
+    pub allow_consent: Option<bool>,
+    /// Indica se existe senha local de acesso não supervisionado configurada nesta máquina.
+    #[serde(default)]
+    pub has_local_password: bool,
+}
+
+/// Solicitação de acesso interativo exibida ao usuário logado no host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingConsent {
+    pub id: u64,
+    pub name: String,
+    pub os: String,
+    pub safety: String,
+    pub terminal: bool,
+    pub timeout_secs: u32,
 }
 
 impl Default for HostStatus {
@@ -72,6 +96,10 @@ impl Default for HostStatus {
             lock_on_end: None,
             prevent_sleep: None,
             remote_terminal: None,
+            pending_consent: None,
+            lan_port: None,
+            allow_consent: None,
+            has_local_password: false,
         }
     }
 }
@@ -142,6 +170,14 @@ pub struct HostView {
     pub user_install: bool,
     /// macOS：可以在设置里卸载（是从 App 运行的）
     pub can_uninstall: bool,
+    /// Solicitação interativa de acesso pendente (Aceitar / Recusar).
+    pub pending_consent: Option<PendingConsent>,
+    /// Porta LAN direta ativa nesta máquina (ex.: 4435).
+    pub lan_port: Option<u16>,
+    /// Permite aceite interativo nesta máquina.
+    pub allow_consent: Option<bool>,
+    /// Indica se há senha local de acesso não supervisionado configurada.
+    pub has_local_password: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -228,6 +264,10 @@ impl HostView {
             windows_to_go: windows_to_go(),
             user_install: user_install(st),
             can_uninstall: can_uninstall(),
+            pending_consent: h.pending_consent.clone(),
+            lan_port: h.lan_port,
+            allow_consent: h.allow_consent,
+            has_local_password: h.has_local_password,
         }
     }
 }

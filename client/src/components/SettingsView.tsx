@@ -7,7 +7,16 @@
 // * 更新（桌面版，有更新源的构建才有）；
 // * 关于：版本、配置文件、快捷键、卸载（macOS）、退出 Airhand。
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { api, toProblem, type HostState, type Problem, type ServerConfig, type UpdateChannel, type UpdateStatus } from "../lib/api";
+import {
+  api,
+  toProblem,
+  type HostState,
+  type NetworkDiagnostics,
+  type Problem,
+  type ServerConfig,
+  type UpdateChannel,
+  type UpdateStatus,
+} from "../lib/api";
 import { hostAction } from "../lib/actions";
 import { setLang, t, useLang, useT, type Lang, type MsgKey } from "../lib/i18n";
 import { problemText, updateProblemText } from "../lib/messages";
@@ -32,6 +41,7 @@ import {
   IconTrash,
   IconWarn,
 } from "./Icons";
+import { BrandLogos } from "./BrandLogos";
 import { Logo } from "./Logo";
 
 const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings }[] = [
@@ -209,7 +219,11 @@ function CopyButton({ text }: { text: string }) {
 function GeneralPage() {
   const t = useT();
   const app = useStore((s) => s.app);
+  const devicesCount = useStore((s) => s.devices.length);
+  const favCount = useStore((s) => s.favorites.length);
+  const searchCount = useStore((s) => s.searchHistory.length);
   const web = api.kind === "web";
+  const hasHistory = devicesCount + favCount + searchCount > 0;
   return (
     <>
       <h1 className="page-title">{t("settings.general")}</h1>
@@ -228,6 +242,34 @@ function GeneralPage() {
           <span className="row-value" title={app?.hostname}>
             {app?.hostname || t("common.thisComputer")}
           </span>
+        </Row>
+      </Group>
+      <Group title={t("history.title")}>
+        <Row
+          title={t("history.clear")}
+          desc={
+            <>
+              {t("history.clearHint")}
+              <span className="block">
+                {hasHistory
+                  ? t("history.summary", {
+                      devices: devicesCount,
+                      favorites: favCount,
+                      searches: searchCount,
+                    })
+                  : t("history.empty")}
+              </span>
+            </>
+          }
+        >
+          <button
+            type="button"
+            className="danger-ghost small"
+            onClick={() => store.setConfirm({ kind: "clearHistory" })}
+          >
+            <IconTrash size={14} />
+            <span>{t("history.clear")}</span>
+          </button>
         </Row>
       </Group>
     </>
@@ -396,6 +438,23 @@ function HostPage({ host }: { host: HostState }) {
 
       {running && (
         <Group title={t("settings.security")}>
+          {host.allowConsent !== null && host.allowConsent !== undefined && api.setAllowConsent && (
+            <ToggleRow
+              title={t("host.allowConsent")}
+              desc={t("host.allowConsentHint")}
+              checked={host.allowConsent}
+              onChange={(on) => void api.setAllowConsent?.(on)}
+            />
+          )}
+          {api.setLocalUnattendedPassword && <LocalPasswordRow host={host} />}
+          {host.lanPort && (
+            <Row title={t("lan.badge")} desc={t("lan.portLabel", { port: host.lanPort })}>
+              <span className="status-pill good">
+                <span className="dot" />
+                UDP {host.lanPort}
+              </span>
+            </Row>
+          )}
           <Row title={t("host.code")} desc={t("security.codeHint")}>
             {host.code && <span className="row-value mono">{`${host.code.slice(0, 3)} ${host.code.slice(3)}`}</span>}
             <button className="ghost-btn small" disabled={!host.code} onClick={() => store.setConfirm({ kind: "newCode" })}>
@@ -427,6 +486,66 @@ function HostPage({ host }: { host: HostState }) {
         </Group>
       )}
     </>
+  );
+}
+
+function LocalPasswordRow({ host }: { host: HostState }) {
+  const t = useT();
+  const [pw, setPw] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  const save = () => {
+    const v = pw.trim();
+    if (!v) return;
+    void api.setLocalUnattendedPassword?.(v).then(() => {
+      setPw("");
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 1800);
+    });
+  };
+
+  return (
+    <Row
+      title={t("host.localPassword")}
+      desc={
+        <>
+          {t("host.localPasswordHint")}
+          {host.hasLocalPassword && (
+            <span className="badge" style={{ marginLeft: 8 }}>
+              {t("host.localPasswordConfigured")}
+            </span>
+          )}
+        </>
+      }
+      stack
+    >
+      <div className="local-pw-row">
+        <input
+          type="password"
+          className="text-input"
+          value={pw}
+          placeholder={t("host.localPasswordSet")}
+          autoComplete="new-password"
+          onChange={(e) => setPw(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+          }}
+        />
+        <button type="button" className="primary-btn small" disabled={!pw.trim()} onClick={save}>
+          {saved ? <IconCheck size={14} /> : null}
+          <span>{t("host.localPasswordSave")}</span>
+        </button>
+        {host.hasLocalPassword && (
+          <button
+            type="button"
+            className="danger-ghost small"
+            onClick={() => void api.setLocalUnattendedPassword?.(null)}
+          >
+            {t("host.localPasswordClear")}
+          </button>
+        )}
+      </div>
+    </Row>
   );
 }
 
@@ -505,7 +624,62 @@ function ServerPage() {
             </Row>
           ))}
       </Group>
+      {api.diagnoseNetwork && <NetworkDiagGroup />}
     </>
+  );
+}
+
+function NetworkDiagGroup() {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<NetworkDiagnostics | null>(null);
+
+  const run = async () => {
+    setBusy(true);
+    try {
+      const r = await api.diagnoseNetwork?.();
+      if (r) setResult(r);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Group title={t("diag.title")}>
+      <Row title={t("diag.title")} desc={result ? undefined : t("lan.scan")}>
+        <button type="button" className="ghost-btn small" disabled={busy} onClick={() => void run()}>
+          <IconRefresh size={14} className={busy ? "spin" : undefined} />
+          <span>{t(busy ? "diag.running" : "diag.run")}</span>
+        </button>
+      </Row>
+      {result && (
+        <div className="row stack diag-results">
+          <div className={`diag-line ${result.relayReachable ? "good" : "bad"}`}>
+            <span className="dot" />
+            <span>
+              {result.relayReachable
+                ? t("diag.relayOk", {
+                    addr: result.relayResolved ?? result.server,
+                    ms: result.relayRttMs ?? 0,
+                  })
+                : t("diag.relayFail", { server: result.server })}
+            </span>
+          </div>
+          <div className="diag-line good">
+            <span className="dot" />
+            <span>
+              {t("diag.lanPeers", {
+                n: result.lanPeersFound,
+                port: result.lanDirectPort ?? result.lanDiscoveryPort,
+              })}
+            </span>
+          </div>
+          {result.localIps.length > 0 && (
+            <div className="row-desc mono">{t("diag.localIps", { ips: result.localIps.join(", ") })}</div>
+          )}
+        </div>
+      )}
+    </Group>
   );
 }
 
@@ -715,6 +889,12 @@ function UpdatesPage({ u }: { u: UpdateStatus }) {
               <div style={{ width: `${pct}%` }} />
             </div>
           )}
+          {release && release.notes && (
+            <div className="update-notes">
+              <div className="update-notes-title">{t("update.whatsNew")}</div>
+              <pre className="update-notes-body">{release.notes}</pre>
+            </div>
+          )}
           {release && (
             <button className="text-btn left" onClick={() => void updates.openPage()}>
               {t("update.notes")}
@@ -817,6 +997,9 @@ function AboutPage() {
           <div className="row-desc">{t("about.tagline")}</div>
           <div className="row-desc">{t(web ? "about.web" : "about.desktop", { version: app?.version ?? "—" })}</div>
         </div>
+      </div>
+      <div style={{ marginBottom: 16 }}>
+        <BrandLogos />
       </div>
 
       {web && app?.authUser && (

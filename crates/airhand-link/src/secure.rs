@@ -34,6 +34,10 @@ use crate::Problem;
 
 /// 握手的每一步最多等这么久
 pub const STEP_TIMEOUT: Duration = Duration::from_secs(10);
+/// Tempo limite no host aguardando o usuário local clicar em Aceitar/Recusar.
+pub const CONSENT_TIMEOUT: Duration = Duration::from_secs(45);
+/// Tempo limite no controlador aguardando a resposta do aceite interativo.
+pub const CONSENT_STEP_TIMEOUT: Duration = Duration::from_secs(52);
 
 // ───────────────────────────── 身份 ─────────────────────────────
 
@@ -522,7 +526,15 @@ fn noise(pattern: Pattern) -> Result<snow::params::NoiseParams> {
 }
 
 async fn read_step<R: AsyncRead + Unpin>(r: &mut R, buf: &mut Vec<u8>) -> Result<()> {
-    let got = tokio::time::timeout(STEP_TIMEOUT, read_frame(r, MAX_MSG, buf))
+    read_step_timeout(r, buf, STEP_TIMEOUT).await
+}
+
+async fn read_step_timeout<R: AsyncRead + Unpin>(
+    r: &mut R,
+    buf: &mut Vec<u8>,
+    timeout: Duration,
+) -> Result<()> {
+    let got = tokio::time::timeout(timeout, read_frame(r, MAX_MSG, buf))
         .await
         .context("the end-to-end handshake timed out")??;
     anyhow::ensure!(got, "the session closed during the end-to-end handshake");
@@ -574,6 +586,7 @@ pub struct Initiator {
     /// 介绍（CBOR），`Noise_XX` 时放在第 3 条里
     intro: Vec<u8>,
     version: u16,
+    request_consent: bool,
 }
 
 /// 控制端：开始握手，返回第一条消息（[`HandshakeInit`] 的 CBOR，放进 `ClientMsg::Connect::init`）。
@@ -624,6 +637,7 @@ pub fn initiate(p: InitiatorParams<'_>) -> Result<(Initiator, Vec<u8>)> {
             pake: pake.map(|(s, _)| s),
             intro,
             version: p.intro.version,
+            request_consent: p.intro.request_consent,
         },
         init,
     ))
@@ -643,9 +657,15 @@ impl Initiator {
             pake,
             intro,
             version,
+            request_consent,
         } = self;
         let mut buf = Vec::new();
-        read_step(recv, &mut buf).await?;
+        let first_timeout = if pattern == Pattern::Known && request_consent {
+            CONSENT_STEP_TIMEOUT
+        } else {
+            STEP_TIMEOUT
+        };
+        read_step_timeout(recv, &mut buf, first_timeout).await?;
         let reply: HandshakeReply = framing::decode_known(&buf)?;
         if let Some(e) = reply.error {
             return Err(handshake_problem(e, pattern).into());
@@ -682,7 +702,12 @@ impl Initiator {
             let n = hs.write_message(&intro, &mut payload)?;
             payload.truncate(n);
             send_step(send, &HandshakeFinish { noise: payload }).await?;
-            read_step(recv, &mut buf).await?;
+            let verdict_timeout = if request_consent {
+                CONSENT_STEP_TIMEOUT
+            } else {
+                STEP_TIMEOUT
+            };
+            read_step_timeout(recv, &mut buf, verdict_timeout).await?;
             let reply: HandshakeReply = framing::decode_known(&buf)?;
             if let Some(e) = reply.error {
                 return Err(handshake_problem(e, pattern).into());
@@ -712,6 +737,12 @@ impl Initiator {
             Some(Refusal::PairingRequired) => return Err(Problem::PairingRequired.into()),
             Some(Refusal::TerminalUnavailable) => {
                 return Err(Problem::TerminalUnavailable.into());
+            }
+            Some(Refusal::ConsentDenied) => return Err(Problem::ConsentDenied.into()),
+            Some(Refusal::ConsentTimeout) => return Err(Problem::ConsentTimeout.into()),
+            Some(Refusal::ConsentUnavailable) => return Err(Problem::ConsentUnavailable.into()),
+            Some(Refusal::InvalidPassword) => {
+                return Err(Problem::InvalidUnattendedPassword.into());
             }
             Some(r) => bail!("the host refused the connection ({r:?})"),
         }
@@ -747,10 +778,32 @@ pub trait PairingAttempt: Send {
     fn complete(self: Box<Self>, key: PublicKey, name: &str) -> bool;
 }
 
+/// Dados da solicitação de aceite interativo enviada ao usuário logado no host.
+#[derive(Debug, Clone)]
+pub struct ConsentRequest {
+    pub peer_key: PublicKey,
+    pub name: String,
+    pub os: String,
+    pub safety: String,
+    pub terminal: bool,
+}
+
+/// Decisão do usuário remoto diante de um pedido de acesso interativo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsentOutcome {
+    /// Permitir somente esta sessão.
+    AllowOnce,
+    /// Permitir e lembrar a chave pública deste controlador para acessos futuros.
+    AllowAndRemember,
+    /// Usuário clicou em Recusar.
+    Denied,
+    /// Nenhuma resposta dentro do tempo limite.
+    Timeout,
+    /// Aceite interativo desativado ou indisponível no host.
+    Unavailable,
+}
+
 /// 被控端：自己是谁，认得哪些控制端，配对尝试的本机预算（见 [`crate::host::pairing`]，各平台自己保存）。
-///
-/// 没配对过的控制端都要输入配对码：没有"知道控制码就能连"（服务器知道所有控制码，那样它自己就能连上来），
-/// 也没有"请本机用户同意"
 pub trait Gate: Send + Sync + 'static {
     fn identity(&self) -> Identity;
     /// 原子地占一个配对名额；None 表示现在不接受配对（暂停了、预算已用完）。
@@ -768,6 +821,19 @@ pub trait Gate: Send + Sync + 'static {
     fn unattended_allowed(&self) -> bool {
         false
     }
+    /// Solicita ao usuário local que aceite ou recuse o acesso interativamente.
+    fn request_consent(
+        &self,
+        _req: ConsentRequest,
+    ) -> std::pin::Pin<Box<dyn Future<Output = ConsentOutcome> + Send + '_>> {
+        Box::pin(async { ConsentOutcome::Unavailable })
+    }
+    /// Memoriza a chave pública de um controlador aprovado com "Aceitar e lembrar".
+    fn remember_peer(&self, _key: PublicKey, _name: &str) {}
+    /// Verifica uma senha local de acesso não supervisionado (usada em conexões LAN diretas sem servidor).
+    fn verify_local_unattended(&self, _password: &str) -> bool {
+        false
+    }
 }
 
 /// 被控端为什么让这个控制端进来
@@ -779,6 +845,10 @@ pub enum Admission {
     Known,
     /// 通过服务器配置的无人值守访问密码授权
     Unattended,
+    /// Aceito interativamente pelo usuário logado no host
+    Consented,
+    /// Autorizado pela senha local de acesso não supervisionado (LAN direta)
+    LocalUnattended,
 }
 
 /// 被控端握手的结果。控制端还没确认（见 `airhand_proto::handshake` 的"确认"）：`opener` 解开的第一帧必须是
@@ -921,6 +991,8 @@ where
 
     // 先校验版本，只有同一会话格式才可能被接纳。
     let compatible = intro.version == SESSION_VERSION;
+    let mut consent_refusal: Option<Refusal> = None;
+    let mut password_refusal: Option<Refusal> = None;
     let admission = if !compatible {
         None
     } else if pattern == Pattern::Pairing {
@@ -929,13 +1001,49 @@ where
         Some(Admission::Known)
     } else if p.unattended && p.gate.unattended_allowed() {
         Some(Admission::Unattended)
+    } else if let Some(pw) = intro.local_password.as_deref().filter(|s| !s.is_empty()) {
+        if p.gate.unattended_allowed() && p.gate.verify_local_unattended(pw) {
+            Some(Admission::LocalUnattended)
+        } else {
+            password_refusal = Some(Refusal::InvalidPassword);
+            None
+        }
+    } else if intro.request_consent {
+        let req = ConsentRequest {
+            peer_key: secured.peer,
+            name: intro.name.chars().take(64).collect(),
+            os: intro.os.chars().take(64).collect(),
+            safety: secured.safety.clone(),
+            terminal: intro.terminal,
+        };
+        match p.gate.request_consent(req).await {
+            ConsentOutcome::AllowOnce => Some(Admission::Consented),
+            ConsentOutcome::AllowAndRemember => {
+                p.gate.remember_peer(secured.peer, &intro.name);
+                Some(Admission::Consented)
+            }
+            ConsentOutcome::Denied => {
+                consent_refusal = Some(Refusal::ConsentDenied);
+                None
+            }
+            ConsentOutcome::Timeout => {
+                consent_refusal = Some(Refusal::ConsentTimeout);
+                None
+            }
+            ConsentOutcome::Unavailable => {
+                consent_refusal = Some(Refusal::ConsentUnavailable);
+                None
+            }
+        }
     } else {
         None
     };
     let refused = if !compatible {
         Some(Refusal::Incompatible)
     } else if admission.is_none() {
-        Some(Refusal::PairingRequired)
+        consent_refusal
+            .or(password_refusal)
+            .or(Some(Refusal::PairingRequired))
     } else {
         None
     };
@@ -1002,6 +1110,8 @@ pub fn controller_intro(
         view,
         privacy,
         terminal: false,
+        request_consent: false,
+        local_password: None,
     }
 }
 
@@ -1558,5 +1668,152 @@ mod tests {
         assert_eq!(a.public(), b.public());
         assert_eq!(unhex32(&hex(a.public())), Some(*a.public()));
         assert_eq!(unhex32("zz"), None);
+    }
+
+    struct ConsentTestGate {
+        me: Identity,
+        known: Mutex<HashSet<PublicKey>>,
+        outcome: ConsentOutcome,
+        local_password: Option<String>,
+    }
+
+    impl Gate for ConsentTestGate {
+        fn identity(&self) -> Identity {
+            self.me.clone()
+        }
+        fn is_known(&self, key: &PublicKey) -> bool {
+            self.known.lock().unwrap().contains(key)
+        }
+        fn unattended_allowed(&self) -> bool {
+            true
+        }
+        fn request_consent(
+            &self,
+            _req: ConsentRequest,
+        ) -> std::pin::Pin<Box<dyn Future<Output = ConsentOutcome> + Send + '_>> {
+            let out = self.outcome;
+            Box::pin(async move { out })
+        }
+        fn remember_peer(&self, key: PublicKey, _name: &str) {
+            self.known.lock().unwrap().insert(key);
+        }
+        fn verify_local_unattended(&self, password: &str) -> bool {
+            self.local_password.as_deref() == Some(password)
+        }
+    }
+
+    #[tokio::test]
+    async fn interactive_consent_and_local_unattended_password_work() {
+        let ctl_id = Identity::generate();
+
+        // 1) Aceitar e lembrar
+        let gate = ConsentTestGate {
+            me: Identity::generate(),
+            known: Mutex::default(),
+            outcome: ConsentOutcome::AllowAndRemember,
+            local_password: Some("segredo-lan".into()),
+        };
+        let mut intro = controller_intro("Suporte TI", "windows", Default::default(), false, vec![], false);
+        intro.request_consent = true;
+        let (initiator, init) = initiate(InitiatorParams {
+            code: 123456,
+            me: &ctl_id,
+            host_key: None,
+            pairing: None,
+            intro: &intro,
+        })
+        .unwrap();
+        let (a, b) = tokio::io::duplex(65536);
+        let (mut ar, mut aw) = tokio::io::split(a);
+        let (br, mut bw) = tokio::io::split(b);
+        let (c_res, h_res) = tokio::join!(
+            initiator.finish(&mut ar, &mut aw),
+            respond(
+                &init,
+                &mut bw,
+                async { Ok(br) },
+                ResponderParams {
+                    code: 123456,
+                    gate: &gate,
+                    unattended: false,
+                }
+            )
+        );
+        assert!(c_res.is_ok());
+        assert_eq!(h_res.unwrap().0.admission, Admission::Consented);
+        assert!(gate.is_known(ctl_id.public()));
+
+        // 2) Recusado pelo usuário
+        let deny_gate = ConsentTestGate {
+            me: Identity::generate(),
+            known: Mutex::default(),
+            outcome: ConsentOutcome::Denied,
+            local_password: None,
+        };
+        let (initiator, init) = initiate(InitiatorParams {
+            code: 123456,
+            me: &ctl_id,
+            host_key: None,
+            pairing: None,
+            intro: &intro,
+        })
+        .unwrap();
+        let (a, b) = tokio::io::duplex(65536);
+        let (mut ar, mut aw) = tokio::io::split(a);
+        let (br, mut bw) = tokio::io::split(b);
+        let (c_res, h_res) = tokio::join!(
+            initiator.finish(&mut ar, &mut aw),
+            respond(
+                &init,
+                &mut bw,
+                async { Ok(br) },
+                ResponderParams {
+                    code: 123456,
+                    gate: &deny_gate,
+                    unattended: false,
+                }
+            )
+        );
+        assert_eq!(
+            c_res.err().and_then(|e| e.downcast::<Problem>().ok()),
+            Some(Problem::ConsentDenied)
+        );
+        assert!(h_res.is_err());
+
+        // 3) Senha local não supervisionada (LAN sem servidor)
+        let pw_gate = ConsentTestGate {
+            me: Identity::generate(),
+            known: Mutex::default(),
+            outcome: ConsentOutcome::Denied,
+            local_password: Some("lan-2026".into()),
+        };
+        let mut pw_intro = controller_intro("Suporte TI", "windows", Default::default(), false, vec![], false);
+        pw_intro.local_password = Some("lan-2026".into());
+        let (initiator, init) = initiate(InitiatorParams {
+            code: 0,
+            me: &ctl_id,
+            host_key: None,
+            pairing: None,
+            intro: &pw_intro,
+        })
+        .unwrap();
+        let (a, b) = tokio::io::duplex(65536);
+        let (mut ar, mut aw) = tokio::io::split(a);
+        let (br, mut bw) = tokio::io::split(b);
+        let (c_res, h_res) = tokio::join!(
+            initiator.finish(&mut ar, &mut aw),
+            respond(
+                &init,
+                &mut bw,
+                async { Ok(br) },
+                ResponderParams {
+                    code: 0,
+                    gate: &pw_gate,
+                    unattended: false,
+                }
+            )
+        );
+        assert!(c_res.is_ok());
+        assert_eq!(h_res.unwrap().0.admission, Admission::LocalUnattended);
     }
 }

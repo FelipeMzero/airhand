@@ -6,13 +6,19 @@ O **iRemote** é uma solução de acesso remoto de alto desempenho baseada em **
 
 ## Principais Recursos
 
-- **Conexão por Código, IP Local ou Hostname (no app instalado e no Console Web)**:
-  - Conecte digitando o **código de 6 dígitos** do outro usuário, ou pesquise diretamente por **IP local** (`192.168.1.50`), **hostname / FQDN** (`SRV-TS01` / `srv-ts01.empresa.local`), **OU/setor** ou **nome completo do usuário no Active Directory**.
-  - Colar um IP ou hostname na aba de código alterna automaticamente para a busca por **IP / Hostname** (e vice-versa).
+- **Duas Versões Windows Integradas (Local/AD + Externo via RustDesk)**:
+  - **iRemote Local (Corporativo / AD / LAN)**: pré-configurado para o servidor interno `10.172.2.181:4433` + Active Directory + descoberta/conexão LAN local sem servidor (`UDP 4434 / 4435`) + identidade institucional **HRMJ / Instituto Mais Saúde**.
+  - **iRemote Externo (baseado no RustDesk)**: instalador Windows dedicado para suporte remoto **externo sem precisar de servidor próprio** (rede pública/P2P), acessível pelo botão **Acesso Externo** diretamente no topo do iRemote Local (com download e verificação SHA-256 em 1 clique).
+- **Três Modos de Autorização de Conexão**:
+  - **Senha de Acesso Não Supervisionado**: senha global do servidor, credencial do Active Directory (`usuario:senha`) ou **senha local opcional** (para conexões LAN diretas sem servidor);
+  - **Aceite Interativo pelo Usuário Remoto**: popup em destaque na tela da máquina alvo com **Aceitar uma vez**, **Aceitar e lembrar** ou **Recusar** (com contagem regressiva de 45s e código de segurança);
+  - **Código de Pareamento de 6 Dígitos**: código exibido na tela do outro usuário.
+- **Busca e Conexão Local por IP / Hostname (Sem Servidor) + Diretório AD**:
+  - Conecte digitando o **código de 6 dígitos**, ou pesquise diretamente por **IP local** (`10.172.2.50`), **hostname / FQDN** (`SRV-TS01`), **OU/setor** ou **nome completo do usuário no Active Directory** — funcionando tanto via servidor/AD quanto diretamente na **LAN local** mesmo com o servidor offline.
+  - Colar um IP ou hostname na aba de código alterna automaticamente para a busca por **IP / Hostname** (e vice-versa), com autocompletar de buscas recentes e botão **Limpar histórico** em **Configurações → Geral**.
   - Quando o alvo é um **Windows Server com múltiplas estações RDS**, o iRemote exibe um seletor instantâneo com cada sessão ativa (`Console`, `RDP-Tcp#1 · DOMINIO\usuario`, etc.).
-- **Acesso Não Supervisionado Centralizado + Código do Outro Usuário**:
-  - Escolha na hora da conexão entre usar o **código de pareamento de 6 dígitos** exibido na máquina do outro usuário ou a **senha global de acesso não supervisionado** configurada no servidor (`IREMOTE_UNATTENDED_PASSWORD` / `AIRHAND_UNATTENDED_PASSWORD`) ou credenciais do **Active Directory (`usuario:senha`)**, tanto em sessões gráficas quanto no **Terminal Remoto**.
-  - A opção **"Lembrar senha para sempre acessar"** armazena a senha criptografada via **Windows DPAPI** por usuário no aplicativo instalado (nunca em texto puro no `localStorage`), com botão **"Esquecer senha salva"**.
+- **OTA Update Automático (Fork `FelipeMzero/airhand`)**:
+  - Cada release Windows publicado gera automaticamente uma nova versão *patch* (`v0.4.3`, `v0.4.4`, …) com descrição das novidades e `SHA256SUMS.txt`. Os clientes instalados detectam novas versões automaticamente, exibem o changelog dentro do app e atualizam com 1 clique.
 - **Integração LDAP / Active Directory (Pure-Rust LDAPv3 / LDAPS)**:
   - Autenticação administrativa de técnicos via **Active Directory** com suporte a **grupos aninhados** (`LDAP_MATCHING_RULE_IN_CHAIN`), verificação TLS com CAs do sistema ou CA corporativa (`AIRHAND_LDAP_CA_CERT=/data/ad-ca.pem`) e proteção contra brute-force/lockout.
   - Sincronização em cache paginada (**RFC 2696**, sem limite de 1.000 objetos) de **computadores e usuários do AD** (`displayName`, `department`, `OU`, `dNSHostName`, `operatingSystem`, `title`, `description`) para busca instantânea.
@@ -33,10 +39,11 @@ O **iRemote** é uma solução de acesso remoto de alto desempenho baseada em **
 
 ## Downloads (Windows x64 — PT-BR)
 
-Baixe os instaladores compilados automaticamente na aba [Releases (`windows-msi-ptbr`)](https://github.com/FelipeMzero/airhand/releases/tag/windows-msi-ptbr):
+Baixe sempre a versão mais recente na aba [Releases (`Latest`)](https://github.com/FelipeMzero/airhand/releases/latest):
 
-- **Instalador completo (NSIS `.exe`):** `iRemote_0.4.2_x64-setup.exe`
-- **Instalador corporativo / GPO (MSI `.msi`):** `iRemote_0.4.2_x64_pt-BR.msi`
+- **iRemote Local — Instalador completo / OTA (NSIS `.exe`):** `iRemote_<versão>_x64-setup.exe`
+- **iRemote Local — Instalador corporativo / GPO (MSI `.msi`):** `iRemote_<versão>_x64_pt-BR.msi`
+- **iRemote Externo — RustDesk sem servidor (NSIS `.exe`):** `iRemote-Externo_<versão>_x64-setup.exe`
 
 Consulte [docs/instalador-windows.md](docs/instalador-windows.md) para parâmetros de implantação silenciosa (`/S /AllUsers /SERVER=... /VDD /NOUSBIP`).
 

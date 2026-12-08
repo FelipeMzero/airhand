@@ -125,6 +125,29 @@ pub(crate) fn set_lock_on_end(hub: &StatusHub, on: bool) {
     hub.send_modify(|s| s.host.lock_on_end = Some(on));
 }
 
+/// Atualiza a preferência de aceite interativo (`allow_interactive_consent`) em `config.toml` e no estado.
+pub(crate) fn set_allow_consent(hub: &StatusHub, on: bool) {
+    match config::save_allow_consent(on) {
+        Ok(()) => info!(on, "interactive consent setting changed"),
+        Err(e) => warn!("can't save interactive consent setting: {e:#}"),
+    }
+    let current = config::allow_interactive_consent();
+    hub.send_modify(|s| s.host.allow_consent = Some(current));
+}
+
+/// Define ou remove a senha local de acesso não supervisionado (modo LAN sem servidor).
+pub(crate) fn set_local_unattended_password(hub: &StatusHub, password: Option<&str>) {
+    match config::save_local_unattended_password(password) {
+        Ok(()) => info!(
+            configured = config::has_local_unattended_password(),
+            "local unattended password updated"
+        ),
+        Err(e) => warn!("can't save local unattended password: {e:#}"),
+    }
+    let configured = config::has_local_unattended_password();
+    hub.send_modify(|s| s.host.has_local_password = configured);
+}
+
 /// 菜单栏图标的菜单里切换"不自动睡眠"（macOS，见 [`power`]）：写进 config.toml，马上生效，菜单里跟着变。
 /// 写不进去就不改（理由同 [`set_lock_on_end`]）。要写文件：不在主线程、异步任务里调用
 pub(crate) fn set_prevent_sleep(hub: &StatusHub, on: bool) {
@@ -215,13 +238,19 @@ impl HostService {
         // 不自动睡眠只有 macOS 有（菜单里只在知道现在的设置时显示）
         let prevent_sleep = cfg!(target_os = "macos").then(power::prevent_sleep);
         let remote_terminal = Some(terminal::allowed());
+        let allow_consent = Some(config::allow_interactive_consent());
+        let has_local_password = config::has_local_unattended_password();
         hub.send_if_modified(|s| {
             let changed = s.host.lock_on_end != lock_on_end
                 || s.host.prevent_sleep != prevent_sleep
-                || s.host.remote_terminal != remote_terminal;
+                || s.host.remote_terminal != remote_terminal
+                || s.host.allow_consent != allow_consent
+                || s.host.has_local_password != has_local_password;
             s.host.lock_on_end = lock_on_end;
             s.host.prevent_sleep = prevent_sleep;
             s.host.remote_terminal = remote_terminal;
+            s.host.allow_consent = allow_consent;
+            s.host.has_local_password = has_local_password;
             changed
         });
         let gate = DesktopGate::load(hub.clone());
@@ -319,6 +348,78 @@ async fn run(
             }
         }
     }));
+
+    // Transporte LAN direto (QUIC :4435) + Descoberta LAN (UDP :4434), funcionando mesmo com servidor relay offline.
+    let (lan_kick_tx, lan_kick_rx) =
+        tokio::sync::watch::channel(airhand_proto::session::ByeReason::Kicked);
+    let mut _lan_guards: Vec<AbortOnDrop> = Vec::new();
+    match airhand_link::lan::LanServer::bind(airhand_link::lan::DIRECT_PORT) {
+        Ok(lan_server) => {
+            let lan_port = lan_server.local_port();
+            events
+                .hub
+                .send_modify(|s| s.host.lan_port = Some(lan_port));
+            let (hostname, host_os) = crate::sysinfo::host_identity();
+            let host_key_fp = airhand_link::secure::hex(gate.identity().public())
+                .chars()
+                .take(16)
+                .collect::<String>();
+
+            let meta_for_quic = {
+                let hostname = hostname.clone();
+                let host_os = host_os.clone();
+                let code = code.clone();
+                Arc::new(move || {
+                    let cur_code = code.current().map(|r| r.code).unwrap_or(0);
+                    (hostname.clone(), host_os.clone(), cur_code)
+                })
+            };
+            let gate_for_lan = gate.clone();
+            _lan_guards.push(AbortOnDrop(tokio::spawn(async move {
+                lan_server
+                    .run(meta_for_quic, lan_kick_rx, move |inc| {
+                        let gate = gate_for_lan.clone();
+                        async move {
+                            let _ = session::run(inc, gate).await;
+                        }
+                    })
+                    .await;
+            })));
+
+            let info_for_discovery = {
+                let meta_rx = meta_rx.clone();
+                let code = code.clone();
+                let hostname = hostname.clone();
+                let host_os = host_os.clone();
+                let host_key_fp = host_key_fp.clone();
+                Arc::new(move || {
+                    let m = meta_rx.borrow().clone();
+                    airhand_link::lan::LanHostInfo {
+                        hostname: hostname.clone(),
+                        dns_name: hostname.clone(),
+                        os: host_os.clone(),
+                        username: m.username,
+                        station: m.station,
+                        session_id: m.session_id,
+                        code: code.current().map(|r| r.code),
+                        local_ips: m.local_ips,
+                        lan_port,
+                        addr: String::new(),
+                        host_key_fp: host_key_fp.clone(),
+                    }
+                })
+            };
+            _lan_guards.push(AbortOnDrop(tokio::spawn(async move {
+                airhand_link::lan::serve_discovery(
+                    airhand_link::lan::DISCOVERY_PORT,
+                    info_for_discovery,
+                )
+                .await;
+            })));
+        }
+        Err(e) => warn!("direct LAN listener unavailable: {e:#}"),
+    }
+
     let mut links = config::watch_link();
     loop {
         let link = links.borrow_and_update().clone();
@@ -348,6 +449,9 @@ async fn run(
                     // 不会结束（一直重连）
                     () = &mut host => break,
                     Some(cmd) = cmds.recv() => {
+                        if matches!(cmd, HostCmd::KickAll | HostCmd::NewCode) {
+                            let _ = lan_kick_tx.send(cmd.reason());
+                        }
                         let _ = tx.send(cmd);
                     }
                     // 控制台里换了服务器设置（见 config::set_server）

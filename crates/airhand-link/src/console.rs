@@ -206,6 +206,22 @@ pub enum Call {
         #[serde(default)]
         unattended_password: Option<String>,
     },
+    /// Busca computadores iRemote diretamente na LAN (sem precisar do servidor relay).
+    SearchLan {
+        #[serde(default)]
+        query: String,
+    },
+    /// Conecta diretamente a um host na LAN por IP/hostname (`addr`), sem depender do servidor relay.
+    ConnectDirect {
+        addr: String,
+        #[serde(default)]
+        code: Option<String>,
+        ch: u32,
+        #[serde(default)]
+        clipboard: bool,
+        #[serde(flatten)]
+        opts: ConnectOptions,
+    },
     /// 测量控制台到这里的往返时间
     Ping,
     /// 控制台这边复制了文件（用户选中的那几项）：公告给被控端（见模块说明的"剪贴板里的文件"）
@@ -744,6 +760,61 @@ impl Console {
                     out.reply(
                         req.id,
                         r.and_then(|hosts| serde_json::to_value(hosts).map_err(Problem::failed)),
+                    );
+                });
+                return;
+            }
+            Call::SearchLan { query } => {
+                while self.aux_tasks.try_join_next().is_some() {}
+                if self.aux_tasks.len() >= 64 {
+                    self.out
+                        .reply(req.id, Err(Problem::failed("too many pending requests")));
+                    return;
+                }
+                let (svc, out) = (self.svc.clone(), self.out.clone());
+                self.aux_tasks.spawn(async move {
+                    let hosts = svc.search_lan(&query).await;
+                    out.reply(
+                        req.id,
+                        serde_json::to_value(hosts).map_err(Problem::failed),
+                    );
+                });
+                return;
+            }
+            Call::ConnectDirect {
+                addr,
+                code,
+                ch,
+                clipboard,
+                opts,
+            } => {
+                while self.tasks.try_join_next().is_some() {}
+                if self.tasks.len() >= MAX_CONNECTING {
+                    self.out
+                        .reply(req.id, Err(Problem::failed("too many pending connections")));
+                    return;
+                }
+                let frontend = match self.clipboard {
+                    Some(new) if !opts.terminal => Frontend::Desktop {
+                        clipboard: new(),
+                        sync: clipboard,
+                    },
+                    _ => Frontend::Browser,
+                };
+                let (svc, out) = (self.svc.clone(), self.out.clone());
+                let guard = self.session.map(|new| new());
+                self.tasks.spawn(async move {
+                    let ui = Arc::new(ConsoleUi {
+                        ch,
+                        out: out.clone(),
+                        _guard: guard,
+                    });
+                    let r = svc
+                        .connect_direct(&addr, code.as_deref(), opts, ui, frontend)
+                        .await;
+                    out.reply(
+                        req.id,
+                        r.and_then(|info| serde_json::to_value(info).map_err(Problem::failed)),
                     );
                 });
                 return;

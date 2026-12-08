@@ -21,6 +21,7 @@ import {
 } from "../lib/actions";
 import { bestCodec } from "../lib/codec";
 import { deviceTitle, matchDevice, relativeTime } from "../lib/devices";
+import { mergeDirectoryWithLan } from "../lib/directory";
 import { getLang, useT, type MsgKey } from "../lib/i18n";
 import { problemText, sessionStateText } from "../lib/messages";
 import { CODEC_LABEL, PRESETS, matchPreset, presetDesc, presetName, presetSettings } from "../lib/presets";
@@ -30,6 +31,7 @@ import {
   IconCheck,
   IconClose,
   IconCopy,
+  IconDownload,
   IconInfo,
   IconKey,
   IconPencil,
@@ -39,13 +41,16 @@ import {
   IconWarn,
 } from "./Icons";
 
-/** 这些问题要用户输入配对码或服务器免值守密码（对方的身份变了也是：重新配对才认新的身份） */
+/** 这些问题要用户输入配对码、服务器免值守密码或请求对方确认（对方的身份变了也是：重新配对才认新的身份） */
 const PAIRING_PROBLEMS = new Set([
   "pairingRequired",
   "pairingFailed",
   "pairingUnavailable",
   "hostKeyChanged",
   "invalidUnattendedPassword",
+  "consentDenied",
+  "consentTimeout",
+  "consentUnavailable",
 ]);
 
 export function HomeView() {
@@ -55,12 +60,50 @@ export function HomeView() {
   return (
     <div className="home">
       <div className="home-inner">
+        <OtaUpdateBanner />
         <div className={`home-hero ${showHost ? "" : "single"}`}>
           {showHost && <ThisDevice host={host} />}
           <ConnectCard />
         </div>
         <HostDirectory />
         <MyDevices />
+      </div>
+    </div>
+  );
+}
+
+/** Banner discreto no topo da tela inicial quando há nova versão OTA disponível no fork */
+function OtaUpdateBanner() {
+  const t = useT();
+  const update = useStore((s) => s.update);
+  if (!update || update.state !== "available" || !api.updates) return null;
+  const { release } = update;
+  return (
+    <div className="ota-banner" role="status">
+      <div className="ota-banner-text">
+        <IconDownload size={16} />
+        <span>
+          <strong>{t("update.bannerTitle", { version: `v${release.version}` })}</strong>
+          {release.notes && (
+            <span className="ota-banner-snippet"> — {release.notes.split("\n")[0].slice(0, 120)}</span>
+          )}
+        </span>
+      </div>
+      <div className="ota-banner-actions">
+        <button
+          type="button"
+          className="ghost-btn small"
+          onClick={() => store.openSettings("updates")}
+        >
+          {t("update.whatsNew")}
+        </button>
+        <button
+          type="button"
+          className="primary-btn small"
+          onClick={() => void api.updates?.install()}
+        >
+          {t("update.bannerAction")}
+        </button>
       </div>
     </div>
   );
@@ -328,14 +371,16 @@ function ConnectCard() {
   const devices = useStore((s) => s.devices);
   const unattendedPassword = useStore((s) => s.unattendedPassword);
   const rememberUnattended = useStore((s) => s.rememberUnattended);
+  const searchHistory = useStore((s) => s.searchHistory);
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
   const [connectMode, setConnectMode] = useState<"code" | "host">("code");
   const [hostTarget, setHostTarget] = useState("");
+  const [pendingDirectAddr, setPendingDirectAddr] = useState<string | null>(null);
   const [hostMatches, setHostMatches] = useState<HostDirectoryEntry[] | null>(null);
   const [hostMatchTerminal, setHostMatchTerminal] = useState(false);
   const [hostBusy, setHostBusy] = useState(false);
   const [hostError, setHostError] = useState<Problem | string | null>(null);
-  const [authMode, setAuthMode] = useState<"password" | "pairing">("password");
+  const [authMode, setAuthMode] = useState<"password" | "consent" | "pairing">("password");
 
   const { digits, preset, pairing, busy, error } = draft;
   const unattendedAvailable = app?.unattendedEnabled !== false && !app?.unattendedPreconfigured;
@@ -346,10 +391,14 @@ function ConnectCard() {
   useEffect(() => {
     const activeErr = error ?? (typeof hostError === "object" ? hostError : null);
     if (!activeErr) return;
-    if (activeErr.kind === "pairingFailed" || activeErr.kind === "hostKeyChanged" || !unattendedAvailable) {
+    if (activeErr.kind === "pairingFailed" || activeErr.kind === "hostKeyChanged") {
       setAuthMode("pairing");
-    } else if (activeErr.kind === "invalidUnattendedPassword" || activeErr.kind === "pairingRequired") {
+    } else if (activeErr.kind === "consentDenied" || activeErr.kind === "consentTimeout") {
+      setAuthMode("consent");
+    } else if (activeErr.kind === "invalidUnattendedPassword") {
       setAuthMode("password");
+    } else if (activeErr.kind === "pairingRequired") {
+      setAuthMode(unattendedAvailable ? "password" : "consent");
     }
   }, [error, hostError, unattendedAvailable]);
 
@@ -418,11 +467,14 @@ function ConnectCard() {
 
   const connectByHost = async (asTerminal: boolean) => {
     const q = hostTarget.trim();
-    if (!q || isBusy || !online) return;
+    if (!q || isBusy) return;
+    store.addSearchHistory(q);
     // Se o usuário digitou exatamente um código de 6 dígitos na aba IP/Hostname, conecta direto pelo código
     const bareCode = q.replace(/\s+/g, "");
     if (/^[1-9]\d{5}$/.test(bareCode)) {
+      if (!online) return;
       setConnectMode("code");
+      setPendingDirectAddr(null);
       const pw = unattendedPassword.trim() ? unattendedPassword : undefined;
       if (asTerminal) void openTerminal(bareCode, { unattendedPassword: pw });
       else void openSession(bareCode, presetSettings(preset, codec), { unattendedPassword: pw });
@@ -434,17 +486,38 @@ function ConnectCard() {
     setHostMatchTerminal(asTerminal);
     try {
       const pw = unattendedPassword.trim() ? unattendedPassword : null;
-      const list = await api.searchHosts(q, pw);
+      const canQueryServer = online && app?.unattendedEnabled !== false && (!!app?.unattendedPreconfigured || !!pw);
+      const [lanList, serverList] = await Promise.all([
+        api.searchLan(q).catch(() => []),
+        canQueryServer ? api.searchHosts(q, pw).catch(() => []) : Promise.resolve([]),
+      ]);
+      const list = mergeDirectoryWithLan(serverList, lanList);
       if (list.length === 0) {
-        setHostError(t("connect.hostNotFound"));
-      } else if (list.length === 1) {
-        const c = String(list[0].code).padStart(6, "0");
-        // Alterna para modo código ao iniciar a conexão, permitindo digitar pareamento caso a máquina não aceite acesso não supervisionado
-        setConnectMode("code");
+        // Mesmo se a descoberta UDP estiver bloqueada entre VLANs, tenta conexão direta LAN por IP/hostname!
+        setPendingDirectAddr(q);
+        const directOpts = {
+          unattendedPassword: pw,
+          directAddr: q,
+        };
         if (asTerminal) {
-          void openTerminal(c, { unattendedPassword: pw });
+          void openTerminal(q, directOpts);
         } else {
-          void openSession(c, presetSettings(preset, codec), { unattendedPassword: pw });
+          void openSession(q, presetSettings(preset, codec), directOpts);
+        }
+      } else if (list.length === 1) {
+        const target = list[0];
+        const useDirect = !!target.lanAddr && (!online || !target.code);
+        const c = target.code ? String(target.code).padStart(6, "0") : target.lanAddr || q;
+        setPendingDirectAddr(useDirect ? target.lanAddr || null : null);
+        if (!useDirect) setConnectMode("code");
+        const opts = {
+          unattendedPassword: pw,
+          ...(useDirect ? { directAddr: target.lanAddr } : {}),
+        };
+        if (asTerminal) {
+          void openTerminal(c, opts);
+        } else {
+          void openSession(c, presetSettings(preset, codec), opts);
         }
       } else {
         setHostMatches(list);
@@ -456,30 +529,46 @@ function ConnectCard() {
     }
   };
 
-  const connect = () => {
-    if (!ready || isBusy || !online) return;
-    if (connectMode === "host") {
+  const canConnectNow = ready && !isBusy && (connectMode === "host" || online || !!pendingDirectAddr);
+
+  const connect = (overrideAuth?: "password" | "consent" | "pairing") => {
+    if (!canConnectNow) return;
+    if (connectMode === "host" && !showPairing) {
       void connectByHost(false);
       return;
     }
-    const usePassword = showPairing && unattendedAvailable && authMode === "password";
-    void openSession(code, presetSettings(preset, codec), {
-      pairing: !usePassword && pairingReady ? pairing : null,
+    const mode = overrideAuth ?? authMode;
+    const targetCode = connectMode === "host" ? hostTarget.trim() : code;
+    const directAddr = connectMode === "host" ? (pendingDirectAddr ?? hostTarget.trim()) : null;
+    const usePassword = showPairing && mode === "password";
+    const useConsent = showPairing && mode === "consent";
+    const usePairing = showPairing && mode === "pairing";
+    void openSession(targetCode, presetSettings(preset, codec), {
+      pairing: usePairing && pairingReady ? pairing : null,
       unattendedPassword: usePassword ? (unattendedPassword.trim() ? unattendedPassword : null) : showPairing ? null : undefined,
+      requestConsent: useConsent,
+      ...(directAddr ? { directAddr } : {}),
     });
   };
 
   /** 只开终端（不传画面，见 lib/terminal.ts） */
-  const connectTerminal = () => {
-    if (!ready || isBusy || !online) return;
-    if (connectMode === "host") {
+  const connectTerminal = (overrideAuth?: "password" | "consent" | "pairing") => {
+    if (!canConnectNow) return;
+    if (connectMode === "host" && !showPairing) {
       void connectByHost(true);
       return;
     }
-    const usePassword = showPairing && unattendedAvailable && authMode === "password";
-    void openTerminal(code, {
-      pairing: !usePassword && pairingReady ? pairing : null,
+    const mode = overrideAuth ?? authMode;
+    const targetCode = connectMode === "host" ? hostTarget.trim() : code;
+    const directAddr = connectMode === "host" ? (pendingDirectAddr ?? hostTarget.trim()) : null;
+    const usePassword = showPairing && mode === "password";
+    const useConsent = showPairing && mode === "consent";
+    const usePairing = showPairing && mode === "pairing";
+    void openTerminal(targetCode, {
+      pairing: usePairing && pairingReady ? pairing : null,
       unattendedPassword: usePassword ? (unattendedPassword.trim() ? unattendedPassword : null) : showPairing ? null : undefined,
+      requestConsent: useConsent,
+      ...(directAddr ? { directAddr } : {}),
     });
   };
 
@@ -495,8 +584,7 @@ function ConnectCard() {
             {t("connect.title")}
           </h2>
         </div>
-        {app?.unattendedEnabled !== false && (
-          <div className="segmented small" role="group" aria-label={t("connect.title")}>
+        <div className="segmented small" role="group" aria-label={t("connect.title")}>
             <button
               type="button"
               className={connectMode === "code" ? "active" : ""}
@@ -504,6 +592,7 @@ function ConnectCard() {
               disabled={isBusy}
               onClick={() => {
                 setConnectMode("code");
+                setPendingDirectAddr(null);
                 setHostMatches(null);
                 setHostError(null);
                 store.patchDraft({ terminal: false });
@@ -524,7 +613,6 @@ function ConnectCard() {
               {t("connect.modeHost")}
             </button>
           </div>
-        )}
       </header>
 
       {connectMode === "code" ? (
@@ -596,6 +684,7 @@ function ConnectCard() {
           </label>
           <input
             id="connect-host-input"
+            list="iremote-search-history"
             className={`text-input ${hostError ? "invalid" : ""}`}
             value={hostTarget}
             placeholder={t("connect.hostPlaceholder")}
@@ -604,6 +693,7 @@ function ConnectCard() {
             autoFocus
             onChange={(e) => {
               setHostTarget(e.target.value);
+              setPendingDirectAddr(null);
               setHostError(null);
               setHostMatches(null);
             }}
@@ -611,13 +701,19 @@ function ConnectCard() {
               if (e.key === "Enter") enter();
             }}
           />
+          {searchHistory.length > 0 && (
+            <datalist id="iremote-search-history">
+              {searchHistory.map((item) => (
+                <option key={item} value={item} />
+              ))}
+            </datalist>
+          )}
           <div className="field-hint">{t("connect.hostHint")}</div>
           {hostMatches && hostMatches.length > 1 && (
             <div className="station-picker">
               <div className="station-picker-head">{t("connect.pickStation")}</div>
               <div className="station-picker-list">
                 {hostMatches.map((entry) => {
-                  const c = String(entry.code).padStart(6, "0");
                   const station = entry.station
                     ? entry.sessionId !== null
                       ? `${entry.station} #${entry.sessionId}`
@@ -625,24 +721,32 @@ function ConnectCard() {
                     : entry.sessionId !== null
                       ? t("directory.session", { id: entry.sessionId })
                       : "";
+                  const c = entry.code ? String(entry.code).padStart(6, "0") : entry.lanAddr || entry.name;
+                  const useDirect = !!entry.lanAddr && (!online || !entry.code);
                   return (
-                    <div key={entry.code} className="station-picker-item">
+                    <div key={`${entry.code}-${entry.lanAddr || entry.peerIp}`} className="station-picker-item">
                       <button
                         type="button"
                         className="station-picker-main"
-                        disabled={isBusy || !online}
+                        disabled={isBusy || (!online && !useDirect)}
                         onClick={() => {
                           setHostMatches(null);
-                          setConnectMode("code");
+                          setPendingDirectAddr(useDirect ? entry.lanAddr || null : null);
+                          if (!useDirect) setConnectMode("code");
                           const pw = unattendedPassword.trim() ? unattendedPassword : null;
+                          const opts = {
+                            unattendedPassword: pw,
+                            ...(useDirect ? { directAddr: entry.lanAddr } : {}),
+                          };
                           if (hostMatchTerminal) {
-                            void openTerminal(c, { unattendedPassword: pw });
+                            void openTerminal(c, opts);
                           } else {
-                            void openSession(c, presetSettings(preset, codec), { unattendedPassword: pw });
+                            void openSession(c, presetSettings(preset, codec), opts);
                           }
                         }}
                       >
                         <span className="device-name">{entry.name}</span>
+                        {entry.lanDirect && <span className="badge lan">{t("lan.badge")}</span>}
                         {station && <span className="badge">{station}</span>}
                         {(entry.displayName || entry.username) && (
                           <span className="station-picker-user">{entry.displayName || entry.username}</span>
@@ -652,14 +756,18 @@ function ConnectCard() {
                       <button
                         type="button"
                         className="icon-btn"
-                        disabled={isBusy || !online}
+                        disabled={isBusy || (!online && !useDirect)}
                         title={t("directory.terminal")}
                         aria-label={t("directory.terminal")}
                         onClick={() => {
                           setHostMatches(null);
-                          setConnectMode("code");
+                          setPendingDirectAddr(useDirect ? entry.lanAddr || null : null);
+                          if (!useDirect) setConnectMode("code");
                           const pw = unattendedPassword.trim() ? unattendedPassword : null;
-                          void openTerminal(c, { unattendedPassword: pw });
+                          void openTerminal(c, {
+                            unattendedPassword: pw,
+                            ...(useDirect ? { directAddr: entry.lanAddr } : {}),
+                          });
                         }}
                       >
                         <IconTerminal size={14} />
@@ -675,29 +783,36 @@ function ConnectCard() {
 
       {showPairing && (
         <div className="field">
-          {unattendedAvailable && connectMode === "code" && (
-            <div className="segmented" role="group" aria-label={t("connect.unattendedPassword")}>
-              <button
-                type="button"
-                className={authMode === "password" ? "active" : ""}
-                aria-pressed={authMode === "password"}
-                disabled={isBusy}
-                onClick={() => setAuthMode("password")}
-              >
-                {t("connect.authPassword")}
-              </button>
-              <button
-                type="button"
-                className={authMode === "pairing" ? "active" : ""}
-                aria-pressed={authMode === "pairing"}
-                disabled={isBusy}
-                onClick={() => setAuthMode("pairing")}
-              >
-                {t("connect.authPairing")}
-              </button>
-            </div>
-          )}
-          {unattendedAvailable && (connectMode === "host" || authMode === "password") ? (
+          <div className="segmented" role="group" aria-label={t("connect.unattendedPassword")}>
+            <button
+              type="button"
+              className={authMode === "password" ? "active" : ""}
+              aria-pressed={authMode === "password"}
+              disabled={isBusy}
+              onClick={() => setAuthMode("password")}
+            >
+              {t("connect.authPassword")}
+            </button>
+            <button
+              type="button"
+              className={authMode === "consent" ? "active" : ""}
+              aria-pressed={authMode === "consent"}
+              disabled={isBusy}
+              onClick={() => setAuthMode("consent")}
+            >
+              {t("connect.authConsent")}
+            </button>
+            <button
+              type="button"
+              className={authMode === "pairing" ? "active" : ""}
+              aria-pressed={authMode === "pairing"}
+              disabled={isBusy}
+              onClick={() => setAuthMode("pairing")}
+            >
+              {t("connect.authPairing")}
+            </button>
+          </div>
+          {authMode === "password" ? (
             <>
               <label className="field-label" htmlFor="connect-unattended-pw">
                 <span>{t("connect.unattendedPassword")}</span>
@@ -742,6 +857,19 @@ function ConnectCard() {
               </label>
               <div className="field-hint">{t("connect.unattendedHint")}</div>
             </>
+          ) : authMode === "consent" ? (
+            <div className="consent-request-box">
+              <div className="field-hint">{t("connect.consentHint")}</div>
+              <button
+                type="button"
+                className="primary-btn"
+                disabled={!canConnectNow}
+                onClick={() => (draft.terminal ? connectTerminal("consent") : connect("consent"))}
+              >
+                {isBusy && <span className="spinner tiny" />}
+                <span>{isBusy ? t("connect.waitingConsent") : t("connect.requestConsentBtn")}</span>
+              </button>
+            </div>
           ) : (
             <>
               <label className="field-label" htmlFor="connect-pairing">
@@ -815,9 +943,17 @@ function ConnectCard() {
       )}
 
       <div className="card-actions">
-        <button className="primary-btn large" disabled={!ready || isBusy || !online} onClick={connect}>
+        <button className="primary-btn large" disabled={!canConnectNow} onClick={() => connect()}>
           {isBusy && !draft.terminal && <span className="spinner" />}
-          <span>{isBusy ? t("connect.busy") : !online ? t("connect.waitServer") : t("connect.go")}</span>
+          <span>
+            {isBusy
+              ? authMode === "consent" && showPairing
+                ? t("connect.waitingConsent")
+                : t("connect.busy")
+              : !online && connectMode === "code"
+                ? t("connect.waitServer")
+                : t("connect.go")}
+          </span>
         </button>
         {busy ? (
           <button className="ghost-btn large" onClick={cancelConnect}>
@@ -825,7 +961,7 @@ function ConnectCard() {
           </button>
         ) : (
           // 只想跑命令行程序：不传画面，开一个终端
-          <button className="ghost-btn large" disabled={!ready || isBusy || !online} title={t("connect.terminalTip")} onClick={connectTerminal}>
+          <button className="ghost-btn large" disabled={!canConnectNow} title={t("connect.terminalTip")} onClick={() => connectTerminal()}>
             <IconTerminal size={17} />
             <span>{t("connect.terminal")}</span>
           </button>
@@ -882,12 +1018,14 @@ function HostDirectory() {
   const unattendedPassword = useStore((s) => s.unattendedPassword);
   const rememberUnattended = useStore((s) => s.rememberUnattended);
   const unattendedPreloaded = useStore((s) => s.unattendedPreloaded);
+  const cachedDirectory = useStore((s) => s.cachedDirectory);
 
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "rds" | "active" | "favorites">("all");
   const [autoRefresh, setAutoRefresh] = useState(false);
-  const [results, setResults] = useState<HostDirectoryEntry[] | null>(null);
+  const [results, setResults] = useState<HostDirectoryEntry[] | null>(cachedDirectory?.entries ?? null);
   const [loading, setLoading] = useState(false);
+  const [lanLoading, setLanLoading] = useState(false);
   const [error, setError] = useState<Problem | null>(null);
   const [copiedKey, copyText] = useCopy();
   const autoLoaded = useRef(false);
@@ -903,8 +1041,13 @@ function HostDirectory() {
       setLoading(true);
       setError(null);
       try {
-        const list = await api.searchHosts(q, pw.trim() ? pw : null);
-        setResults(list);
+        const [serverList, lanList] = await Promise.all([
+          api.searchHosts(q, pw.trim() ? pw : null),
+          api.searchLan(q).catch(() => []),
+        ]);
+        const merged = mergeDirectoryWithLan(serverList, lanList);
+        setResults(merged);
+        if (!q.trim()) store.setCachedDirectory(merged);
       } catch (e) {
         setError(toProblem(e));
       } finally {
@@ -913,6 +1056,19 @@ function HostDirectory() {
     },
     [],
   );
+
+  const runLanScan = useCallback(async (q: string) => {
+    setLanLoading(true);
+    setError(null);
+    try {
+      const lanList = await api.searchLan(q);
+      setResults((prev) => mergeDirectoryWithLan(prev?.filter((e) => !e.lanDirect || e.code !== 0) ?? [], lanList));
+    } catch (e) {
+      setError(toProblem(e));
+    } finally {
+      setLanLoading(false);
+    }
+  }, []);
 
   // Carrega a lista automaticamente SOMENTE se o console tiver senha pré-configurada ou carregada do armazenamento salvo na inicialização
   // (nunca dispara ao digitar o primeiro caractere no campo de senha!).
@@ -942,16 +1098,20 @@ function HostDirectory() {
   const codec = bestCodec(decoders);
 
   const connectEntry = (entry: HostDirectoryEntry) => {
-    const codeStr = String(entry.code).padStart(6, "0");
+    const useDirect = !!entry.lanAddr && (!online || !entry.code);
+    const codeStr = entry.code ? String(entry.code).padStart(6, "0") : entry.lanAddr || entry.name;
     void openSession(codeStr, presetSettings(preset, codec), {
       unattendedPassword: unattendedPassword.trim() ? unattendedPassword : null,
+      ...(useDirect ? { directAddr: entry.lanAddr } : {}),
     });
   };
 
   const terminalEntry = (entry: HostDirectoryEntry) => {
-    const codeStr = String(entry.code).padStart(6, "0");
+    const useDirect = !!entry.lanAddr && (!online || !entry.code);
+    const codeStr = entry.code ? String(entry.code).padStart(6, "0") : entry.lanAddr || entry.name;
     void openTerminal(codeStr, {
       unattendedPassword: unattendedPassword.trim() ? unattendedPassword : null,
+      ...(useDirect ? { directAddr: entry.lanAddr } : {}),
     });
   };
 
@@ -1020,7 +1180,6 @@ function HostDirectory() {
                 value={query}
                 placeholder={t("directory.queryPlaceholder")}
                 aria-label={t("directory.queryPlaceholder")}
-                disabled={!online}
                 onChange={(e) => setQuery(e.target.value)}
               />
             </label>
@@ -1041,6 +1200,16 @@ function HostDirectory() {
             <button type="submit" className="primary-btn directory-btn" disabled={!canSearch}>
               {loading ? <span className="spinner tiny" /> : <IconSearch size={14} />}
               <span>{loading ? t("directory.searching") : t("directory.search")}</span>
+            </button>
+            <button
+              type="button"
+              className="ghost-btn directory-btn"
+              disabled={lanLoading}
+              title={t("lan.scan")}
+              onClick={() => void runLanScan(query)}
+            >
+              {lanLoading ? <span className="spinner tiny" /> : <IconRefresh size={14} />}
+              <span>{lanLoading ? t("lan.scanning") : t("lan.scan")}</span>
             </button>
             {results !== null && (
               <>
@@ -1145,10 +1314,10 @@ function HostDirectory() {
           ) : (
             <div className="directory-grid">
               {filtered.map((entry) => {
-                const codeStr = String(entry.code).padStart(6, "0");
+                const codeStr = entry.code ? String(entry.code).padStart(6, "0") : entry.lanAddr || entry.name;
                 const openSess = openMap.get(codeStr);
                 const pinned = favSet.has(codeStr);
-                const off = connectDisabled && !openSess;
+                const off = (busy || (!online && !entry.lanAddr)) && !openSess;
                 const primaryIp = entry.localIps[0] || entry.peerIp;
                 const ipText = entry.localIps.length > 0 ? entry.localIps.join(", ") : entry.peerIp;
                 const stationLabel = entry.station
@@ -1163,7 +1332,7 @@ function HostDirectory() {
                     ? `${entry.displayName} (${entry.username})`
                     : entry.displayName || entry.username;
                 return (
-                  <div key={entry.code} className={`directory-item ${openSess ? "open" : ""}`}>
+                  <div key={`${entry.code}-${entry.lanAddr || entry.peerIp}`} className={`directory-item ${openSess ? "open" : ""}`}>
                     <div className="directory-main">
                       <span className={`avatar ${openSess ? `on ${openSess.state}` : "on live"}`}>
                         {(entry.name || "?").slice(0, 1).toUpperCase()}
@@ -1174,6 +1343,7 @@ function HostDirectory() {
                             {pinned && <span className="fav-star" aria-hidden="true">★ </span>}
                             {entry.name || fmtCode(codeStr)}
                           </span>
+                          {entry.lanDirect && <span className="badge lan">{t("lan.badge")}</span>}
                           {entry.department && <span className="badge">{entry.department}</span>}
                           {stationLabel && <span className="badge">{stationLabel}</span>}
                           {entry.sessions > 0 && (

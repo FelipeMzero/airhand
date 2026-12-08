@@ -5,20 +5,33 @@
 //!   [`airhand_link::host::pairing`]；这里只管保存到哪里、托盘里显示什么；
 //! * 更换控制码时配对码也换一个、配对过的控制端全部忘掉（见 [`DesktopGate::reset`]）。
 
-use std::sync::Arc;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use airhand_link::host::{Admitted, Gate, Pairing, PairingState, PairingStore};
-use airhand_link::secure::{Identity, PairingAttempt, hex};
+use airhand_link::secure::{
+    CONSENT_TIMEOUT, ConsentOutcome, ConsentRequest, Identity, PairingAttempt, hex,
+};
 use airhand_proto::handshake::PublicKey;
+use tokio::sync::oneshot;
 use tracing::{info, warn};
 
 use crate::config;
-use crate::status::StatusHub;
+use crate::status::{PendingConsent, StatusHub};
+
+struct PendingSlot {
+    id: u64,
+    tx: oneshot::Sender<ConsentOutcome>,
+}
 
 pub struct DesktopGate {
     identity: Identity,
     pairing: Pairing,
     hub: StatusHub,
+    next_consent_id: AtomicU64,
+    pending_consent: Mutex<Option<PendingSlot>>,
 }
 
 /// 配对状态写进 config.toml，托盘里显示配对码、暂停了没有、配对过几个
@@ -71,6 +84,8 @@ impl DesktopGate {
             identity,
             pairing,
             hub,
+            next_consent_id: AtomicU64::new(1),
+            pending_consent: Mutex::new(None),
         })
     }
 
@@ -87,6 +102,34 @@ impl DesktopGate {
     /// 更换控制码：配对码也换一个，配对过的控制端全部忘掉
     pub fn reset(&self) {
         self.pairing.reset();
+    }
+
+    /// Responde a uma solicitação pendente de aceite interativo (enviada pela UI ou pipe IPC).
+    pub fn respond_consent(&self, id: u64, allow: bool, remember: bool) {
+        let slot = {
+            let mut guard = self
+                .pending_consent
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if guard.as_ref().is_some_and(|s| s.id == id) {
+                guard.take()
+            } else {
+                None
+            }
+        };
+        if let Some(slot) = slot {
+            let outcome = match (allow, remember) {
+                (true, true) => ConsentOutcome::AllowAndRemember,
+                (true, false) => ConsentOutcome::AllowOnce,
+                (false, _) => ConsentOutcome::Denied,
+            };
+            let _ = slot.tx.send(outcome);
+            self.hub.send_modify(|s| {
+                if s.host.pending_consent.as_ref().is_some_and(|p| p.id == id) {
+                    s.host.pending_consent = None;
+                }
+            });
+        }
     }
 
     /// 会话已经通过认证并开始：只显示加密握手中确认过的名称。服务器的 Incoming 不发布到列表。
@@ -126,6 +169,86 @@ impl Gate for DesktopGate {
     /// Acesso não supervisionado via senha global do servidor (`unattended_access` em `config.toml`, padrão `true`).
     fn unattended_allowed(&self) -> bool {
         config::settings().unattended_access
+    }
+
+    fn remember_peer(&self, key: PublicKey, name: &str) {
+        self.pairing.remember(key, name);
+    }
+
+    fn verify_local_unattended(&self, password: &str) -> bool {
+        config::verify_local_unattended_password(password)
+    }
+
+    fn request_consent(
+        &self,
+        req: ConsentRequest,
+    ) -> Pin<Box<dyn Future<Output = ConsentOutcome> + Send + '_>> {
+        Box::pin(async move {
+            if !config::allow_interactive_consent() {
+                return ConsentOutcome::Unavailable;
+            }
+            let id = self.next_consent_id.fetch_add(1, Ordering::Relaxed);
+            let (tx, rx) = oneshot::channel();
+            {
+                let mut guard = self
+                    .pending_consent
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if guard.is_some() {
+                    // Já existe uma solicitação aguardando resposta na tela.
+                    return ConsentOutcome::Unavailable;
+                }
+                *guard = Some(PendingSlot { id, tx });
+            }
+            let pending = PendingConsent {
+                id,
+                name: if req.name.trim().is_empty() {
+                    "Dispositivo remoto".to_string()
+                } else {
+                    req.name
+                },
+                os: req.os,
+                safety: req.safety,
+                terminal: req.terminal,
+                timeout_secs: CONSENT_TIMEOUT.as_secs() as u32,
+            };
+            self.hub.send_modify(|s| {
+                s.host.pending_consent = Some(pending);
+            });
+
+            struct Cleanup<'a> {
+                gate: &'a DesktopGate,
+                id: u64,
+            }
+            impl Drop for Cleanup<'_> {
+                fn drop(&mut self) {
+                    let mut guard = self
+                        .gate
+                        .pending_consent
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if guard.as_ref().is_some_and(|s| s.id == self.id) {
+                        guard.take();
+                    }
+                    self.gate.hub.send_modify(|s| {
+                        if s.host
+                            .pending_consent
+                            .as_ref()
+                            .is_some_and(|p| p.id == self.id)
+                        {
+                            s.host.pending_consent = None;
+                        }
+                    });
+                }
+            }
+            let _cleanup = Cleanup { gate: self, id };
+
+            match tokio::time::timeout(CONSENT_TIMEOUT, rx).await {
+                Ok(Ok(outcome)) => outcome,
+                Ok(Err(_)) => ConsentOutcome::Denied,
+                Err(_) => ConsentOutcome::Timeout,
+            }
+        })
     }
 }
 

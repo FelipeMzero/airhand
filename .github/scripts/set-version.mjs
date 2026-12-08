@@ -5,7 +5,7 @@
 // 版本号只能是 X.Y.Z 或 X.Y.Z-rc.N：Android 的 versionCode 由它算出（见 android/app/build.gradle.kts 的 appVersionCode）。
 // iOS 的 MARKETING_VERSION 只写数字部分（CFBundleShortVersionString 必须是 X.Y.Z），完整版本另外写进 AIRHAND_VERSION
 // （检查更新时和发布比较）；其余各端写完整版本（含 -rc.N）。
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const version = process.argv[2] ?? "";
 const m = /^(\d+)\.(\d+)\.(\d+)(?:-rc\.\d+)?$/.exec(version);
@@ -20,8 +20,10 @@ const root = new URL("../../", import.meta.url);
 const targets = [
   // 桌面版：安装包文件名、程序里显示的版本
   ["client/src-tauri/tauri.conf.json", /("version"\s*:\s*")([^"]*)(")/, version],
+  ["client/package.json", /("version"\s*:\s*")([^"]*)(")/, version],
   // 桌面版 Rust（config.rs 的 VERSION = CARGO_PKG_VERSION）
   ["client/src-tauri/Cargo.toml", /^(version\s*=\s*")([^"]*)(")/m, version],
+  ["client/src-tauri/Cargo.lock", /^(name = "airhand"\r?\nversion = ")([^"]*)(")/m, version],
   // Android：versionName 和 APK 文件名
   ["android/app/build.gradle.kts", /^(val appVersion\s*=\s*")([^"]*)(")/m, version],
   ["android/native/Cargo.toml", /^(version\s*=\s*")([^"]*)(")/m, version],
@@ -37,6 +39,7 @@ const targets = [
 
 for (const [file, pattern, value] of targets) {
   const url = new URL(file, root);
+  if (!existsSync(url)) continue;
   const text = readFileSync(url, "utf8");
   const found = pattern.exec(text);
   if (!found) {
