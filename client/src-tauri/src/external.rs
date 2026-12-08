@@ -177,20 +177,36 @@ fn store_path() -> Option<PathBuf> {
     #[cfg(windows)]
     {
         if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-            return Some(local.join("iRemote Externo").join("external-state.json"));
+            return Some(local.join("iRemote").join("external-state.json"));
         }
     }
     config::path().and_then(|p| p.parent().map(|d| d.join("external-state.json")))
 }
 
+fn legacy_store_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            return Some(local.join("iRemote Externo").join("external-state.json"));
+        }
+    }
+    None
+}
+
 fn load_store() -> ExternalStore {
-    let Some(p) = store_path() else {
-        return ExternalStore::default();
-    };
-    std::fs::read_to_string(&p)
-        .ok()
-        .and_then(|s| serde_json::from_str::<ExternalStore>(&s).ok())
-        .unwrap_or_default()
+    if let Some(p) = store_path()
+        && let Ok(s) = std::fs::read_to_string(&p)
+        && let Ok(parsed) = serde_json::from_str::<ExternalStore>(&s)
+    {
+        return parsed;
+    }
+    if let Some(p) = legacy_store_path()
+        && let Ok(s) = std::fs::read_to_string(&p)
+        && let Ok(parsed) = serde_json::from_str::<ExternalStore>(&s)
+    {
+        return parsed;
+    }
+    ExternalStore::default()
 }
 
 fn save_store(store: &ExternalStore) -> Result<(), String> {
@@ -483,7 +499,7 @@ pub fn set_remote_password(
 
     let Some(engine) = find_engine_exe() else {
         return Err(
-            "Motor externo (RustDesk) não encontrado nesta instalação. Reinstale o iRemote Externo."
+            "Motor externo P2P não encontrado nesta instalação. Atualize ou reinstale o iRemote."
                 .into(),
         );
     };
@@ -693,11 +709,11 @@ fn rebrand_session_window(pid: u32, peer_label: String) {
                     if len > 0 {
                         let title = String::from_utf16_lossy(&buf[..len as usize]);
                         if title.contains("RustDesk") {
-                            let new_title = title.replace("RustDesk", "iRemote Externo");
+                            let new_title = title.replace("RustDesk", "iRemote");
                             let _ = unsafe { SetWindowTextW(hwnd, &HSTRING::from(new_title)) };
                             renamed = true;
                         } else if title.eq_ignore_ascii_case("rustdesk") || title == peer_label {
-                            let new_title = format!("{peer_label} — iRemote Externo");
+                            let new_title = format!("{peer_label} — iRemote");
                             let _ = unsafe { SetWindowTextW(hwnd, &HSTRING::from(new_title)) };
                             renamed = true;
                         }
@@ -772,9 +788,9 @@ pub fn connect_peer(req: ExternalConnectRequest) -> Result<ExternalEngineState, 
         }
     };
 
-    // Inicia a sessão remota no motor RustDesk embarcado com identidade iRemote Externo.
+    // Inicia a sessão remota no motor P2P embarcado com identidade iRemote.
     let mut cmd = Command::new(&engine);
-    cmd.env("RUSTDESK_APPNAME", "iRemote Externo");
+    cmd.env("RUSTDESK_APPNAME", "iRemote");
     if req.mode == "file-transfer" {
         cmd.arg("--file-transfer").arg(&clean_id);
     } else {
@@ -950,8 +966,9 @@ pub fn launch(peer_id: Option<String>) -> Result<(), String> {
     Ok(())
 }
 
-/// Baixa e executa o instalador do **iRemote Externo** direto do último Release do GitHub
-/// (`FelipeMzero/airhand`), validando o hash SHA-256 antes de executar.
+/// Baixa e executa o instalador único híbrido do **iRemote** (`iRemote_<ver>_x64-setup.exe`)
+/// direto do último Release do GitHub (`FelipeMzero/airhand`), validando o hash SHA-256 antes de
+/// executar (instala o iRemote ou atualiza in-place caso já esteja instalado).
 pub fn install_latest() -> Result<String, String> {
     let repo = update::REPO.unwrap_or("FelipeMzero/airhand");
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
@@ -989,13 +1006,13 @@ pub fn install_latest() -> Result<String, String> {
         .assets
         .iter()
         .find(|a| {
-            a.name.starts_with("iRemote-Externo_")
-                && a.name.ends_with(".exe")
+            a.name.starts_with("iRemote_")
+                && a.name.ends_with("_x64-setup.exe")
                 && a.browser_download_url.starts_with(&prefix)
         })
         .ok_or_else(|| {
             format!(
-                "O release {} ainda não possui o instalador iRemote-Externo (.exe). Abra a página de Releases para baixar.",
+                "O release {} ainda não possui o instalador único iRemote (.exe). Abra a página de Releases para baixar.",
                 gh.tag_name
             )
         })?;
@@ -1016,10 +1033,10 @@ pub fn install_latest() -> Result<String, String> {
         });
 
     let Some(expected_hex) = expected_hex else {
-        return Err("SHA-256 do iRemote Externo ausente no Release; download bloqueado por segurança.".into());
+        return Err("SHA-256 do instalador iRemote ausente no Release; download bloqueado por segurança.".into());
     };
 
-    let dir = std::env::temp_dir().join(format!("iremote-ext-{:016x}", rand::random::<u64>()));
+    let dir = std::env::temp_dir().join(format!("iremote-setup-{:016x}", rand::random::<u64>()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("Falha ao criar pasta temporária: {e}"))?;
     let dest = dir.join(&asset.name);
 
@@ -1051,13 +1068,13 @@ pub fn install_latest() -> Result<String, String> {
     let got_hex = airhand_link::secure::hex(&hasher.finalize());
     if got_hex != expected_hex {
         let _ = std::fs::remove_dir_all(&dir);
-        warn!("iRemote Externo SHA-256 mismatch");
+        warn!("iRemote setup SHA-256 mismatch");
         return Err("Arquivo corrompido: o SHA-256 não confere com o Release oficial.".into());
     }
 
     Command::new(&dest)
         .spawn()
-        .map_err(|e| format!("Falha ao executar instalador do iRemote Externo: {e}"))?;
+        .map_err(|e| format!("Falha ao executar instalador do iRemote: {e}"))?;
     Ok(gh.tag_name)
 }
 

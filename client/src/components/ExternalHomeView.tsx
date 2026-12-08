@@ -108,6 +108,7 @@ function ExternalThisDevice({
 }) {
   const t = useT();
   const app = useStore((s) => s.app);
+  const update = useStore((s) => s.update);
   const [copied, setCopied] = useState(false);
   const [svcBusy, setSvcBusy] = useState(false);
   const [svcError, setSvcError] = useState<string | null>(null);
@@ -170,7 +171,7 @@ function ExternalThisDevice({
         <div className="alert bad" role="alert">
           <IconWarn size={16} />
           <span className="alert-text">{t("extEngine.missingDetail")}</span>
-          {api.installExternalApp && (
+          {(api.updates || api.installExternalApp) && (
             <button
               type="button"
               className="primary-btn small"
@@ -178,9 +179,13 @@ function ExternalThisDevice({
               onClick={() => {
                 setSvcBusy(true);
                 setSvcError(null);
-                void api
-                  .installExternalApp?.()
-                  .then(() => onRefresh())
+                const run =
+                  update?.state === "available" && api.updates
+                    ? api.updates.install()
+                    : api.installExternalApp
+                      ? api.installExternalApp().then(() => onRefresh())
+                      : api.updates?.check();
+                void Promise.resolve(run)
                   .catch((e) => setSvcError(e instanceof Error ? e.message : String(e)))
                   .finally(() => setSvcBusy(false));
               }}

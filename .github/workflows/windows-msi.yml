@@ -1,4 +1,4 @@
-name: Release iRemote Windows (Local/AD + Externo RustDesk + OTA)
+name: Release iRemote Windows (Híbrido AD/LAN + Externo P2P + OTA)
 
 on:
   push:
@@ -18,12 +18,8 @@ on:
         description: "Descrição personalizada das novidades deste release (opcional)"
         required: false
         default: ""
-      build_external:
-        description: "Gerar instalador iRemote Externo (RustDesk sem servidor)"
-        type: boolean
-        default: true
       rustdesk_tag:
-        description: "Versão/tag do repositório rustdesk/rustdesk (vazio = última estável)"
+        description: "Versão/tag do motor P2P embarcado (vazio = última estável)"
         required: false
         default: ""
       server:
@@ -51,7 +47,6 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
       prev_tag: ${{ steps.ver.outputs.prev_tag }}
-      build_external: ${{ steps.ver.outputs.build_external }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,7 +58,6 @@ jobs:
         env:
           BUMP_TYPE: ${{ inputs.bump || 'patch' }}
           CUSTOM_DESC: ${{ inputs.release_description || '' }}
-          BUILD_EXT: ${{ github.event_name == 'workflow_dispatch' && inputs.build_external == false && 'false' || 'true' }}
           SERVER_ADDR: ${{ inputs.server || '10.172.2.181:4433' }}
           SERVER_FP: ${{ inputs.fingerprint || '98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2' }}
         run: |
@@ -98,7 +92,6 @@ jobs:
           echo "version=${NEW_VER}" >> "$GITHUB_OUTPUT"
           echo "tag=${NEW_TAG}" >> "$GITHUB_OUTPUT"
           echo "prev_tag=${LAST_TAG}" >> "$GITHUB_OUTPUT"
-          echo "build_external=${BUILD_EXT}" >> "$GITHUB_OUTPUT"
 
           # Gera descrição detalhada do Release (também exibida dentro do OTA Update no app!)
           {
@@ -106,7 +99,7 @@ jobs:
               echo "$CUSTOM_DESC"
               echo ""
             else
-              echo "Atualização **iRemote ${NEW_TAG} (Windows x64 — HRMJ / Instituto Mais Saúde)**."
+              echo "Atualização **iRemote ${NEW_TAG} (Windows x64 — HRMJ / Instituto Mais Saúde)** — aplicativo único híbrido (Interno AD/LAN + Externo P2P)."
               echo ""
             fi
             echo "### Novidades nesta versão"
@@ -121,11 +114,9 @@ jobs:
               echo "- Build de manutenção e melhorias gerais de estabilidade."
             fi
             echo ""
-            echo "### Instaladores incluídos (somente Windows x64)"
-            echo "- **iRemote Híbrido (Interno AD/LAN + Externo P2P no mesmo app):** \`iRemote_${NEW_VER}_x64-setup.exe\` (NSIS / OTA) e \`iRemote_${NEW_VER}_x64_pt-BR.msi\` (GPO/MSI)"
-            if [ "$BUILD_EXT" = "true" ]; then
-              echo "- **iRemote Externo Standalone (somente P2P sem servidor):** \`iRemote-Externo_${NEW_VER}_x64-setup.exe\`"
-            fi
+            echo "### Instalador único (somente Windows x64 — instala ou atualiza automaticamente)"
+            echo "- **Instalador recomendado (NSIS / OTA):** \`iRemote_${NEW_VER}_x64-setup.exe\`"
+            echo "- **Pacote corporativo (MSI / GPO):** \`iRemote_${NEW_VER}_x64_pt-BR.msi\`"
             echo "- **Verificação de integridade:** \`SHA256SUMS.txt\`"
             echo ""
             echo "_Servidor corporativo pré-configurado: \`${SERVER_ADDR}\` · SHA-256: \`${SERVER_FP}\`_"
@@ -138,8 +129,8 @@ jobs:
           name: release-notes
           path: release_notes.md
 
-  build-iremote-local:
-    name: Build Windows x64 — iRemote Híbrido (Interno AD/LAN + Externo P2P + OTA)
+  build-iremote:
+    name: Build Windows x64 — iRemote Único Híbrido (Interno AD/LAN + Externo P2P + OTA)
     needs: prepare-release
     runs-on: windows-latest
     timeout-minutes: 60
@@ -234,8 +225,8 @@ jobs:
             $ver = "${{ needs.prepare-release.outputs.version }}"
             & $rcedit $engineExe `
               --set-icon $iconPath `
-              --set-version-string "ProductName" "iRemote Externo" `
-              --set-version-string "FileDescription" "iRemote Externo (HRMJ / ISMS)" `
+              --set-version-string "ProductName" "iRemote" `
+              --set-version-string "FileDescription" "iRemote P2P Engine (HRMJ / ISMS)" `
               --set-version-string "CompanyName" "HRMJ / Instituto Mais Saude" `
               --set-file-version "$ver.0" `
               --set-product-version "$ver.0"
@@ -246,178 +237,36 @@ jobs:
           foreach ($targetSvg in @("$engineDst\data\flutter_assets\assets\logo.svg", "$engineDst\data\flutter_assets\assets\icon.svg")) {
             if (Test-Path $targetSvg) { Copy-Item $logoSvg $targetSvg -Force }
           }
-          Set-Content -Path "client\src-tauri\tauri.hybrid.json" -Value '{"bundle":{"resources":{"engine/**/*":"engine/"}}}' -Encoding UTF8
-          Write-Host "Prepared embedded engine for Hybrid iRemote at ${engineDst}"
+          $res = [ordered]@{}
+          Get-ChildItem -Path $engineDst -Recurse -File | ForEach-Object {
+            $rel = $_.FullName.Substring($engineDst.Length + 1).Replace('\', '/')
+            $res["engine/$rel"] = "engine/$rel"
+          }
+          @{ bundle = @{ resources = $res } } | ConvertTo-Json -Depth 5 | Set-Content -Path "client\src-tauri\tauri.hybrid.json" -Encoding UTF8
+          Write-Host "Prepared embedded engine for Hybrid iRemote at ${engineDst} ($($res.Count) files mapped into MSI/NSIS)"
 
       - name: Build Hybrid Windows MSI and NSIS installers (OTA enabled for ${{ github.repository }})
         working-directory: client
         shell: bash
         run: npx tauri build --bundles msi,nsis --config src-tauri/tauri.hybrid.json
 
-      - name: Collect iRemote Local Windows installers
+      - name: Collect iRemote Hybrid Windows installers
         shell: bash
         run: |
-          mkdir -p dist-local
-          cp client/src-tauri/target/release/bundle/msi/*.msi dist-local/
-          cp client/src-tauri/target/release/bundle/nsis/*-setup.exe dist-local/
-          ls -lh dist-local
+          mkdir -p dist-iremote
+          cp client/src-tauri/target/release/bundle/msi/*.msi dist-iremote/
+          cp client/src-tauri/target/release/bundle/nsis/*-setup.exe dist-iremote/
+          ls -lh dist-iremote
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-iremote-local
-          path: dist-local/*
-          if-no-files-found: error
-
-  build-iremote-external:
-    name: Build Windows x64 — iRemote Externo (UI iRemote + Motor RustDesk P2P)
-    needs: prepare-release
-    if: needs.prepare-release.outputs.build_external == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      IREMOTE_EDITION: external
-      AIRHAND_SERVER: ${{ inputs.server || '10.172.2.181:4433' }}
-      AIRHAND_SERVER_FP: ${{ inputs.fingerprint || '98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2' }}
-      AIRHAND_UPDATE_REPO: ${{ github.repository }}
-      CARGO_TERM_COLOR: always
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Sync HRMJ and ISMS logos into frontend assets
-        shell: pwsh
-        run: |
-          Copy-Item "logo\hrmj.png" "client\src\assets\logos\hrmj.png" -Force
-          Copy-Item "logo\isms.png" "client\src\assets\logos\isms.png" -Force
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: client/package-lock.json
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: external-edition
-          workspaces: |
-            .
-            client/src-tauri
-
-      - name: Apply new patch version (${{ needs.prepare-release.outputs.version }})
-        shell: bash
-        run: node .github/scripts/set-version.mjs "${{ needs.prepare-release.outputs.version }}"
-
-      - name: Install NASM (optional)
-        shell: bash
-        run: |
-          if choco install nasm -y --no-progress; then
-            echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
-          else
-            echo "::warning::NASM unavailable, continuing without x86 asm"
-          fi
-
-      - name: Install frontend dependencies
-        working-directory: client
-        shell: bash
-        run: npm ci --no-audit --no-fund
-
-      - name: Build iRemote Externo Tauri binary (IREMOTE_EDITION=external + OTA)
-        working-directory: client
-        shell: bash
-        run: npx tauri build --no-bundle
-
-      - name: Fetch and extract official RustDesk Windows x64 engine (https://github.com/rustdesk/rustdesk)
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RD_TAG: ${{ inputs.rustdesk_tag || '' }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          if ([string]::IsNullOrWhiteSpace($env:RD_TAG)) {
-            $rel = gh api repos/rustdesk/rustdesk/releases/latest | ConvertFrom-Json
-          } else {
-            $rel = gh api "repos/rustdesk/rustdesk/releases/tags/$($env:RD_TAG)" | ConvertFrom-Json
-          }
-          Write-Host "Using RustDesk engine release: $($rel.tag_name)"
-          $msiAsset = $rel.assets | Where-Object { $_.name -match 'x86_64\.msi$' } | Select-Object -First 1
-          if (-not $msiAsset) {
-            throw "No Windows x86_64 .msi found in rustdesk/rustdesk $($rel.tag_name)"
-          }
-          New-Item -ItemType Directory -Force -Path external-work\msi_extract | Out-Null
-          $msiPath = (Resolve-Path "external-work").Path + "\rustdesk.msi"
-          $extDir = (Resolve-Path "external-work\msi_extract").Path
-          Write-Host "Downloading $($msiAsset.name)..."
-          Invoke-WebRequest -Uri $msiAsset.browser_download_url -OutFile $msiPath
-          $p = Start-Process msiexec.exe -ArgumentList "/a `"$msiPath`" /qn TARGETDIR=`"$extDir`"" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "msiexec admin extract failed with exit code $($p.ExitCode)" }
-          $rdExe = Get-ChildItem -Path $extDir -Recurse -Filter "RustDesk.exe" | Select-Object -First 1
-          if (-not $rdExe) { throw "RustDesk.exe not found inside extracted MSI" }
-          $engineSrc = $rdExe.Directory.FullName
-          $engineDst = (Resolve-Path "external-work").Path + "\engine"
-          Copy-Item -Path $engineSrc -Destination $engineDst -Recurse -Force
-          # Remove drivers opcionais pesados se não necessários para manter o instalador enxuto
-          if (Test-Path "$engineDst\drivers") { Remove-Item -Recurse -Force "$engineDst\drivers" }
-          # Aplica ícone oficial do iRemote e metadados "iRemote Externo" no executável do motor
-          try {
-            $rcedit = (Resolve-Path "external-work").Path + "\rcedit-x64.exe"
-            Invoke-WebRequest -Uri "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe" -OutFile $rcedit
-            $iconPath = (Resolve-Path "client\src-tauri\icons\icon.ico").Path
-            $engineExe = Join-Path $engineDst "RustDesk.exe"
-            $ver = "${{ needs.prepare-release.outputs.version }}"
-            & $rcedit $engineExe `
-              --set-icon $iconPath `
-              --set-version-string "ProductName" "iRemote Externo" `
-              --set-version-string "FileDescription" "iRemote Externo (HRMJ / ISMS)" `
-              --set-version-string "CompanyName" "HRMJ / Instituto Mais Saude" `
-              --set-file-version "$ver.0" `
-              --set-product-version "$ver.0"
-            Write-Host "Applied iRemote icon and metadata to engine\RustDesk.exe"
-          } catch {
-            Write-Warning "Could not patch engine icon via rcedit: $_"
-          }
-          # Substitui o logo SVG do Flutter assets pelo logo oficial do iRemote
-          $logoSvg = (Resolve-Path "external\rustdesk-branding\iremote-logo.svg").Path
-          foreach ($targetSvg in @(
-            "$engineDst\data\flutter_assets\assets\logo.svg",
-            "$engineDst\data\flutter_assets\assets\icon.svg"
-          )) {
-            if (Test-Path $targetSvg) {
-              Copy-Item $logoSvg $targetSvg -Force
-              Write-Host "Replaced $targetSvg with iRemote logo"
-            }
-          }
-          Write-Host "Extracted RustDesk engine files from ${engineSrc}:"
-          Get-ChildItem -Path $engineDst | Select-Object Name, Length | Format-Table -AutoSize
-
-      - name: Build iRemote Externo NSIS installer (PT-BR / HRMJ / ISMS / Sem Servidor + Senha pós-instalação)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $ver = "${{ needs.prepare-release.outputs.version }}"
-          New-Item -ItemType Directory -Force -Path dist-external | Out-Null
-          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
-          if (-not $makensis) {
-            choco install nsis -y --no-progress
-            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
-          }
-          $appExe = (Resolve-Path "client\src-tauri\target\release\airhand.exe").Path
-          $engineDir = (Resolve-Path "external-work\engine").Path
-          $outExe = Join-Path (Resolve-Path "dist-external").Path "iRemote-Externo_${ver}_x64-setup.exe"
-          & $makensis "/DAPP_VERSION=$ver" "/DAPP_EXE=$appExe" "/DENGINE_DIR=$engineDir" "/DOUT_FILE=$outExe" "external\rustdesk-branding\iremote-externo.nsi"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-ChildItem dist-external
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dist-iremote-external
-          path: dist-external/*
+          name: dist-iremote
+          path: dist-iremote/*
           if-no-files-found: error
 
   publish-release:
     name: Publicar Release Oficial Windows (OTA ${{ needs.prepare-release.outputs.tag }})
-    needs: [prepare-release, build-iremote-local, build-iremote-external]
-    if: always() && needs.prepare-release.result == 'success' && needs.build-iremote-local.result == 'success' && (needs.build-iremote-external.result == 'success' || needs.build-iremote-external.result == 'skipped')
+    needs: [prepare-release, build-iremote]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -430,13 +279,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: dist-iremote-local
-          path: release-assets
-
-      - uses: actions/download-artifact@v4
-        if: needs.build-iremote-external.result == 'success'
-        with:
-          name: dist-iremote-external
+          name: dist-iremote
           path: release-assets
 
       - name: Generate unified SHA256SUMS.txt

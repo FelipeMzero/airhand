@@ -59,7 +59,7 @@ Var AirhandInstallArgs
 ; ───────────────────────────── Textos em Português (Brasil) — 1046 ─────────────────────────────
 
 LangString AirhandWelcomeTitle 1046 "Bem-vindo ao instalador do iRemote"
-LangString AirhandWelcomeText 1046 "Este assistente instalará o iRemote no seu computador.$\r$\n$\r$\nConfiguração padrão desta instalação:$\r$\n• Servidor: ${AIRHAND_DEFAULT_SERVER}$\r$\n• Idioma da interface: Português (Brasil)$\r$\n• Inicialização automática com o Windows: Ativada$\r$\n$\r$\nVocê poderá alterar o servidor e demais preferências a qualquer momento em Configurações dentro do iRemote.$\r$\n$\r$\nClique em Próximo para continuar."
+LangString AirhandWelcomeText 1046 "Este assistente instalará ou atualizará o iRemote (Interno AD/LAN + Externo P2P) no seu computador.$\r$\n$\r$\nConfiguração padrão desta instalação:$\r$\n• Servidor interno: ${AIRHAND_DEFAULT_SERVER}$\r$\n• Acesso externo P2P: Integrado no mesmo aplicativo$\r$\n• Idioma da interface: Português (Brasil)$\r$\n• Inicialização automática com o Windows: Ativada$\r$\n$\r$\nSe o iRemote já estiver instalado, ele será atualizado mantendo suas configurações atuais.$\r$\n$\r$\nClique em Próximo para continuar."
 !define MUI_WELCOMEPAGE_TITLE "$(AirhandWelcomeTitle)"
 !define MUI_WELCOMEPAGE_TEXT "$(AirhandWelcomeText)"
 
@@ -438,6 +438,12 @@ FunctionEnd
     nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --stop'
     Pop $0
   ${EndIf}
+  ; Encerra o motor P2P embarcado (caso esteja em execução) para permitir atualização limpa em cima da pasta existente
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" stop RustDesk'
+  Pop $0
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM RustDesk.exe'
+  Pop $0
+  Sleep 500
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -544,6 +550,24 @@ FunctionEnd
       nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="iRemote (UDP Entrada)" dir=in action=allow program="$INSTDIR\${MAINBINARYNAME}.exe" protocol=UDP enable=yes'
       Pop $0
       nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="iRemote (UDP Saida)" dir=out action=allow program="$INSTDIR\${MAINBINARYNAME}.exe" protocol=UDP enable=yes'
+      Pop $0
+      ${If} ${FileExists} "$INSTDIR\engine\RustDesk.exe"
+        nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all program="$INSTDIR\engine\RustDesk.exe"'
+        Pop $0
+        nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="iRemote P2P (Entrada)" dir=in action=allow program="$INSTDIR\engine\RustDesk.exe" enable=yes'
+        Pop $0
+        nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="iRemote P2P (Saida)" dir=out action=allow program="$INSTDIR\engine\RustDesk.exe" enable=yes'
+        Pop $0
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+
+  ; Se o serviço externo P2P já estava instalado antes da atualização, inicia novamente sem criar outro programa
+  ${If} ${FileExists} "$INSTDIR\engine\RustDesk.exe"
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" query RustDesk'
+    Pop $0
+    ${If} $0 == 0
+      nsExec::ExecToLog '"$SYSDIR\sc.exe" start RustDesk'
       Pop $0
     ${EndIf}
   ${EndIf}
@@ -663,6 +687,10 @@ FunctionEnd
     Quit
   ${EndIf}
   DetailPrint "$(AirhandDetailRemoving)"
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" stop RustDesk'
+  Pop $0
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM RustDesk.exe'
+  Pop $0
   nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --uninstall'
   Pop $0
   ${If} $0 != 0
@@ -715,6 +743,10 @@ FunctionEnd
     RMDir /r "$LOCALAPPDATA\${BUNDLEID}"
     nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all program="$INSTDIR\${MAINBINARYNAME}.exe"'
     Pop $0
+    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all program="$INSTDIR\engine\RustDesk.exe"'
+    Pop $0
+    RMDir /r "$INSTDIR\engine"
+    RMDir "$INSTDIR"
   ${EndIf}
   FindFirst $1 $2 "$TEMP\airhand-webview-*"
   ${DoWhile} $2 != ""
