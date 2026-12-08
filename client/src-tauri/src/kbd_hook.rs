@@ -497,19 +497,18 @@ mod imp {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::{LazyLock, Mutex, mpsc};
     use std::thread::JoinHandle;
-    use std::time::Duration;
 
     use tauri::{AppHandle, Emitter};
     use tracing::{info, warn};
-    use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WAIT_TIMEOUT, WPARAM};
+    use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetWindowThreadProcessId, HC_ACTION,
-        HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, MSG, MsgWaitForMultipleObjects,
-        PM_REMOVE, PeekMessageW, PostThreadMessageW, QS_ALLINPUT, SetWindowsHookExW,
-        UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_NULL, WM_SYSKEYDOWN,
+        CallNextHookEx, DispatchMessageW, GA_ROOTOWNER, GetAncestor, GetForegroundWindow,
+        GetMessageW, GetWindowThreadProcessId, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED,
+        LLKHF_INJECTED, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
+        UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN,
         WM_SYSKEYUP,
     };
 
@@ -526,7 +525,7 @@ mod imp {
             self.stop.store(true, Ordering::Release);
             let id = self.thread_id.load(Ordering::Acquire);
             if id != 0 {
-                let _ = unsafe { PostThreadMessageW(id, WM_NULL, WPARAM(0), LPARAM(0)) };
+                let _ = unsafe { PostThreadMessageW(id, WM_QUIT, WPARAM(0), LPARAM(0)) };
             }
             if let Some(t) = self.thread.take() {
                 let _ = t.join();
@@ -549,7 +548,20 @@ mod imp {
         unsafe {
             GetWindowThreadProcessId(fg, Some(&mut pid));
         }
-        pid == *OUR_PID
+        if pid == *OUR_PID {
+            return true;
+        }
+        let root = unsafe { GetAncestor(fg, GA_ROOTOWNER) };
+        if !root.0.is_null() && root != fg {
+            let mut root_pid = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(root, Some(&mut root_pid));
+            }
+            if root_pid == *OUR_PID {
+                return true;
+            }
+        }
+        false
     }
 
     unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -639,7 +651,13 @@ mod imp {
         let thread = std::thread::Builder::new()
             .name("airhand-kbd-grab".into())
             .spawn(move || {
+                // Inicializa a fila de mensagens antes de publicar tid e instalar o hook.
+                let mut msg = MSG::default();
+                let _ = unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE) };
                 tid.store(unsafe { GetCurrentThreadId() }, Ordering::Release);
+                if s.load(Ordering::Acquire) {
+                    return;
+                }
                 let module = unsafe { GetModuleHandleW(None) }
                     .ok()
                     .map(|m| HINSTANCE(m.0));
@@ -654,20 +672,11 @@ mod imp {
                 };
                 info!("Windows system keyboard shortcut grab enabled");
                 while !s.load(Ordering::Acquire) {
-                    let r = unsafe {
-                        MsgWaitForMultipleObjects(
-                            None,
-                            false,
-                            Duration::from_millis(250).as_millis() as u32,
-                            QS_ALLINPUT,
-                        )
-                    };
-                    if r != WAIT_TIMEOUT {
-                        let mut msg = MSG::default();
-                        while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
-                            unsafe { DispatchMessageW(&msg) };
-                        }
+                    let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
+                    if ret.0 <= 0 {
+                        break;
                     }
+                    unsafe { DispatchMessageW(&msg) };
                 }
                 let _ = unsafe { UnhookWindowsHookEx(hook) };
             })
