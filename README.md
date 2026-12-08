@@ -1,6 +1,6 @@
 # iRemote — Acesso Remoto Corporativo de Baixa Latência
 
-O **iRemote** é uma solução de acesso remoto de alto desempenho baseada em **QUIC (UDP)** com criptografia ponta a ponta **Noise**, codificação por hardware (**AV1 / HEVC / H.264**), áudio, transferência de arquivos pela área de transferência, terminal remoto e suporte nativo a ambientes corporativos **Windows & Windows Server (RDS / Terminal Services)** com integração **LDAP / Active Directory**.
+O **iRemote** é uma solução de acesso remoto de alto desempenho baseada em **QUIC (UDP)** com criptografia ponta a ponta **Noise**, codificação por hardware (**AV1 / HEVC / H.264**), áudio, sincronização de área de transferência (texto, imagens/capturas de tela e arquivos), terminal remoto e suporte nativo a ambientes corporativos **Windows & Windows Server (RDS / Terminal Services)** com integração **LDAP / Active Directory**.
 
 ---
 
