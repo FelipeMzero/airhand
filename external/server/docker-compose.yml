@@ -1,0 +1,78 @@
+# Servidor próprio iRemote Externo (RustDesk hbbs + hbbr) + Cloudflare DNS/DDNS
+#
+# IMPORTANTE sobre a Cloudflare:
+#   - O protocolo do RustDesk usa TCP bruto (21115-21117) e UDP (21116).
+#   - Proxy da Cloudflare (nuvem laranja) e Cloudflare Tunnel gratuito NÃO encaminham
+#     essas portas/UDP.
+#   - Use a Cloudflare em modo "Somente DNS" (nuvem CINZA / PROXIED=false), apontando
+#     um subdomínio (ex.: rd.seudominio.com.br) para o IP público deste servidor.
+#
+# Como subir:
+#   1. cp .env.example .env   (edite RELAY_HOST e, se IP dinâmico, CLOUDFLARE_API_TOKEN)
+#   2. docker compose up -d
+#      (ou com DDNS automático da Cloudflare: docker compose --profile ddns up -d)
+#   3. Pegue a chave pública gerada automaticamente:
+#      cat ./data/id_ed25519.pub
+#   4. Configure no iRemote → Configurações → Rede externa (P2P / Rendezvous):
+#      - Servidor ID / Rendezvous: <seu RELAY_HOST> (ex.: rd.seudominio.com.br)
+#      - Chave pública: <conteúdo de ./data/id_ed25519.pub>
+
+services:
+  hbbs:
+    image: rustdesk/rustdesk-server:latest
+    container_name: iremote-hbbs
+    restart: unless-stopped
+    command: hbbs -r ${RELAY_HOST:?Defina RELAY_HOST no arquivo .env}:21117 -k _
+    ports:
+      - "21115:21115/tcp" # Teste de tipo de NAT
+      - "21116:21116/tcp" # Registro de ID / TCP hole punching
+      - "21116:21116/udp" # Heartbeat / Registro de ID (obrigatório!)
+      - "21118:21118/tcp" # WebSocket opcional
+    volumes:
+      - ./data:/root
+    depends_on:
+      - hbbr
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  hbbr:
+    image: rustdesk/rustdesk-server:latest
+    container_name: iremote-hbbr
+    restart: unless-stopped
+    command: hbbr -k _
+    ports:
+      - "21117:21117/tcp" # Relay de tráfego quando P2P direto não fecha
+      - "21119:21119/tcp" # WebSocket opcional
+    volumes:
+      - ./data:/root
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  # Opcional: mantém o registro A na Cloudflare atualizado automaticamente (nuvem CINZA / DNS-only)
+  # Ative com: docker compose --profile ddns up -d
+  cloudflare-ddns:
+    image: favonia/cloudflare-ddns:latest
+    container_name: iremote-cf-ddns
+    profiles: ["ddns"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - all
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      DOMAINS: ${RELAY_HOST:?Defina RELAY_HOST no arquivo .env}
+      PROXIED: "false" # OBRIGATÓRIO: nuvem cinza (DNS only) — proxy laranja quebra portas 21115-21117 e UDP!
+      IP6_PROVIDER: none
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"

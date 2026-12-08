@@ -112,14 +112,20 @@ function ExternalThisDevice({
   const [copied, setCopied] = useState(false);
   const [svcBusy, setSvcBusy] = useState(false);
   const [regenBusy, setRegenBusy] = useState(false);
-  const [svcError, setSvcError] = useState<string | null>(null);
+  const [svcError, setSvcError] = useState<{ message: string; source: "service" | "id" | "install" } | null>(null);
   const [regenOk, setRegenOk] = useState<string | null>(null);
 
   const name = app?.hostname || t("common.thisComputer");
   const rawId = engine?.deviceId ?? null;
-  const id = rawId && /^\d{9}$/.test(rawId) ? rawId : rawId;
+  const id = rawId;
   const isNineDigits = !!rawId && /^\d{9}$/.test(rawId);
-  const online = !!engine?.available && isNineDigits;
+
+  useEffect(() => {
+    if (engine?.serviceRunning && svcError?.source === "service") {
+      setSvcError(null);
+    }
+  }, [engine?.serviceRunning, svcError?.source]);
+  const online = !!engine?.available && isNineDigits && !!engine?.serviceRunning;
   const tone = !engine ? "muted" : online ? "good" : engine.available ? "warn" : "bad";
   const statusLabel = !engine
     ? t("host.status.starting")
@@ -128,7 +134,9 @@ function ExternalThisDevice({
         ? t("extEngine.statusCustomServer")
         : t("extEngine.statusP2P")
       : engine.available
-        ? t("extEngine.statusWaitingId")
+        ? !engine.serviceRunning
+          ? t("extEngine.serviceStopped")
+          : t("extEngine.statusWaitingId")
         : t("extEngine.statusMissing");
 
   const copyId = () => {
@@ -155,7 +163,7 @@ function ExternalThisDevice({
         window.setTimeout(() => setRegenOk(null), 4000);
       }
     } catch (e) {
-      setSvcError(e instanceof Error ? e.message : String(e));
+      setSvcError({ message: e instanceof Error ? e.message : String(e), source: "id" });
     } finally {
       setRegenBusy(false);
     }
@@ -169,7 +177,7 @@ function ExternalThisDevice({
       const next = await api.externalControlService(action);
       store.setExternalEngine(next);
     } catch (e) {
-      setSvcError(e instanceof Error ? e.message : String(e));
+      setSvcError({ message: e instanceof Error ? e.message : String(e), source: "service" });
     } finally {
       setSvcBusy(false);
     }
@@ -209,7 +217,9 @@ function ExternalThisDevice({
                       ? api.installExternalApp().then(() => onRefresh())
                       : api.updates?.check();
                 void Promise.resolve(run)
-                  .catch((e) => setSvcError(e instanceof Error ? e.message : String(e)))
+                  .catch((e) =>
+                    setSvcError({ message: e instanceof Error ? e.message : String(e), source: "install" }),
+                  )
                   .finally(() => setSvcBusy(false));
               }}
             >
@@ -259,8 +269,8 @@ function ExternalThisDevice({
       {svcError && (
         <div className="alert bad" role="alert">
           <IconWarn size={15} />
-          <span className="alert-text">{svcError}</span>
-          {api.externalRegenerateId && (
+          <span className="alert-text">{svcError.message}</span>
+          {api.externalRegenerateId && (svcError.source === "id" || !isNineDigits) && (
             <button
               type="button"
               className="ghost-btn small"
@@ -270,6 +280,15 @@ function ExternalThisDevice({
               <span>{t("extEngine.regenerateId")}</span>
             </button>
           )}
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={t("session.close")}
+            title={t("session.close")}
+            onClick={() => setSvcError(null)}
+          >
+            <IconClose size={14} />
+          </button>
         </div>
       )}
 

@@ -157,19 +157,27 @@ function Main() {
       syncGrab();
     };
     const onWindowBlur = () => {
+      const target = nativeHookTargetSession();
+      if (target && !target.hasOpenPopouts) {
+        target.releaseAllKeys();
+      }
       syncGrab();
     };
-    // Sincroniza o gancho nativo de atalhos do Windows (WH_KEYBOARD_LL) com o estado real da projeção
+    // Sincroniza o gancho nativo de atalhos do Windows (WH_KEYBOARD_LL) com o estado real da projeção:
+    // só captura atalhos do sistema enquanto o mouse estiver sobre a tela remota (ou em tela cheia),
+    // devolvendo imediatamente os atalhos ao Windows local assim que o mouse sair da tela remota.
     let lastGrab = false;
     const syncGrab = () => {
       if (!api.setKeyboardGrab) return;
       const st = store.get();
       const target = nativeHookTargetSession();
       const editable = isEditableTarget(document.activeElement);
+      const screenActive = Boolean(target && (target.hovered || st.immersive));
       const want = Boolean(
         st.captureSystemKeys &&
           !st.grabPaused &&
           target &&
+          screenActive &&
           !editable &&
           (document.hasFocus() || target.hasOpenPopouts),
       );

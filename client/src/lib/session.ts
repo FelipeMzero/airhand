@@ -396,6 +396,8 @@ export class RemoteSession implements GamepadTarget {
       if (this.gamepadClaimed) gamepads.resync(this);
     };
     input.onHoverChange = (hovered) => {
+      // Notifica App.tsx para ligar/desligar o gancho WH_KEYBOARD_LL conforme o mouse entra/sai da tela remota
+      this.emit();
       // Em tela cheia, captura teclas de sistema (Win/Alt+Tab) somente enquanto o mouse estiver na tela remota
       // e a captura de atalhos do Windows estiver ativada.
       const doc = screen.ownerDocument;
@@ -679,7 +681,7 @@ export class RemoteSession implements GamepadTarget {
 
   /** 鼠标是否在远程画面区域内（悬停键盘捕获） */
   get hovered(): boolean {
-    return this.input.hovered;
+    return this.inputs.some((i) => i.hovered);
   }
 
   /** 手动重连（关闭状态下） */

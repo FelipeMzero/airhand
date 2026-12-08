@@ -461,6 +461,12 @@ pub(crate) fn extract_device_id(stdout: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Mesmo SDDL usado pelo serviço `Airhand`: permite que usuários interativos (`IU`) iniciem/parem
+/// o serviço `RustDesk` sem precisar elevar via UAC toda vez, preservando controle de SYSTEM e Administradores.
+#[cfg(windows)]
+const RUSTDESK_SERVICE_SDDL: &str =
+    "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
+
 /// Consulta o estado do serviço Windows `RustDesk` (`(instalado, rodando)`).
 fn query_windows_service() -> (bool, bool) {
     #[cfg(windows)]
@@ -486,34 +492,255 @@ fn query_windows_service() -> (bool, bool) {
     }
 }
 
+/// Aguarda até o serviço Windows atingir o estado desejado (`want_running`), evitando falso negativo
+/// enquanto o serviço ainda está em `START_PENDING` ou `STOP_PENDING`.
+#[cfg(windows)]
+fn wait_for_service_state(want_running: bool, timeout: Duration) -> (bool, bool) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let state = query_windows_service();
+        if state.0 && state.1 == want_running {
+            return state;
+        }
+        if !want_running && !state.0 {
+            return state;
+        }
+        if Instant::now() >= deadline {
+            return state;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Escapa uma string literal entre aspas simples para uso seguro em scripts PowerShell.
+#[cfg(windows)]
+fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// Codifica um script PowerShell em UTF-16LE Base64 para passagem limpa via `-EncodedCommand`
+/// (evita bugs de escape de aspas e argumentos vazios em `Start-Process -ArgumentList`).
+#[cfg(windows)]
+fn encode_ps_utf16le(script: &str) -> String {
+    use base64::Engine as _;
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// Verifica se o processo atual já está rodando com token elevado (Administrador).
+#[cfg(windows)]
+fn is_process_elevated() -> bool {
+    use std::ffi::c_void;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut ret_len = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some((&mut elevation as *mut TOKEN_ELEVATION).cast::<c_void>()),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut ret_len,
+        )
+        .is_ok();
+        let _ = CloseHandle(token);
+        ok && elevation.TokenIsElevated != 0
+    }
+}
+
+/// Executa um bloco PowerShell com elevação UAC (ou diretamente se o processo já for Administrador).
+/// Diferencia cancelamento real do UAC (`NativeErrorCode == 1223`) de erros reais retornados pelo comando.
+#[cfg(windows)]
+fn run_elevated_powershell(ps_body: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    let err_path = std::env::temp_dir().join(format!(
+        "iremote-uac-{}-{:08x}.err",
+        std::process::id(),
+        rand::random::<u32>()
+    ));
+    let err_q = ps_quote(&err_path.to_string_lossy());
+    let inner_script = format!(
+        "$ErrorActionPreference = 'Stop'\n\
+         $__errFile = {err_q}\n\
+         try {{\n\
+         {ps_body}\n\
+         exit 0\n\
+         }} catch {{\n\
+           try {{ [System.IO.File]::WriteAllText($__errFile, $_.Exception.Message, [System.Text.Encoding]::UTF8) }} catch {{}}\n\
+           exit 1\n\
+         }}"
+    );
+    let encoded = encode_ps_utf16le(&inner_script);
+
+    let output = if is_process_elevated() {
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-EncodedCommand",
+                &encoded,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Falha ao executar comando administrativo: {e}"))?
+    } else {
+        let encoded_q = ps_quote(&encoded);
+        let outer_script = format!(
+            "try {{\n\
+               $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-EncodedCommand',{encoded_q}) -Verb RunAs -WindowStyle Hidden -Wait -PassThru\n\
+               if ($null -eq $p) {{ exit 1223 }}\n\
+               exit $p.ExitCode\n\
+             }} catch [System.ComponentModel.Win32Exception] {{\n\
+               if ($_.Exception.NativeErrorCode -eq 1223) {{ exit 1223 }}\n\
+               [Console]::Error.WriteLine($_.Exception.Message)\n\
+               exit 1\n\
+             }} catch {{\n\
+               [Console]::Error.WriteLine($_.Exception.Message)\n\
+               exit 1\n\
+             }}"
+        );
+        let outer_encoded = encode_ps_utf16le(&outer_script);
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-EncodedCommand",
+                &outer_encoded,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Falha ao solicitar elevação de administrador: {e}"))?
+    };
+
+    let detail = std::fs::read_to_string(&err_path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let _ = std::fs::remove_file(&err_path);
+
+    if output.status.success() {
+        return Ok(());
+    }
+
+    let code = output.status.code().unwrap_or(1);
+    if code == 1223 {
+        return Err(
+            "A ação exige permissão de administrador (UAC cancelado ou recusado).".into(),
+        );
+    }
+
+    if let Some(msg) = detail {
+        return Err(msg);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !stderr.is_empty() {
+        return Err(format!("Falha na operação administrativa: {stderr}"));
+    }
+    Err(format!(
+        "A operação administrativa falhou (código de saída {code})."
+    ))
+}
+
+/// Gera trecho PowerShell elevado que instala/repara o serviço `RustDesk`, habilita `start= auto`,
+/// concede permissão de iniciar/parar para usuários interativos (`IU`) e aguarda ficar `Running`.
+#[cfg(windows)]
+fn ps_ensure_service_started_snippet(engine: &Path) -> String {
+    let eng_q = ps_quote(&engine.to_string_lossy());
+    let sddl_q = ps_quote(RUSTDESK_SERVICE_SDDL);
+    format!(
+        "$eng = {eng_q}\n\
+         $svc = Get-Service -Name 'RustDesk' -ErrorAction SilentlyContinue\n\
+         $needInstall = ($null -eq $svc)\n\
+         if (-not $needInstall) {{\n\
+           $wmi = Get-CimInstance -ClassName Win32_Service -Filter \"Name='RustDesk'\" -ErrorAction SilentlyContinue\n\
+           if ($null -ne $wmi -and $wmi.PathName) {{\n\
+             $rawPath = $wmi.PathName.Trim()\n\
+             if ($rawPath.StartsWith('\"')) {{\n\
+               $bin = $rawPath.Split('\"')[1]\n\
+             }} else {{\n\
+               $bin = ($rawPath -split ' --')[0].Trim()\n\
+             }}\n\
+             if (-not (Test-Path -LiteralPath $bin)) {{ $needInstall = $true }}\n\
+           }}\n\
+         }}\n\
+         if ($needInstall) {{\n\
+           & $eng '--install-service' | Out-Null\n\
+           Start-Sleep -Milliseconds 900\n\
+           $svc = Get-Service -Name 'RustDesk' -ErrorAction SilentlyContinue\n\
+           if ($null -eq $svc) {{\n\
+             $binArg = '\"' + $eng + '\" --service'\n\
+             & sc.exe create RustDesk binPath= $binArg start= auto DisplayName= 'RustDesk Service' | Out-Null\n\
+           }} else {{\n\
+             $binArg = '\"' + $eng + '\" --service'\n\
+             & sc.exe config RustDesk binPath= $binArg start= auto | Out-Null\n\
+           }}\n\
+         }}\n\
+         & sc.exe config RustDesk start= auto | Out-Null\n\
+         & sc.exe sdset RustDesk {sddl_q} | Out-Null\n\
+         $svc = Get-Service -Name 'RustDesk' -ErrorAction SilentlyContinue\n\
+         if ($null -eq $svc) {{ throw 'Não foi possível registrar o serviço RustDesk no Windows.' }}\n\
+         if ($svc.Status -ne 'Running') {{\n\
+           $startOut = (& sc.exe start RustDesk 2>&1 | Out-String).Trim()\n\
+           $startCode = $LASTEXITCODE\n\
+           if ($startCode -ne 0 -and $startCode -ne 1056) {{\n\
+             # Tenta reconfigurar o binPath para o motor embarcado e iniciar novamente\n\
+             $binArg = '\"' + $eng + '\" --service'\n\
+             & sc.exe config RustDesk binPath= $binArg start= auto | Out-Null\n\
+             $startOut = (& sc.exe start RustDesk 2>&1 | Out-String).Trim()\n\
+             $startCode = $LASTEXITCODE\n\
+             if ($startCode -ne 0 -and $startCode -ne 1056) {{\n\
+               throw \"Não foi possível iniciar o serviço RustDesk (código $startCode): $startOut\"\n\
+             }}\n\
+           }}\n\
+           $ok = $false\n\
+           for ($i = 0; $i -lt 32; $i++) {{\n\
+             Start-Sleep -Milliseconds 250\n\
+             $svc = Get-Service -Name 'RustDesk' -ErrorAction SilentlyContinue\n\
+             if ($null -ne $svc -and $svc.Status -eq 'Running') {{ $ok = $true; break }}\n\
+           }}\n\
+           if (-not $ok) {{\n\
+             $st = if ($null -ne $svc) {{ $svc.Status.ToString() }} else {{ 'ausente' }}\n\
+             throw \"O serviço RustDesk não iniciou dentro do tempo esperado (estado atual: $st).\"\n\
+           }}\n\
+         }}"
+    )
+}
+
+/// Gera chamada PowerShell para executar `engine` com uma lista de argumentos (inclusive strings vazias `""`).
+#[cfg(windows)]
+fn ps_invoke_engine_line(engine: &Path, args: &[&str]) -> String {
+    let eng_q = ps_quote(&engine.to_string_lossy());
+    let arg_list: Vec<String> = args.iter().map(|a| ps_quote(a)).collect();
+    if arg_list.is_empty() {
+        format!("& {eng_q} | Out-Null")
+    } else {
+        format!("& {eng_q} {} | Out-Null", arg_list.join(" "))
+    }
+}
+
 /// Executa um executável com elevação UAC (`runas`) no Windows e aguarda conclusão.
 #[cfg(windows)]
 fn run_elevated_windows(exe: &Path, args: &[&str]) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    // Escapa aspas simples para PowerShell literal.
-    let ps_quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
-    let exe_q = ps_quote(&exe.to_string_lossy());
-    let args_q: Vec<String> = args.iter().map(|a| ps_quote(a)).collect();
-    let script = if args_q.is_empty() {
-        format!(
-            "$p = Start-Process -FilePath {exe_q} -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode"
-        )
-    } else {
-        format!(
-            "$p = Start-Process -FilePath {exe_q} -ArgumentList @({}) -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode",
-            args_q.join(",")
-        )
-    };
-    let status = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .map_err(|e| format!("Falha ao solicitar elevação de administrador: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("A ação exige permissão de administrador (UAC cancelado ou recusado).".into())
-    }
+    let line = ps_invoke_engine_line(exe, args);
+    let body = format!(
+        "{line}\n\
+         if ($LASTEXITCODE -ne 0) {{\n\
+           throw \"O comando retornou código de erro $LASTEXITCODE.\"\n\
+         }}"
+    );
+    run_elevated_powershell(&body)
 }
 
 /// Lê o ID externo do motor RustDesk via `RustDesk.exe --get-id`.
@@ -606,26 +833,25 @@ fn apply_new_nine_digit_id(
 /// Se estiver ausente, com erro ou com tamanho diferente de 9 dígitos, tenta inicializar o serviço
 /// e gerar automaticamente um ID de 9 dígitos.
 fn ensure_nine_digit_id(engine: &Path) -> (Option<String>, Option<String>) {
+    // Se o serviço está instalado mas parado, tenta subir silenciosamente ANTES de ler o ID
+    // (assim o serviço já inicia o heartbeat P2P e `--get-id` lê o ID real do serviço, não do perfil local).
+    let (installed, running) = query_windows_service();
+    if installed && !running {
+        #[cfg(windows)]
+        {
+            if let Ok((ok, stdout, stderr)) = run_engine_cli(Path::new("sc"), &["start", "RustDesk"])
+                && (ok || stdout.contains("1056") || stderr.contains("1056"))
+            {
+                let _ = wait_for_service_state(true, Duration::from_millis(2500));
+            }
+        }
+    }
+
     let first = query_device_id(engine);
     if let Ok(Some(ref id)) = first
         && is_nine_digit_id(id)
     {
         return (Some(id.clone()), None);
-    }
-
-    // Se o serviço está instalado mas parado, tenta subir silenciosamente antes de gerar/ler o ID.
-    let (installed, running) = query_windows_service();
-    if installed && !running {
-        #[cfg(windows)]
-        {
-            let _ = run_engine_cli(Path::new("sc"), &["start", "RustDesk"]);
-            std::thread::sleep(Duration::from_millis(700));
-            if let Ok(Some(id)) = query_device_id(engine)
-                && is_nine_digit_id(&id)
-            {
-                return (Some(id), None);
-            }
-        }
     }
 
     // Se ainda não há um ID de 9 dígitos válido, tenta gerar e aplicar um novo ID de 9 dígitos automaticamente.
@@ -694,37 +920,84 @@ pub fn regenerate_device_id() -> Result<ExternalEngineState, String> {
         );
     };
 
-    // Garante que o serviço Windows esteja instalado e em execução antes de aplicar o novo ID.
-    let (installed, running) = query_windows_service();
-    if !installed {
+    // 1. Tenta sem elevação (se o serviço já roda ou se usuário interativo já tem permissão no SDDL).
+    let (installed, mut running) = query_windows_service();
+    if installed && !running {
         #[cfg(windows)]
         {
-            let ok = run_engine_cli(&engine, &["--install-service"])
-                .map(|(s, _, _)| s)
-                .unwrap_or(false);
-            if !ok {
-                run_elevated_windows(&engine, &["--install-service"])?;
+            if let Ok((ok, stdout, stderr)) = run_engine_cli(Path::new("sc"), &["start", "RustDesk"])
+                && (ok || stdout.contains("1056") || stderr.contains("1056"))
+            {
+                (_, running) = wait_for_service_state(true, Duration::from_secs(4));
             }
-            std::thread::sleep(Duration::from_millis(900));
-        }
-    } else if !running {
-        #[cfg(windows)]
-        {
-            let ok = run_engine_cli(Path::new("sc"), &["start", "RustDesk"])
-                .map(|(s, _, _)| s)
-                .unwrap_or(false);
-            if !ok {
-                let _ = run_elevated_windows(Path::new("sc.exe"), &["start", "RustDesk"]);
-            }
-            std::thread::sleep(Duration::from_millis(700));
         }
     }
 
     let prev = query_device_id(&engine).ok().flatten();
-    let new_id = apply_new_nine_digit_id(&engine, prev.as_deref(), true)?;
-    info!(new_id = %new_id, "generated new 9-digit external access ID");
-    let store = load_store();
-    Ok(build_state_with(&store, Some(new_id), None))
+    if running
+        && let Ok(new_id) = apply_new_nine_digit_id(&engine, prev.as_deref(), false)
+    {
+        info!(new_id = %new_id, "generated new 9-digit external access ID");
+        let store = load_store();
+        return Ok(build_state_with(&store, Some(new_id), None));
+    }
+
+    // 2. Se precisar de administrador, executa garantia do serviço + `--set-id` em UMA única elevação UAC.
+    #[cfg(windows)]
+    {
+        let mut candidates = Vec::with_capacity(4);
+        let mut avoid_list: Vec<String> = prev.iter().cloned().collect();
+        for _ in 0..4 {
+            let mut c = random_nine_digit_id(prev.as_deref());
+            while avoid_list.contains(&c) {
+                c = random_nine_digit_id(Some(&c));
+            }
+            avoid_list.push(c.clone());
+            candidates.push(c);
+        }
+        let cands_ps: Vec<String> = candidates.iter().map(|c| ps_quote(c)).collect();
+        let eng_q = ps_quote(&engine.to_string_lossy());
+        let svc_snippet = ps_ensure_service_started_snippet(&engine);
+        let body = format!(
+            "{svc_snippet}\n\
+             $eng = {eng_q}\n\
+             $applied = $false\n\
+             $lastMsg = ''\n\
+             foreach ($cand in @({})) {{\n\
+               $out = (& $eng '--set-id' $cand 2>&1 | Out-String).Trim()\n\
+               $code = $LASTEXITCODE\n\
+               $low = $out.ToLowerInvariant()\n\
+               if ($low.Contains('already used')) {{ $lastMsg = $out; continue }}\n\
+               if ($code -eq 0 -and -not $low.Contains('invalid') -and -not $low.Contains('denied') -and -not $low.Contains('administrative privileges')) {{\n\
+                 $applied = $true\n\
+                 break\n\
+               }}\n\
+               $lastMsg = if ($out) {{ $out }} else {{ \"Código de saída $code\" }}\n\
+             }}\n\
+             if (-not $applied) {{\n\
+               throw \"Não foi possível aplicar o novo ID de 9 dígitos: $lastMsg\"\n\
+             }}",
+            cands_ps.join(",")
+        );
+        run_elevated_powershell(&body)?;
+        let _ = wait_for_service_state(true, Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(450));
+        let final_id = match query_device_id(&engine) {
+            Ok(Some(actual)) if is_nine_digit_id(&actual) => actual,
+            _ => candidates.into_iter().next().unwrap_or_else(|| random_nine_digit_id(prev.as_deref())),
+        };
+        info!(new_id = %final_id, "generated new 9-digit external access ID (elevated)");
+        let store = load_store();
+        Ok(build_state_with(&store, Some(final_id), None))
+    }
+
+    #[cfg(not(windows))]
+    {
+        let new_id = apply_new_nine_digit_id(&engine, prev.as_deref(), true)?;
+        info!(new_id = %new_id, "generated new 9-digit external access ID");
+        let store = load_store();
+        Ok(build_state_with(&store, Some(new_id), None))
+    }
 }
 
 /// Retorna o estado atual do motor externo (ID, serviço, senha cadastrada, peers salvos).
@@ -765,50 +1038,60 @@ pub fn set_remote_password(
         );
     };
 
-    // 1. Aplica a senha no motor RustDesk via CLI `--password` (evidenciado via REA em librustdesk.dll).
-    let pw_arg = clean_pw.as_deref().unwrap_or("");
-    let (ok, _, stderr) = run_engine_cli(&engine, &["--password", pw_arg])?;
-    if !ok {
-        #[cfg(windows)]
-        {
-            info!(
-                "applying external remote password via UAC elevation (service requires admin): {}",
-                stderr
-            );
-            run_elevated_windows(&engine, &["--password", pw_arg])?;
-        }
-        #[cfg(not(windows))]
-        {
-            return Err(format!("Falha ao configurar senha no motor externo: {stderr}"));
-        }
-    }
-
-    // 2. Aplica método de verificação, modo de aprovação e tamanho da senha temporária (6 dígitos).
     let eff_vm = if clean_pw.is_none() && vm == "use-permanent-password" {
         "use-temporary-password"
     } else {
         vm
     };
-    for (key, val) in [
-        ("verification-method", eff_vm),
-        ("approve-mode", am),
-        ("temporary-password-length", "6"),
-    ] {
-        let (opt_ok, _, opt_err) = run_engine_cli(&engine, &["--option", key, val])?;
-        if !opt_ok {
+    let pw_arg = clean_pw.as_deref().unwrap_or("");
+    let commands: [Vec<&str>; 4] = [
+        vec!["--password", pw_arg],
+        vec!["--option", "verification-method", eff_vm],
+        vec!["--option", "approve-mode", am],
+        vec!["--option", "temporary-password-length", "6"],
+    ];
+
+    // 1. Tenta aplicar sem elevação primeiro; se qualquer comando exigir admin, agrupa os pendentes em 1 único UAC.
+    let mut pending_elevated: Vec<&[&str]> = Vec::new();
+    for (idx, cmd_args) in commands.iter().enumerate() {
+        let (ok, _, stderr) = run_engine_cli(&engine, cmd_args)?;
+        if !ok {
             #[cfg(windows)]
             {
-                let _ = run_elevated_windows(&engine, &["--option", key, val]);
+                if idx == 0 {
+                    info!(
+                        "applying external remote password via UAC elevation (service requires admin): {}",
+                        stderr
+                    );
+                }
+                pending_elevated.extend(commands[idx..].iter().map(Vec::as_slice));
+                break;
             }
             #[cfg(not(windows))]
             {
-                warn!(key, val, err = %opt_err, "failed to set external option");
+                if idx == 0 {
+                    return Err(format!("Falha ao configurar senha no motor externo: {stderr}"));
+                }
+                warn!(args = ?cmd_args, err = %stderr, "failed to set external option");
             }
-            let _ = opt_err;
         }
     }
 
-    // 3. Atualiza metadados locais (nunca grava senha em texto plano!).
+    #[cfg(windows)]
+    if !pending_elevated.is_empty() {
+        let mut lines = Vec::new();
+        for cmd_args in &pending_elevated {
+            lines.push(ps_invoke_engine_line(&engine, cmd_args));
+            lines.push(
+                "if ($LASTEXITCODE -ne 0) { throw \"Falha ao aplicar configuração no motor externo (código $LASTEXITCODE).\" }".into(),
+            );
+        }
+        run_elevated_powershell(&lines.join("\n"))?;
+    }
+    #[cfg(not(windows))]
+    let _ = pending_elevated;
+
+    // 2. Atualiza metadados locais (nunca grava senha em texto plano!).
     let mut store = load_store();
     store.has_permanent_password = clean_pw.is_some();
     store.verification_method = eff_vm.to_string();
@@ -834,22 +1117,39 @@ pub fn control_service(action: &str) -> Result<ExternalEngineState, String> {
         "install" => {
             #[cfg(windows)]
             {
-                let (ok, _, _) = run_engine_cli(&engine, &["--install-service"])?;
-                if !ok {
-                    run_elevated_windows(&engine, &["--install-service"])?;
+                run_elevated_powershell(&ps_ensure_service_started_snippet(&engine))?;
+                let (_, running) = wait_for_service_state(true, Duration::from_secs(5));
+                if !running {
+                    return Err(
+                        "O serviço do Windows foi instalado, mas ainda não iniciou. Tente novamente em instantes."
+                            .into(),
+                    );
                 }
             }
         }
         "start" => {
             #[cfg(windows)]
             {
-                let (installed, _) = query_windows_service();
-                if !installed {
-                    run_elevated_windows(&engine, &["--install-service"])?;
-                } else {
-                    let (ok, _, _) = run_engine_cli(Path::new("sc"), &["start", "RustDesk"])?;
-                    if !ok {
-                        run_elevated_windows(Path::new("sc.exe"), &["start", "RustDesk"])?;
+                let (installed, running) = query_windows_service();
+                if running {
+                    return Ok(engine_status());
+                }
+                let mut started_without_uac = false;
+                if installed
+                    && let Ok((ok, stdout, stderr)) =
+                        run_engine_cli(Path::new("sc"), &["start", "RustDesk"])
+                    && (ok || stdout.contains("1056") || stderr.contains("1056"))
+                {
+                    let (_, now_running) = wait_for_service_state(true, Duration::from_secs(5));
+                    started_without_uac = now_running;
+                }
+                if !started_without_uac {
+                    run_elevated_powershell(&ps_ensure_service_started_snippet(&engine))?;
+                    let (_, now_running) = wait_for_service_state(true, Duration::from_secs(5));
+                    if !now_running {
+                        return Err(
+                            "O serviço do Windows não permaneceu ativo após a inicialização.".into(),
+                        );
                     }
                 }
             }
@@ -857,16 +1157,33 @@ pub fn control_service(action: &str) -> Result<ExternalEngineState, String> {
         "stop" => {
             #[cfg(windows)]
             {
-                let (ok, _, _) = run_engine_cli(Path::new("sc"), &["stop", "RustDesk"])?;
-                if !ok {
-                    run_elevated_windows(Path::new("sc.exe"), &["stop", "RustDesk"])?;
+                let (installed, running) = query_windows_service();
+                if !installed || !running {
+                    return Ok(engine_status());
+                }
+                let mut stopped_without_uac = false;
+                if let Ok((ok, stdout, stderr)) =
+                    run_engine_cli(Path::new("sc"), &["stop", "RustDesk"])
+                    && (ok || stdout.contains("1062") || stderr.contains("1062"))
+                {
+                    let (_, still_running) = wait_for_service_state(false, Duration::from_secs(5));
+                    stopped_without_uac = !still_running;
+                }
+                if !stopped_without_uac {
+                    let stop_body = "\
+                        $out = (& sc.exe stop RustDesk 2>&1 | Out-String).Trim()\n\
+                        $code = $LASTEXITCODE\n\
+                        if ($code -ne 0 -and $code -ne 1062) {\n\
+                          throw \"Não foi possível parar o serviço RustDesk (código $code): $out\"\n\
+                        }";
+                    run_elevated_powershell(stop_body)?;
+                    let _ = wait_for_service_state(false, Duration::from_secs(5));
                 }
             }
         }
         other => return Err(format!("Ação de serviço desconhecida: {other}")),
     }
     let _ = engine;
-    std::thread::sleep(Duration::from_millis(600));
     Ok(engine_status())
 }
 
@@ -880,18 +1197,35 @@ pub fn set_relay_server(
     };
     let srv = rendezvous_server.trim().to_string();
     let k = key.trim().to_string();
-    for (opt, val) in [
+    let opts = [
         ("custom-rendezvous-server", srv.as_str()),
         ("key", k.as_str()),
-    ] {
+    ];
+    let mut pending_elevated: Vec<(&str, &str)> = Vec::new();
+    for (idx, &(opt, val)) in opts.iter().enumerate() {
         let (ok, _, _) = run_engine_cli(&engine, &["--option", opt, val])?;
         if !ok {
             #[cfg(windows)]
             {
-                run_elevated_windows(&engine, &["--option", opt, val])?;
+                pending_elevated.extend_from_slice(&opts[idx..]);
+                break;
             }
         }
     }
+    #[cfg(windows)]
+    if !pending_elevated.is_empty() {
+        let mut lines = Vec::new();
+        for (opt, val) in &pending_elevated {
+            lines.push(ps_invoke_engine_line(&engine, &["--option", opt, val]));
+            lines.push(
+                "if ($LASTEXITCODE -ne 0) { throw \"Falha ao configurar servidor externo (código $LASTEXITCODE).\" }".into(),
+            );
+        }
+        run_elevated_powershell(&lines.join("\n"))?;
+    }
+    #[cfg(not(windows))]
+    let _ = pending_elevated;
+
     let mut store = load_store();
     store.relay_server = srv;
     store.relay_key = k;
@@ -1414,5 +1748,19 @@ mod tests {
         assert_eq!(extract_device_id("info\n121415100\n"), Some("121415100".into()));
         assert_eq!(extract_device_id("1234567890\n987654321\n"), Some("987654321".into()));
         assert_eq!(extract_device_id("no digits here"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_quoting_and_utf16le_encoding() {
+        assert_eq!(ps_quote("Hosp1t's@hrmj"), "'Hosp1t''s@hrmj'");
+        assert_eq!(ps_quote(""), "''");
+        let line = ps_invoke_engine_line(Path::new(r"C:\Program Files\iRemote\engine\RustDesk.exe"), &["--password", ""]);
+        assert_eq!(
+            line,
+            "& 'C:\\Program Files\\iRemote\\engine\\RustDesk.exe' '--password' '' | Out-Null"
+        );
+        // "ok" em UTF-16LE = [0x6f, 0x00, 0x6b, 0x00] -> base64 "bwBrAA=="
+        assert_eq!(encode_ps_utf16le("ok"), "bwBrAA==");
     }
 }

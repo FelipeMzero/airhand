@@ -49,6 +49,13 @@ pub const DEFAULT_SERVER: &str = match option_env!("AIRHAND_SERVER") {
     None => "10.172.2.181:4433",
 };
 
+/// Endereço público de fallback (playit.gg / internet) usado automaticamente quando o servidor
+/// principal da LAN (`10.172.2.181:4433`) não está acessível (ex.: fora do hospital).
+pub const DEFAULT_FALLBACK_SERVER: &str = match option_env!("AIRHAND_FALLBACK_SERVER") {
+    Some(v) => v,
+    None => "lr-anyone.tun.ply.gg:40204",
+};
+
 /// 编译进程序的服务器证书 SHA-256 指纹（64 位十六进制，允许用 `:` 或空白分隔），`config.toml` 里没有设置时使用。
 ///
 /// * 非空：严格校验，指纹不符直接拒绝连接（防中间人）。
@@ -429,14 +436,26 @@ static LINK: LazyLock<watch::Sender<Arc<LinkConfig>>> = LazyLock::new(|| {
 
 fn new_link(server: &str, fp: &str) -> Arc<LinkConfig> {
     let (name, os) = crate::sysinfo::host_identity();
+    let fallbacks = if server.trim() == DEFAULT_SERVER.trim()
+        && !DEFAULT_FALLBACK_SERVER.trim().is_empty()
+        && DEFAULT_FALLBACK_SERVER.trim() != server.trim()
+    {
+        vec![DEFAULT_FALLBACK_SERVER.trim().to_string()]
+    } else {
+        Vec::new()
+    };
     Arc::new(
         LinkConfig::new(server, fp, name.clone(), os.clone())
-            .map(|l| l.with_store(Arc::new(FileTrust::default())))
+            .map(|l| {
+                l.with_fallback_servers(fallbacks)
+                    .with_store(Arc::new(FileTrust::default()))
+            })
             .unwrap_or_else(|e| {
                 // 指纹写错了：不能因此就不校验证书。用一个不可能对得上的指纹，连接时报"证书指纹不匹配"
                 error!("config.toml: invalid server_fp ({e:#}), refusing to connect");
                 LinkConfig {
                     server: server.to_string(),
+                    fallback_servers: Vec::new(),
                     trust: Trust::Pinned([0; 32]),
                     name,
                     os,
@@ -3104,5 +3123,39 @@ mod tests {
         let parsed = parse(&regen).unwrap();
         assert_eq!(parsed.hw_encoder, HwEncoderPref::Vaapi);
         assert_eq!(parsed.vaapi_device.as_deref(), Some("/dev/dri/renderD128"));
+    }
+
+    #[test]
+    fn default_server_attaches_playit_fallback_only_for_default() {
+        let def = new_link(DEFAULT_SERVER, DEFAULT_SERVER_FP);
+        assert_eq!(def.server, DEFAULT_SERVER);
+        assert_eq!(def.fallback_servers, vec![DEFAULT_FALLBACK_SERVER.to_string()]);
+
+        let custom = new_link("192.168.1.10:4433", DEFAULT_SERVER_FP);
+        assert!(custom.fallback_servers.is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "live connectivity check against playit.gg UDP tunnel"]
+    async fn live_playit_tunnel_handshake() {
+        let cfg = LinkConfig::new(
+            "198.51.100.1:4433",
+            DEFAULT_SERVER_FP,
+            "live-test",
+            "windows",
+        )
+        .unwrap()
+        .with_fallback_servers(vec![DEFAULT_FALLBACK_SERVER.to_string()]);
+        let sig = airhand_link::net::connect_signal(
+            &cfg,
+            airhand_proto::Role::Controller,
+            None,
+        )
+        .await
+        .expect("QUIC handshake via playit.gg fallback must succeed");
+        eprintln!(
+            "LIVE PLAYIT QUIC HANDSHAKE OK via {}! unattended={}, ldap={}",
+            DEFAULT_FALLBACK_SERVER, sig.unattended_enabled, sig.ldap_enabled
+        );
     }
 }

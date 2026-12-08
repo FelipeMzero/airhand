@@ -319,6 +319,14 @@ impl HookState {
         had
     }
 
+    #[cfg(windows)]
+    pub fn sync_passive_mods(&mut self, ctrl_l: bool, ctrl_r: bool, shift_l: bool, shift_r: bool) {
+        self.ctrl_l = ctrl_l;
+        self.ctrl_r = ctrl_r;
+        self.shift_l = shift_l;
+        self.shift_r = shift_r;
+    }
+
     fn mods(&self) -> KeyMods {
         KeyMods {
             ctrl: self.ctrl_l || self.ctrl_r,
@@ -419,8 +427,20 @@ impl HookState {
 
         // 1. Ctrl + AltLeft + Home → pausa captura de atalhos e libera foco local (padrão RDP / mstsc).
         if ctrl && self.alt_l && vk == VK_HOME {
+            let alt_swallowed = self.swallowed[VK_LMENU as usize];
+            let lwin_swallowed = self.swallowed[VK_LWIN as usize];
+            let rwin_swallowed = self.swallowed[VK_RWIN as usize];
             self.reset();
             self.silent_up[idx] = true;
+            if alt_swallowed {
+                self.silent_up[VK_LMENU as usize] = true;
+            }
+            if lwin_swallowed {
+                self.silent_up[VK_LWIN as usize] = true;
+            }
+            if rwin_swallowed {
+                self.silent_up[VK_RWIN as usize] = true;
+            }
             return Decision::Swallow(NativeKeyEvent::EscapeGrab);
         }
 
@@ -484,6 +504,7 @@ mod imp {
     use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WAIT_TIMEOUT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetWindowThreadProcessId, HC_ACTION,
         HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, MSG, MsgWaitForMultipleObjects,
@@ -576,8 +597,9 @@ mod imp {
         let mut rt = RUNTIME.lock().unwrap();
         if !enabled {
             if rt.take().is_some() {
-                if let Ok(mut st) = STATE.lock() {
-                    st.reset();
+                let had_swallowed = STATE.lock().map(|mut st| st.reset()).unwrap_or(false);
+                if had_swallowed {
+                    let _ = app.emit_to(crate::CONSOLE, "native-key", &NativeKeyEvent::ReleaseAll);
                 }
                 *EVENT_TX.lock().unwrap() = None;
                 info!("Windows system keyboard shortcut grab disabled");
@@ -590,6 +612,13 @@ mod imp {
 
         if let Ok(mut st) = STATE.lock() {
             st.reset();
+            let is_down = |vk: u32| (unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000) != 0;
+            st.sync_passive_mods(
+                is_down(super::VK_LCONTROL),
+                is_down(super::VK_RCONTROL),
+                is_down(super::VK_LSHIFT),
+                is_down(super::VK_RSHIFT),
+            );
         }
         let (tx, rx) = mpsc::channel::<NativeKeyEvent>();
         *EVENT_TX.lock().unwrap() = Some(tx);
@@ -798,12 +827,13 @@ mod tests {
         );
         assert_eq!(st.process(VK_END, 0x4F, true, false, true), Decision::SwallowSilent);
 
-        // Ctrl + Alt + Home => EscapeGrab
+        // Ctrl + Alt + Home => EscapeGrab (e keyup do AltLeft não pode vazar para o Windows local)
         assert_eq!(
             st.process(VK_HOME, 0x47, true, true, true),
             Decision::Swallow(NativeKeyEvent::EscapeGrab)
         );
         assert_eq!(st.process(VK_HOME, 0x47, true, false, true), Decision::SwallowSilent);
+        assert_eq!(st.process(VK_LMENU, 0x38, false, false, true), Decision::SwallowSilent);
 
         // Focus lost while Win held => PassAndReleaseAll
         st.process(VK_LWIN, 0x5B, true, true, true);

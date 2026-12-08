@@ -445,7 +445,7 @@ FunctionEnd
   Pop $0
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM RustDesk.exe'
   Pop $0
-  Sleep 500
+  Sleep 800
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -525,8 +525,8 @@ FunctionEnd
     ${EndIf}
   ${EndIf}
 
-  ; Instala e inicia automaticamente o serviço P2P embarcado no modo AllUsers para garantir geração
-  ; imediata do ID de 9 dígitos no modo Externo (sem criar um segundo programa instalado).
+  ; Instala, configura e inicia automaticamente o serviço P2P embarcado no modo AllUsers para garantir geração
+  ; imediata do ID de 9 dígitos no modo Externo e permitir iniciar/parar por usuários interativos sem UAC.
   ${If} ${FileExists} "$INSTDIR\engine\RustDesk.exe"
     ${If} $MultiUser.InstallMode == "AllUsers"
       DetailPrint "$(AirhandDetailExternalService)"
@@ -535,10 +535,23 @@ FunctionEnd
       ${If} $0 != 0
         nsExec::ExecToLog '"$INSTDIR\engine\RustDesk.exe" --install-service'
         Pop $0
+        Sleep 800
       ${EndIf}
+      nsExec::ExecToLog '"$SYSDIR\sc.exe" config RustDesk start= auto'
+      Pop $0
+      nsExec::ExecToLog '"$SYSDIR\sc.exe" sdset RustDesk D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)'
+      Pop $0
       nsExec::ExecToLog '"$SYSDIR\sc.exe" start RustDesk'
       Pop $0
-      Sleep 800
+      ${If} $0 != 0
+      ${AndIf} $0 != 1056
+        ; Se o serviço pré-existente apontava para um caminho quebrado/removido, reconfigura para o motor embarcado e inicia novamente.
+        nsExec::ExecToLog '"$SYSDIR\sc.exe" config RustDesk binPath= "\"$INSTDIR\engine\RustDesk.exe\" --service" start= auto'
+        Pop $0
+        nsExec::ExecToLog '"$SYSDIR\sc.exe" start RustDesk'
+        Pop $0
+      ${EndIf}
+      Sleep 1000
       nsExec::ExecToLog '"$INSTDIR\engine\RustDesk.exe" --get-id'
       Pop $0
     ${EndIf}

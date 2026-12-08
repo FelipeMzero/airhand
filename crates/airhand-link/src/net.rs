@@ -48,6 +48,9 @@ use crate::problem::Problem;
 pub struct LinkConfig {
     /// 中转服务器地址 `host:port`（UDP）
     pub server: String,
+    /// Endereços públicos de fallback `host:port` (UDP) tentados automaticamente caso `server` não responda
+    /// (ex.: túnel playit.gg fora da LAN do hospital, mantendo a mesma validação de certificado SHA-256).
+    pub fallback_servers: Vec<String>,
     /// 怎样校验服务器的证书（见模块说明）
     pub trust: Trust,
     /// 告诉服务器的本机名称（被控端的托盘里显示"谁在控制"），空字符串表示不知道
@@ -62,6 +65,7 @@ impl std::fmt::Debug for LinkConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LinkConfig")
             .field("server", &self.server)
+            .field("fallback_servers", &self.fallback_servers)
             .field("pinned", &self.pinned())
             .field("name", &self.name)
             .field("os", &self.os)
@@ -125,11 +129,22 @@ impl LinkConfig {
         };
         Ok(Self {
             server: server.into(),
+            fallback_servers: Vec::new(),
             trust,
             name: name.into(),
             os: os.into(),
             host_meta: HostMeta::default(),
         })
+    }
+
+    /// Define endereços de fallback (ex.: acesso externo via playit.gg quando fora da LAN).
+    pub fn with_fallback_servers(mut self, servers: Vec<String>) -> Self {
+        self.fallback_servers = servers
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        self
     }
 
     /// 设置被控端的目录元数据（局域网 IP、会话 / 工作站、用户）
@@ -353,6 +368,7 @@ async fn connect_any(
     sni: String,
     expected: Option<[u8; 32]>,
     mismatch: Arc<AtomicBool>,
+    timeout: Duration,
 ) -> Result<Attempt> {
     const STAGGER: Duration = Duration::from_millis(250);
     type Attempts = JoinSet<Result<Attempt>>;
@@ -366,7 +382,7 @@ async fn connect_any(
     if let Some(addr) = next.next() {
         spawn(&mut tasks, addr);
     }
-    let deadline = tokio::time::sleep(CONNECT_TIMEOUT);
+    let deadline = tokio::time::sleep(timeout);
     tokio::pin!(deadline);
     loop {
         let stagger = tokio::time::sleep(STAGGER);
@@ -398,6 +414,9 @@ async fn connect_any(
 
 /// 连上服务器（QUIC + TLS，所有地址一起算）最多等这么久
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// Quando existe servidor de fallback (ex.: playit.gg fora da LAN), limita a espera do primário (LAN)
+/// para alternar rapidamente para o túnel público sem atrasar a conexão externa.
+const PRIMARY_WITH_FALLBACK_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// 连接服务器并完成 Hello 握手。
 ///
@@ -436,10 +455,59 @@ async fn handshake(
     first: Option<&ClientMsg>,
     mismatch: Arc<AtomicBool>,
 ) -> Result<Signal> {
-    let (addrs, sni) = resolve(&cfg.server).await?;
     let expected = cfg.expected();
-    let (endpoint, punch, conn, fp) =
-        connect_any(&cfg.server, addrs, sni, expected, mismatch).await?;
+    let mut candidates: Vec<&str> = vec![cfg.server.as_str()];
+    for fb in &cfg.fallback_servers {
+        let fb = fb.trim();
+        if !fb.is_empty() && !candidates.contains(&fb) {
+            candidates.push(fb);
+        }
+    }
+    let has_fallback = candidates.len() > 1;
+    let mut last_err: Option<anyhow::Error> = None;
+    let mut connected: Option<(&str, Attempt)> = None;
+    for (idx, candidate) in candidates.iter().enumerate() {
+        let timeout = if idx == 0 && has_fallback {
+            PRIMARY_WITH_FALLBACK_TIMEOUT
+        } else {
+            CONNECT_TIMEOUT
+        };
+        let res = async {
+            let (addrs, sni) = resolve(candidate).await?;
+            connect_any(candidate, addrs, sni, expected, mismatch.clone(), timeout).await
+        }
+        .await;
+        match res {
+            Ok(attempt) => {
+                if idx > 0 {
+                    info!(
+                        primary = %cfg.server,
+                        fallback = %candidate,
+                        "connected via fallback server"
+                    );
+                }
+                connected = Some((*candidate, attempt));
+                break;
+            }
+            Err(e) => {
+                if mismatch.load(Ordering::Relaxed) {
+                    return Err(e);
+                }
+                if idx + 1 < candidates.len() {
+                    info!(
+                        failed = %candidate,
+                        next = %candidates[idx + 1],
+                        err = %e,
+                        "server unreachable, trying fallback"
+                    );
+                }
+                last_err = Some(e);
+            }
+        }
+    }
+    let (connected_server, (endpoint, punch, conn, fp)) =
+        connected.ok_or_else(|| last_err.unwrap_or_else(|| anyhow!("no server configured")))?;
+    let _ = connected_server;
     let (mut send, mut recv) = conn.open_bi().await?;
     let hello = ClientHello::new(role, cfg.name.clone(), cfg.os.clone());
     let mut out = framing::encode(&hello);
@@ -681,5 +749,13 @@ mod tests {
             .with_store(Arc::new(MemoryTrust::with("a:1", Some([3; 32]))));
         assert!(pinned.pinned());
         assert_eq!(pinned.expected(), Some([0xab; 32]));
+    }
+
+    #[test]
+    fn fallback_servers_are_trimmed_and_stored() {
+        let cfg = LinkConfig::new("10.172.2.181:4433", "", "n", "o")
+            .unwrap()
+            .with_fallback_servers(vec!["  lr-anyone.tun.ply.gg:40204  ".into(), "".into()]);
+        assert_eq!(cfg.fallback_servers, vec!["lr-anyone.tun.ply.gg:40204"]);
     }
 }
