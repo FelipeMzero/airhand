@@ -20,6 +20,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "licenseFile": "./windows/TERMOS_DE_INSTALACAO.txt",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "shortDescription": "Acesso remoto corporativo de alta performance e baixa latência via QUIC",
     "longDescription": "iRemote é uma solução de área de trabalho remota de alto desempenho e baixa latência baseada em QUIC, com suporte a múltiplas estações Windows Server (RDS), busca por IP/hostname e integração LDAP/Active Directory.",
@@ -29,7 +30,6 @@
         "installMode": "both",
         "languages": ["PortugueseBR"],
         "displayLanguageSelector": false,
-        "license": "./windows/TERMOS_DE_INSTALACAO.txt",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
         "compression": "lzma",
