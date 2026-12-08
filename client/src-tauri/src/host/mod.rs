@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use airhand_link::ServerState;
 use airhand_link::files::LocalFs;
-use airhand_link::host::HostEvents;
+use airhand_link::host::{Gate, HostEvents};
 use airhand_proto::signal::{HostMeta, Reclaim};
 
 use gate::DesktopGate;

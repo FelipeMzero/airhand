@@ -1051,9 +1051,11 @@ async fn install_external_app() -> Result<String, String> {
 
 /// Executa diagnóstico de rede (Relay + LAN + DNS + IPs locais).
 #[tauri::command]
-async fn diagnose_network(state: tauri::State<'_, AppState>) -> external::NetworkDiagnostics {
+async fn diagnose_network(
+    state: tauri::State<'_, AppState>,
+) -> Result<external::NetworkDiagnostics, String> {
     let lan_port = state.hub.borrow().host.lan_port;
-    external::diagnose(lan_port).await
+    Ok(external::diagnose(lan_port).await)
 }
 
 // ───────────────────────────── 入口 ─────────────────────────────

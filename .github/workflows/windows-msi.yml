@@ -63,7 +63,7 @@ jobs:
         env:
           BUMP_TYPE: ${{ inputs.bump || 'patch' }}
           CUSTOM_DESC: ${{ inputs.release_description || '' }}
-          BUILD_EXT: ${{ inputs.build_external == false && 'false' || 'true' }}
+          BUILD_EXT: ${{ github.event_name == 'workflow_dispatch' && inputs.build_external == false && 'false' || 'true' }}
           SERVER_ADDR: ${{ inputs.server || '10.172.2.181:4433' }}
           SERVER_FP: ${{ inputs.fingerprint || '98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2' }}
         run: |
