@@ -14,6 +14,7 @@ import type {
   ExternalPeerManageRequest,
   HostState,
   LocalHost,
+  NativeKeyEvent,
   NetworkDiagnostics,
   PopoutFrames,
   SavedDevice,
@@ -171,6 +172,14 @@ class DesktopConsole extends ConsoleLink implements Backend {
 
   diagnoseNetwork() {
     return invoke<NetworkDiagnostics>("diagnose_network");
+  }
+
+  setKeyboardGrab(enabled: boolean) {
+    return invoke<void>("set_keyboard_grab", { enabled });
+  }
+
+  onNativeKey(cb: (ev: NativeKeyEvent) => void) {
+    return unlistenLater(listen<NativeKeyEvent>("native-key", (e) => cb(e.payload)));
   }
 
   setLanguage(lang: Lang) {

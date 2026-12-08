@@ -42,7 +42,7 @@
 //
 // 画面可能在主窗口打开的弹出窗口里（一个显示器单独一个窗口，见 popout.ts）：那里的画面另有一个 RemoteInput。
 // 指针锁定、设备像素比例都按画面所在的窗口算（element.ownerDocument），不是主窗口的。
-import type { InputEvent, MouseButton, MouseMode } from "./api";
+import type { InputEvent, MouseButton, MouseMode, NativeKeyMods } from "./api";
 import { isPasteKey } from "./files.ts";
 
 /** 指针在网页里的位置 */
@@ -138,6 +138,8 @@ export class RemoteInput {
   private buttons = 0;
   /** 拦下来的快捷键：抬起时也不发 */
   private swallowed = new Set<string>();
+  /** Modificadores pré-sincronizados pelo gancho nativo WH_KEYBOARD_LL (evita duplicata no keydown do WebView2) */
+  private nativeSynced = new Set<string>();
   /** Tecla de colar (Ctrl+V / Shift+Insert) aguardando evento `paste` do navegador (mantém ordem down→up) */
   private pendingPaste: { code: string; timer: ReturnType<typeof setTimeout> } | null = null;
   private abort = new AbortController();
@@ -185,6 +187,10 @@ export class RemoteInput {
   onReleaseAll: (() => void) | null = null;
   /** Notifica quando o mouse entra ou sai da área da tela remota */
   onHoverChange: ((hovered: boolean) => void) | null = null;
+  /** Notifica quando o usuário clica diretamente na tela remota (retoma captura pausada por Ctrl+Alt+Home) */
+  onInteract: (() => void) | null = null;
+  /** Verdadeiro quando o host remoto é Windows (para mapear Ctrl+Alt+End -> Ctrl+Alt+Del) */
+  isWindowsHost: (() => boolean) | null = null;
 
   /** `locate`：指针在第几路画面上（多屏）；不给就是整个元素都是第 0 路画面 */
   constructor(canvas: HTMLElement, connected: () => boolean, send: (events: InputEvent[]) => void, locate?: Locate) {
@@ -302,6 +308,7 @@ export class RemoteInput {
     this.scheduled = false;
     this.queue = [];
     this.pressed.clear();
+    this.nativeSynced.clear();
     if (this.pendingPaste) {
       clearTimeout(this.pendingPaste.timer);
       this.pendingPaste = null;
@@ -322,6 +329,7 @@ export class RemoteInput {
   dispose() { this.reset(); this.abort.abort(); }
   releaseAll() {
     this.pressed.clear();
+    this.nativeSynced.clear();
     this.buttons = 0;
     this.enqueue([{ type: "releaseAll" }], true);
     this.settleRemoteCursor();
@@ -586,6 +594,7 @@ export class RemoteInput {
       if (!e.pointerType || e.pointerType === "mouse" || e.pointerType === "pen") {
         this.setHovered(true);
       }
+      this.onInteract?.();
       this.focus();
       // 游戏模式没锁定：这一下只是锁定，从按下到松开都不发给对方（游戏里点一下可能就是开枪、选中东西）
       if (this.gamePaused) {
@@ -645,6 +654,67 @@ export class RemoteInput {
     this.enqueue([{ type: "key", code: this.outgoingCode(code), down: true }], true);
   }
 
+  /** Envia Ctrl + Alt + Delete (dispara SendSAS real no Windows remoto). */
+  sendCtrlAltDel() {
+    if (!this.connected()) return;
+    this.pressed.clear();
+    this.nativeSynced.clear();
+    this.enqueue(
+      [
+        { type: "releaseAll" },
+        { type: "key", code: "ControlLeft", down: true },
+        { type: "key", code: "AltLeft", down: true },
+        { type: "key", code: "Delete", down: true },
+        { type: "key", code: "Delete", down: false },
+        { type: "key", code: "AltLeft", down: false },
+        { type: "key", code: "ControlLeft", down: false },
+      ],
+      true,
+    );
+  }
+
+  /**
+   * Processa uma tecla de sistema do Windows capturada nativamente pelo gancho WH_KEYBOARD_LL.
+   * Sincroniza modificadores (Ctrl/Shift/Alt/Meta) antes da tecla principal para evitar corrida com o WebView2.
+   */
+  handleNativeKey(code: string, down: boolean, mods?: NativeKeyMods) {
+    if (!this._interactive || !code) return;
+    if (!this.pressed.size) this.swapForChord = this.shouldSwapCtrlCommand?.() ?? false;
+    const events: InputEvent[] = [];
+    if (down) {
+      if (mods) {
+        if (mods.ctrl && code !== "ControlLeft" && code !== "ControlRight" && !this.pressed.has("ControlLeft") && !this.pressed.has("ControlRight")) {
+          this.pressed.add("ControlLeft");
+          this.nativeSynced.add("ControlLeft");
+          events.push({ type: "key", code: this.outgoingCode("ControlLeft"), down: true });
+        }
+        if (mods.shift && code !== "ShiftLeft" && code !== "ShiftRight" && !this.pressed.has("ShiftLeft") && !this.pressed.has("ShiftRight")) {
+          this.pressed.add("ShiftLeft");
+          this.nativeSynced.add("ShiftLeft");
+          events.push({ type: "key", code: this.outgoingCode("ShiftLeft"), down: true });
+        }
+        if (mods.alt && code !== "AltLeft" && code !== "AltRight" && !this.pressed.has("AltLeft") && !this.pressed.has("AltRight")) {
+          this.pressed.add("AltLeft");
+          this.nativeSynced.add("AltLeft");
+          events.push({ type: "key", code: this.outgoingCode("AltLeft"), down: true });
+        }
+        if (mods.meta && code !== "MetaLeft" && code !== "MetaRight" && !this.pressed.has("MetaLeft") && !this.pressed.has("MetaRight")) {
+          this.pressed.add("MetaLeft");
+          this.nativeSynced.add("MetaLeft");
+          events.push({ type: "key", code: this.outgoingCode("MetaLeft"), down: true });
+        }
+      }
+      this.pressed.add(code);
+      events.push({ type: "key", code: this.outgoingCode(code), down: true });
+      this.enqueue(events, true);
+      return;
+    }
+    this.pressed.delete(code);
+    this.nativeSynced.delete(code);
+    events.push({ type: "key", code: this.outgoingCode(code), down: false });
+    this.enqueue(events, true);
+  }
+
   /** Processa keydown (tanto direto no canvas quanto encaminhado da janela durante a projeção, igual ao AnyDesk). */
   handleKeyDown(e: KeyboardEvent) {
     if (!this._interactive) return;
@@ -654,7 +724,22 @@ export class RemoteInput {
     e.stopPropagation();
     const code = physicalCode(e);
     if (!code) return;
+    // Se o modificador já foi pré-sincronizado pelo gancho nativo WH_KEYBOARD_LL, evita envio duplicado.
+    if (!e.repeat && this.nativeSynced.delete(code)) return;
     if (!this.pressed.size) this.swapForChord = this.shouldSwapCtrlCommand?.() ?? false;
+    // Padrão Windows RDP (mstsc): Ctrl + Alt + End envia Ctrl + Alt + Del (SendSAS) no host Windows.
+    if (
+      code === "End" &&
+      e.ctrlKey &&
+      e.altKey &&
+      !e.shiftKey &&
+      !e.metaKey &&
+      (this.isWindowsHost?.() ?? true)
+    ) {
+      if (!e.repeat) this.sendCtrlAltDel();
+      this.swallowed.add(code);
+      return;
+    }
     if (paste) {
       this.flushPendingPaste();
       this.pressed.add(code);
@@ -690,6 +775,18 @@ export class RemoteInput {
     if (this.swallowed.delete(code)) return;
     if (code === "Escape") this.cancelEscHold();
     if (IS_MAC && code === "CapsLock") return this.tapCaps();
+    // Navegadores no Windows frequentemente disparam apenas keyup (sem keydown) para PrintScreen:
+    // sintetiza down + up para que PrintScreen / Alt+PrintScreen funcionem também no console Web.
+    if (code === "PrintScreen" && !this.pressed.has(code)) {
+      this.enqueue(
+        [
+          { type: "key", code: "PrintScreen", down: true },
+          { type: "key", code: "PrintScreen", down: false },
+        ],
+        true,
+      );
+      return;
+    }
     this.pressed.delete(code);
     const events: InputEvent[] = [];
     if (IS_MAC && META_KEYS.has(code)) {

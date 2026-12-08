@@ -32,6 +32,7 @@ mod ephemeral;
 mod external;
 mod fullscreen;
 pub mod host;
+mod kbd_hook;
 #[cfg(target_os = "macos")]
 mod login_item;
 mod pointer;
@@ -473,6 +474,7 @@ fn save_update_prefs(state: &AppState, channel: update::Channel, check: bool) {
 }
 
 fn on_console_destroyed(app: &AppHandle) {
+    kbd_hook::shutdown();
     // 关掉控制台：控制端服务和它的会话停下。被控端照常运行
     set_console_service(app, false);
     // 弹出窗口里的画面是控制台画的，控制台没了它们也就没用了
@@ -1118,6 +1120,12 @@ async fn external_set_relay_server(
         .map_err(|e| format!("Falha interna ao configurar servidor externo: {e}"))?
 }
 
+/// Ativa ou desativa a captura nativa de atalhos de teclado do Windows (`WH_KEYBOARD_LL`) durante projeção ativa.
+#[tauri::command]
+fn set_keyboard_grab(app: AppHandle, enabled: bool) {
+    kbd_hook::set_enabled(&app, enabled);
+}
+
 /// Gerencia dispositivos externos salvos (renomear, senha DPAPI, remover, limpar histórico).
 #[tauri::command]
 async fn external_manage_peer(
@@ -1276,6 +1284,7 @@ pub fn run() {
             external_connect_peer,
             external_set_relay_server,
             external_manage_peer,
+            set_keyboard_grab,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1430,6 +1439,7 @@ pub fn run() {
         RunEvent::Reopen { .. } => open_console(app),
         RunEvent::Exit => {
             EXITING.store(true, Ordering::Release);
+            kbd_hook::shutdown();
             let state = app.state::<AppState>();
             {
                 let mut sv = state.services.lock().unwrap();

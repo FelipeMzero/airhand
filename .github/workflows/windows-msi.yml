@@ -250,6 +250,10 @@ jobs:
         shell: bash
         run: npx tauri build --bundles msi,nsis --config src-tauri/tauri.hybrid.json
 
+      - name: Run Windows desktop keyboard hook unit tests
+        shell: bash
+        run: cargo test --manifest-path client/src-tauri/Cargo.toml --release --lib kbd_hook
+
       - name: Collect iRemote Hybrid Windows installers
         shell: bash
         run: |

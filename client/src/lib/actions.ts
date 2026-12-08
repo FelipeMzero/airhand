@@ -327,7 +327,7 @@ export async function applyFullscreen(on: boolean) {
     if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.().catch(() => {});
     const st = store.get();
     const active = st.sessions.find((s) => s.id === st.view);
-    if (active && isDesktop(active) && active.hovered) {
+    if (active && isDesktop(active) && active.hovered && st.captureSystemKeys && !st.grabPaused) {
       await keyboardApi()?.lock?.().catch(() => {});
     }
   } else if (WEB_FULLSCREEN) {

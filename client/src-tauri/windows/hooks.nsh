@@ -572,6 +572,17 @@ FunctionEnd
     ${EndIf}
   ${EndIf}
 
+  ; Habilita SoftwareSASGeneration para permitir envio remoto de Ctrl+Alt+Del (SendSAS) no serviço AllUsers
+  ${If} $MultiUser.InstallMode == "AllUsers"
+    ReadRegDWORD $0 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" "SoftwareSASGeneration"
+    ${If} $0 == ""
+    ${OrIf} $0 == 0
+      WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" "SoftwareSASGeneration" 3
+    ${ElseIf} $0 == 2
+      WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" "SoftwareSASGeneration" 3
+    ${EndIf}
+  ${EndIf}
+
   ; Registra o serviço ou a instalação do usuário aplicando idioma/servidor/opções em config.toml
   Call AirhandBuildInstallArgs
   ${If} $MultiUser.InstallMode == "CurrentUser"

@@ -29,6 +29,7 @@ import {
   type DisplayInfo,
   type InputEvent,
   type MouseMode,
+  type NativeKeyMods,
   type Problem,
   type QualitySettings,
   type ResumeToken,
@@ -385,18 +386,25 @@ export class RemoteSession implements GamepadTarget {
       this.emit();
     };
     input.shouldSwapCtrlCommand = () => this.hostPlatform === "mac" && this.swapCtrlCommand;
+    input.isWindowsHost = () =>
+      this.hostPlatform === "windows" || (this.hostPlatform === null && (this.hostOs === "" || /windows/i.test(this.hostOs)));
+    input.onInteract = () => {
+      if (store.get().grabPaused) store.setGrabPaused(false);
+    };
     // 让对方"释放所有按键"时它也把手柄放回了原位：之后重新发一遍手柄现在的样子（按着不动的也得告诉它）
     input.onReleaseAll = () => {
       if (this.gamepadClaimed) gamepads.resync(this);
     };
     input.onHoverChange = (hovered) => {
       // Em tela cheia, captura teclas de sistema (Win/Alt+Tab) somente enquanto o mouse estiver na tela remota
+      // e a captura de atalhos do Windows estiver ativada.
       const doc = screen.ownerDocument;
       const kb = (doc?.defaultView?.navigator as (Navigator & {
         keyboard?: { lock?: () => Promise<void>; unlock?: () => void };
       }) | undefined)?.keyboard;
       if (!kb) return;
-      if (hovered && doc?.fullscreenElement) {
+      const st = store.get();
+      if (hovered && doc?.fullscreenElement && st.captureSystemKeys && !st.grabPaused) {
         void kb.lock?.().catch(() => {});
       } else if (!hovered) {
         kb.unlock?.();
@@ -1511,6 +1519,34 @@ export class RemoteSession implements GamepadTarget {
       this.input.handleKeyUp(e);
     }
     return true;
+  }
+
+  /** Encaminha uma tecla do Windows interceptada pelo gancho nativo WH_KEYBOARD_LL. */
+  handleNativeKey(code: string, down: boolean, mods?: NativeKeyMods): boolean {
+    if ((!this.interactive && this.popouts.size === 0) || this.state !== "live" || this.sid === null) return false;
+    this.input.handleNativeKey(code, down, mods);
+    return true;
+  }
+
+  /** Dispara Ctrl+Alt+Del (SendSAS real no host Windows). */
+  sendCtrlAltDel() {
+    if (this.state !== "live" || this.sid === null) return;
+    this.input.sendCtrlAltDel();
+  }
+
+  /** Alterna modo jogo do mouse (preservado para Ctrl+Alt+Shift+M quando AltLeft está no gancho nativo). */
+  toggleGameMode() {
+    this.input.toggleGame();
+  }
+
+  /** Libera todas as teclas/modificadores pressionados no computador remoto. */
+  releaseAllKeys() {
+    this.releaseAll();
+  }
+
+  /** Verdadeiro quando esta sessão possui janelas popout de monitores abertas. */
+  get hasOpenPopouts(): boolean {
+    return this.popouts.size > 0;
   }
 
   updateSettings(s: QualitySettings) {

@@ -660,9 +660,11 @@ pub fn sync_appearance(theme_code: Option<&str>, lang_code: Option<&str>) {
         };
         let _ = run_engine_cli(&engine, &["--option", "lang", rd_lang]);
     }
-    // Aparência limpa na barra de ferramentas da sessão remota
+    // Aparência limpa e teclado/área de transferência ativos na sessão remota
     let _ = run_engine_cli(&engine, &["--option", "show-monitors-toolbar", "Y"]);
     let _ = run_engine_cli(&engine, &["--option", "view-style", "shrink"]);
+    let _ = run_engine_cli(&engine, &["--option", "enable-keyboard", "Y"]);
+    let _ = run_engine_cli(&engine, &["--option", "enable-clipboard", "Y"]);
 }
 
 /// Aplica o preset de qualidade escolhido na UI do iRemote no motor RustDesk antes da sessão.

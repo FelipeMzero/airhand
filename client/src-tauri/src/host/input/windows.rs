@@ -8,6 +8,9 @@ use std::sync::LazyLock;
 use std::sync::mpsc;
 
 use airhand_proto::session::{DisplayInfo, InputEvent, MouseButton};
+use tracing::{info, warn};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE,
@@ -19,8 +22,40 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
+use windows::core::{s, w};
 
 use super::keymap::{self, Key};
+
+const KEY_CTRL_L: Key = Key::Scan(0x1D, false);
+const KEY_CTRL_R: Key = Key::Scan(0x1D, true);
+const KEY_ALT_L: Key = Key::Scan(0x38, false);
+const KEY_ALT_R: Key = Key::Scan(0x38, true);
+const KEY_SHIFT_L: Key = Key::Scan(0x2A, false);
+const KEY_SHIFT_R: Key = Key::Scan(0x36, false);
+const KEY_META_L: Key = Key::Scan(0x5B, true);
+const KEY_META_R: Key = Key::Scan(0x5C, true);
+
+fn ctrl_down(keys: &HashSet<Key>) -> bool {
+    keys.contains(&KEY_CTRL_L) || keys.contains(&KEY_CTRL_R)
+}
+
+fn alt_down(keys: &HashSet<Key>) -> bool {
+    keys.contains(&KEY_ALT_L) || keys.contains(&KEY_ALT_R)
+}
+
+fn shift_down(keys: &HashSet<Key>) -> bool {
+    keys.contains(&KEY_SHIFT_L) || keys.contains(&KEY_SHIFT_R)
+}
+
+fn meta_down(keys: &HashSet<Key>) -> bool {
+    keys.contains(&KEY_META_L) || keys.contains(&KEY_META_R)
+}
+
+enum InjectCmd {
+    Inputs(Vec<INPUT>),
+    Sas,
+    LockWorkstation,
+}
 
 /// 注入的每个事件都带着的记号（`dwExtraInfo`）：防窥模式挡住本机键盘鼠标时，只放过带着它的注入输入
 /// （见 `host::virtual_display` 的 `block`）。别的程序也能注入输入（屏幕键盘、按键精灵），只看"是不是注入的"不够
@@ -163,6 +198,28 @@ impl WinInjector {
                     let Some(k) = keymap::lookup(code) else {
                         continue;
                     };
+                    // Ctrl + Alt + Delete não pode ser injetado via SendInput no Windows:
+                    // dispara a Secure Attention Sequence real via sas.dll (SendSAS).
+                    if *down && code == "Delete" && ctrl_down(&self.keys) && alt_down(&self.keys) {
+                        self.push_release_all();
+                        self.flush();
+                        let _ = INJECTOR.send(InjectCmd::Sas);
+                        continue;
+                    }
+                    // Win + L frequentemente é ignorado via SendInput no Windows 10/11:
+                    // aciona LockWorkStation() diretamente após soltar a tecla Win.
+                    if *down
+                        && code == "KeyL"
+                        && meta_down(&self.keys)
+                        && !ctrl_down(&self.keys)
+                        && !alt_down(&self.keys)
+                        && !shift_down(&self.keys)
+                    {
+                        self.push_release_all();
+                        self.flush();
+                        let _ = INJECTOR.send(InjectCmd::LockWorkstation);
+                        continue;
+                    }
                     if *down {
                         self.keys.insert(k);
                     } else if !self.keys.remove(&k) {
@@ -209,21 +266,49 @@ impl WinInjector {
         if self.batch.is_empty() {
             return;
         }
-        let _ = INJECTOR.send(std::mem::take(&mut self.batch));
+        let _ = INJECTOR.send(InjectCmd::Inputs(std::mem::take(&mut self.batch)));
+    }
+}
+
+/// Dispara Ctrl+Alt+Del (Secure Attention Sequence) no Windows via `sas.dll!SendSAS`.
+/// Funciona nativamente quando o host roda como serviço `LocalSystem` com política `SoftwareSASGeneration`.
+fn send_sas() {
+    type SendSasFn = unsafe extern "system" fn(i32);
+    static SEND_SAS: LazyLock<Option<SendSasFn>> = LazyLock::new(|| unsafe {
+        let lib = LoadLibraryW(w!("sas.dll")).ok()?;
+        let proc = GetProcAddress(lib, s!("SendSAS"))?;
+        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, SendSasFn>(proc))
+    });
+    if let Some(f) = *SEND_SAS {
+        info!("sending Windows Secure Attention Sequence (Ctrl+Alt+Del)");
+        unsafe { f(0) }; // FALSE = chamado a partir de serviço / sistema
+    } else {
+        warn!("sas.dll!SendSAS unavailable on this Windows system");
     }
 }
 
 /// 注入线程（第一次使用时启动，随进程退出）
-static INJECTOR: LazyLock<mpsc::Sender<Vec<INPUT>>> = LazyLock::new(|| {
-    let (tx, rx) = mpsc::channel::<Vec<INPUT>>();
+static INJECTOR: LazyLock<mpsc::Sender<InjectCmd>> = LazyLock::new(|| {
+    let (tx, rx) = mpsc::channel::<InjectCmd>();
     std::thread::Builder::new()
         .name("airhand-input".into())
         .spawn(move || {
-            while let Ok(batch) = rx.recv() {
+            while let Ok(cmd) = rx.recv() {
                 crate::host::desktop::follow();
-                crate::host::dpi_aware(|| unsafe {
-                    SendInput(&batch, std::mem::size_of::<INPUT>() as i32);
-                });
+                match cmd {
+                    InjectCmd::Inputs(batch) => {
+                        crate::host::dpi_aware(|| unsafe {
+                            SendInput(&batch, std::mem::size_of::<INPUT>() as i32);
+                        });
+                    }
+                    InjectCmd::Sas => send_sas(),
+                    InjectCmd::LockWorkstation => {
+                        info!("locking remote Windows workstation via Win+L");
+                        if let Err(e) = unsafe { LockWorkStation() } {
+                            warn!("LockWorkStation failed: {e}");
+                        }
+                    }
+                }
             }
         })
         .expect("spawn input thread");

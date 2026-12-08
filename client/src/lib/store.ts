@@ -112,6 +112,10 @@ interface State {
   localCursor: boolean;
   /** 原始大小显示、画面比窗口大时画面怎么跟着指针移动（所有会话通用，见 scroll-style.ts） */
   scrollStyle: ScrollStyle;
+  /** Captura nativa de atalhos de sistema do Windows (Win, Alt+Tab, Alt+F4, Ctrl+Shift+Esc, PrintScreen...) */
+  captureSystemKeys: boolean;
+  /** Pausa temporária da captura nativa acionada por Ctrl+Alt+Home (retoma ao clicar na tela remota) */
+  grabPaused: boolean;
   /** Senha de acesso não supervisionado mantida na sessão ou salva de forma criptografada (DPAPI no desktop) */
   unattendedPassword: string;
   /** Lembrar senha de acesso não supervisionado neste computador para sempre acessar */
@@ -138,6 +142,15 @@ const FAVORITES_KEY = "iremote.favorites";
 const SEARCH_HISTORY_KEY = "iremote.searchHistory";
 const DIR_CACHE_KEY = "iremote.directoryCache";
 const HOME_MODE_KEY = "iremote.homeMode";
+const CAPTURE_KEYS_KEY = "iremote.captureSystemKeys";
+
+function loadCaptureSystemKeys(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(CAPTURE_KEYS_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
 
 function loadHomeMode(): "local" | "external" {
   try {
@@ -314,6 +327,8 @@ let state: State = {
   enhance: loadEnhance(),
   localCursor: loadLocalCursor(),
   scrollStyle: loadScrollStyle(),
+  captureSystemKeys: loadCaptureSystemKeys(),
+  grabPaused: false,
   unattendedPassword: initialWebPw,
   rememberUnattended: loadRememberUnattended(),
   unattendedPreloaded: initialWebPw.trim().length > 0,
@@ -481,6 +496,14 @@ export const store = {
     if (scrollStyle === state.scrollStyle) return;
     saveLocal(SCROLL_STYLE_KEY, scrollStyle);
     set({ scrollStyle });
+  },
+  setCaptureSystemKeys: (captureSystemKeys: boolean) => {
+    saveLocal(CAPTURE_KEYS_KEY, captureSystemKeys ? "1" : "0");
+    set({ captureSystemKeys, grabPaused: false });
+  },
+  setGrabPaused: (grabPaused: boolean) => {
+    if (grabPaused === state.grabPaused) return;
+    set({ grabPaused });
   },
 
   // ── 标签 ──

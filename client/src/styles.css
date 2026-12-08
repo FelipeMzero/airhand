@@ -1263,6 +1263,26 @@ kbd {
   max-height: 60vh;
   overflow-y: auto;
 }
+.shortcuts-menu {
+  width: 356px;
+  max-height: var(--pop-max-h, min(74vh, 540px));
+  overflow-y: auto;
+}
+.dd-cat {
+  padding: 6px 10px 3px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.dd-item.accent {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  font-weight: 600;
+}
+.dd-item.accent:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
 
 /* ───────── 确认对话框（原生 <dialog>） ───────── */
 .dialog {

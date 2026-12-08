@@ -647,3 +647,55 @@ test("atalhos nativos na projeção (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A, Ctrl+Z, F5)
 
   input.dispose();
 });
+
+test("gancho nativo WH_KEYBOARD_LL sincroniza modificadores, deduplica WebView2, suporta PrintScreen e Ctrl+Alt+End -> Ctrl+Alt+Del", async () => {
+  const { canvas } = fakeCanvas();
+  const eventsOut: any[] = [];
+  const input = new RemoteInput(canvas, () => true, (events) => eventsOut.push(...events));
+  input.interactive = true;
+  input.isWindowsHost = () => true;
+
+  const mk = (code: string, extra: Record<string, unknown> = {}) =>
+    ({ code, key: code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, repeat: false, preventDefault() {}, stopPropagation() {}, ...extra }) as unknown as KeyboardEvent;
+
+  // 1. Ctrl+Shift+Esc chegando pelo gancho nativo antes do keydown do WebView2: sincroniza ControlLeft e ShiftLeft e evita duplicata
+  input.handleNativeKey("Escape", true, { ctrl: true, alt: false, shift: true, meta: false });
+  // WebView2 entrega ControlLeft atrasado — deve ser ignorado para não duplicar
+  input.handleKeyDown(mk("ControlLeft", { ctrlKey: true }));
+  input.handleNativeKey("Escape", false, { ctrl: true, alt: false, shift: true, meta: false });
+  await Promise.resolve();
+  assert.deepEqual(
+    eventsOut.splice(0).map((e) => (e.type === "key" ? `${e.code}${e.down ? "+" : "-"}` : e.type)),
+    ["ControlLeft+", "ShiftLeft+", "Escape+", "Escape-"],
+  );
+
+  // 2. Win+L via gancho nativo
+  input.handleNativeKey("MetaLeft", true, { ctrl: false, alt: false, shift: false, meta: true });
+  input.handleNativeKey("KeyL", true, { ctrl: false, alt: false, shift: false, meta: true });
+  input.handleNativeKey("KeyL", false, { ctrl: false, alt: false, shift: false, meta: true });
+  input.handleNativeKey("MetaLeft", false, { ctrl: false, alt: false, shift: false, meta: false });
+  await Promise.resolve();
+  assert.deepEqual(
+    eventsOut.splice(0).map((e) => (e.type === "key" ? `${e.code}${e.down ? "+" : "-"}` : e.type)),
+    ["MetaLeft+", "KeyL+", "KeyL-", "MetaLeft-"],
+  );
+
+  // 3. PrintScreen somente com keyup (comportamento real do Chromium/Edge no console Web) sintetiza down+up
+  input.handleKeyUp(mk("PrintScreen", { key: "PrintScreen" }));
+  await Promise.resolve();
+  assert.deepEqual(
+    eventsOut.splice(0).map((e) => (e.type === "key" ? `${e.code}${e.down ? "+" : "-"}` : e.type)),
+    ["PrintScreen+", "PrintScreen-"],
+  );
+
+  // 4. Ctrl+Alt+End (atalho padrão RDP/mstsc) dispara Ctrl+Alt+Del (SendSAS) no host Windows
+  input.handleKeyDown(mk("End", { key: "End", ctrlKey: true, altKey: true }));
+  input.handleKeyUp(mk("End", { key: "End", ctrlKey: true, altKey: true }));
+  await Promise.resolve();
+  assert.deepEqual(
+    eventsOut.splice(0).map((e) => (e.type === "key" ? `${e.code}${e.down ? "+" : "-"}` : e.type)),
+    ["releaseAll", "ControlLeft+", "AltLeft+", "Delete+", "Delete-", "AltLeft-", "ControlLeft-"],
+  );
+
+  input.dispose();
+});

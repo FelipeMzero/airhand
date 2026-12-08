@@ -226,6 +226,7 @@ function GeneralPage() {
   const devicesCount = useStore((s) => s.devices.length) + externalPeersCount;
   const favCount = useStore((s) => s.favorites.length);
   const searchCount = useStore((s) => s.searchHistory.length);
+  const captureSystemKeys = useStore((s) => s.captureSystemKeys);
   const web = api.kind === "web";
   const hasHistory = devicesCount + favCount + searchCount > 0;
   return (
@@ -240,6 +241,14 @@ function GeneralPage() {
         <Row title="Idioma / Language / 语言">
           <LangSwitch />
         </Row>
+      </Group>
+      <Group title={t("shortcuts.settingsGroup")}>
+        <ToggleRow
+          title={t("shortcuts.captureWindows")}
+          desc={t(web ? "shortcuts.captureHintWeb" : "shortcuts.captureHintDesktop")}
+          checked={captureSystemKeys}
+          onChange={(on) => store.setCaptureSystemKeys(on)}
+        />
       </Group>
       <Group>
         <Row title={t("settings.name")} desc={t(web ? "settings.nameHintWeb" : "settings.nameHint")}>
@@ -1507,6 +1516,20 @@ function AboutPage() {
           </div>
         </Group>
       )}
+
+      {/* Atalhos de projeção remota (Windows / AnyDesk / RDP) */}
+      <Group title={t("shortcuts.aboutRemoteTitle")} foot={t("shortcuts.aboutRemoteHint")}>
+        <div className="row">
+          <div className="keys-grid">
+            <Keys keys={["Win", "…"]}>{t("shortcuts.aboutWinKeys")}</Keys>
+            <Keys keys={["Alt", "Tab"]}>{t("combo.altTab")}</Keys>
+            <Keys keys={["Alt", "F4"]}>{t("combo.altF4")}</Keys>
+            <Keys keys={["Ctrl", "Shift", "Esc"]}>{t("combo.taskManager")}</Keys>
+            <Keys keys={["Ctrl", "Alt", "End"]}>{t("combo.ctrlAltDel")}</Keys>
+            <Keys keys={["Ctrl", "Alt", "Home"]}>{t("shortcuts.aboutEscapeGrab")}</Keys>
+          </div>
+        </div>
+      </Group>
 
       {/* 网页版：浏览器会拦下这些快捷键 */}
       {!web && (

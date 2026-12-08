@@ -163,6 +163,7 @@ pub fn lookup(code: &str) -> Option<Key> {
         "MediaSelect" => Scan(0x6D, true),
         // 无单一扫描码
         "Pause" => Vk(0x13),
+        "Cancel" => Scan(0x46, true),
         _ => return None,
     };
     Some(k)

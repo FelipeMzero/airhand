@@ -646,6 +646,18 @@ fn install(opts: &crate::config::InstallOptions) -> Result<()> {
         r.context("SetServiceObjectSecurity")?;
     }
 
+    // Habilita SoftwareSASGeneration (serviços) no Windows para que Ctrl+Alt+Del remoto (SendSAS) funcione
+    // nativamente na tela de login/bloqueio e sessões RDS.
+    if let Ok((key, _)) = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+        .create_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System")
+    {
+        let cur: u32 = key.get_value("SoftwareSASGeneration").unwrap_or(0);
+        let desired = if cur == 0 { 3u32 } else { cur | 1u32 };
+        if desired != cur {
+            let _ = key.set_value("SoftwareSASGeneration", &desired);
+        }
+    }
+
     set_run_key(autostart)?;
     match unsafe { StartServiceW(svc.0, None) } {
         Err(e) if e.code() == ERROR_SERVICE_ALREADY_RUNNING.to_hresult() => {}

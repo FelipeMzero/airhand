@@ -260,6 +260,22 @@ export interface ExternalPeerManageRequest {
   password?: string | null;
 }
 
+/** Estado dos modificadores no instante de uma tecla capturada pelo gancho nativo do Windows */
+export interface NativeKeyMods {
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  meta: boolean;
+}
+
+/** Evento emitido pelo gancho nativo WH_KEYBOARD_LL (desktop Windows) */
+export type NativeKeyEvent =
+  | { kind: "key"; code: string; down: boolean; mods: NativeKeyMods }
+  | { kind: "sas" }
+  | { kind: "escapeGrab" }
+  | { kind: "toggleGame" }
+  | { kind: "releaseAll" };
+
 /** Resultado do diagnóstico rápido de rede (Relay + LAN + DNS) */
 export interface NetworkDiagnostics {
   server: string;
@@ -826,6 +842,10 @@ export interface Backend {
   externalManagePeer?(request: ExternalPeerManageRequest): Promise<ExternalEngineState>;
   /** Executa diagnóstico de rede (Relay + LAN + DNS) */
   diagnoseNetwork?(): Promise<NetworkDiagnostics>;
+  /** Ativa ou desativa a captura nativa de atalhos de teclado do Windows (WH_KEYBOARD_LL, somente desktop) */
+  setKeyboardGrab?(enabled: boolean): Promise<void>;
+  /** Assina eventos de atalhos do Windows capturados nativamente pelo gancho WH_KEYBOARD_LL (somente desktop) */
+  onNativeKey?(cb: (ev: NativeKeyEvent) => void): () => void;
   /**
    * 剪贴板里的文件（见 files.ts）。这里复制的文件（粘贴到画面上、拖到画面上的）公告给被控端，它粘贴时才来取
    * （由 `files` 读）；桌面版的本机剪贴板由 Rust 端自己同步，只有拖放走这里

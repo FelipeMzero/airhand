@@ -9,14 +9,15 @@ import {
   useSyncExternalStore,
 } from "react";
 import { closeTab, fmtCode, toggleFullscreen } from "../lib/actions";
-import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
-import { getLang, type MsgKey, t, useT } from "../lib/i18n";
+import { api, MOUSE_MODES, type MouseMode } from "../lib/api";
+import { getLang, t, useT } from "../lib/i18n";
 import { LocalFiles } from "../lib/files";
 import { gamepads } from "../lib/gamepad";
 import { errorText, gamepadHint, noticeText, problemText, sessionStateText } from "../lib/messages";
 import { CODEC_LABEL } from "../lib/presets";
 import { SCROLL_STYLES } from "../lib/scroll-style";
 import { SCALE_MODES, ZOOM_LEVELS, type RemoteSession } from "../lib/session";
+import { shortcutGroupsFor } from "../lib/shortcuts";
 import { store, useSession, useSessionTitle, useStore, type Session } from "../lib/store";
 import {
   IconChevron,
@@ -65,50 +66,144 @@ export function CanvasHost({ s, interactive }: { s: RemoteSession; interactive: 
   return <div ref={ref} className={`canvas-host ${native ? "native" : ""} ${native && s.zoom === 1 && scrollStyle !== "bar" ? "auto-scroll" : ""}`} />;
 }
 
-type Combo = { label: MsgKey; keys: string[] };
+/** Menu completo de atalhos de teclado e captura de atalhos do Windows (reutilizado na barra principal e popouts). */
+export function ShortcutsMenu({
+  s,
+  onClose,
+  onToast,
+}: {
+  s: RemoteSession;
+  onClose: () => void;
+  onToast?: (msg: string) => void;
+}) {
+  useT();
+  const captureSystemKeys = useStore((st) => st.captureSystemKeys);
+  const grabPaused = useStore((st) => st.grabPaused);
+  const isMobile = s.hostActions.length > 0;
+  const groups = shortcutGroupsFor(s.hostPlatform, s.hostOs);
 
-const WINDOWS_COMBOS: Combo[] = [
-  { label: "combo.winStart", keys: ["MetaLeft"] },
-  { label: "combo.altTab", keys: ["AltLeft", "Tab"] },
-  { label: "combo.winD", keys: ["MetaLeft", "KeyD"] },
-  { label: "combo.winE", keys: ["MetaLeft", "KeyE"] },
-  { label: "combo.winR", keys: ["MetaLeft", "KeyR"] },
-  { label: "combo.winL", keys: ["MetaLeft", "KeyL"] },
-  { label: "combo.taskManager", keys: ["ControlLeft", "ShiftLeft", "Escape"] },
-  { label: "combo.altF4", keys: ["AltLeft", "F4"] },
-  { label: "combo.printScreen", keys: ["PrintScreen"] },
-];
+  return (
+    <Dropdown onClose={onClose} className="shortcuts-menu">
+      {!isMobile && (
+        <>
+          <label className="dd-item toggle">
+            <span>
+              {t("shortcuts.captureWindows")}
+              <span className="muted small block">
+                {t(api.kind === "desktop" ? "shortcuts.captureHintDesktop" : "shortcuts.captureHintWeb")}
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              className="switch"
+              checked={captureSystemKeys}
+              onChange={(e) => store.setCaptureSystemKeys(e.target.checked)}
+            />
+          </label>
+          {captureSystemKeys && grabPaused && (
+            <button
+              className="dd-item active"
+              onClick={() => {
+                store.setGrabPaused(false);
+                onClose();
+                s.focus();
+              }}
+            >
+              <span>{t("shortcuts.resumeCapture")}</span>
+              <span className="keys">
+                <kbd>Ctrl</kbd>
+                <kbd>Alt</kbd>
+                <kbd>Home</kbd>
+              </span>
+            </button>
+          )}
+          <div className="dd-sep" />
+        </>
+      )}
 
-// Linux 桌面（GNOME / KDE 等）的常用快捷键
-const LINUX_COMBOS: Combo[] = [
-  { label: "combo.super", keys: ["MetaLeft"] },
-  { label: "combo.altTab", keys: ["AltLeft", "Tab"] },
-  { label: "combo.superD", keys: ["MetaLeft", "KeyD"] },
-  { label: "combo.terminal", keys: ["ControlLeft", "AltLeft", "KeyT"] },
-  { label: "combo.altF2", keys: ["AltLeft", "F2"] },
-  { label: "combo.superL", keys: ["MetaLeft", "KeyL"] },
-  { label: "combo.altF4", keys: ["AltLeft", "F4"] },
-  { label: "combo.printScreen", keys: ["PrintScreen"] },
-];
+      {isMobile
+        ? s.hostActions.map((a) => (
+            <button
+              key={a}
+              className="dd-item"
+              onClick={() => {
+                s.sendSystem(a);
+                onClose();
+                s.focus();
+              }}
+            >
+              <span>{t(`action.${a}` as const)}</span>
+            </button>
+          ))
+        : groups.map((g, gi) => (
+            <div key={g.id}>
+              {gi > 0 && <div className="dd-sep" />}
+              <div className="dd-cat">{t(g.title)}</div>
+              {g.items.map((c) => (
+                <button
+                  key={c.id}
+                  className={`dd-item ${c.accent ? "accent" : ""}`}
+                  onClick={() => {
+                    if (c.sas) {
+                      s.sendCtrlAltDel();
+                      onToast?.(t("shortcuts.cadSent"));
+                    } else {
+                      s.sendCombo(c.codes);
+                    }
+                    onClose();
+                    s.focus();
+                  }}
+                >
+                  <span>{t(c.label)}</span>
+                  <span className="keys">
+                    {c.keysDisplay.map((k) => (
+                      <kbd key={k}>{k}</kbd>
+                    ))}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ))}
 
-// macOS 的常用快捷键（Command 键在对方那边就是 MetaLeft）
-const MAC_COMBOS: Combo[] = [
-  { label: "combo.cmdTab", keys: ["MetaLeft", "Tab"] },
-  { label: "combo.spotlight", keys: ["MetaLeft", "Space"] },
-  { label: "combo.missionControl", keys: ["ControlLeft", "ArrowUp"] },
-  { label: "combo.forceQuit", keys: ["MetaLeft", "AltLeft", "Escape"] },
-  { label: "combo.cmdQ", keys: ["MetaLeft", "KeyQ"] },
-  { label: "combo.lockMac", keys: ["ControlLeft", "MetaLeft", "KeyQ"] },
-  { label: "combo.screenshotMac", keys: ["MetaLeft", "ShiftLeft", "Digit5"] },
-];
+      {s.hostPlatform === "mac" && (
+        <>
+          <div className="dd-sep" />
+          <label className="dd-item toggle">
+            <span>{t("session.swapCtrlCommand")}</span>
+            <input
+              type="checkbox"
+              className="switch"
+              checked={s.swapCtrlCommand}
+              onChange={(e) => {
+                s.setSwapCtrlCommand(e.target.checked);
+                onClose();
+                s.focus();
+              }}
+            />
+          </label>
+        </>
+      )}
 
-/** 被控端平台对应的快捷键。hello 之前不知道平台，按系统名称猜（Windows 报告 "Windows 11 ..."，macOS 报告 "macOS 15.3"） */
-const combosFor = (platform: Platform | null, os: string) => {
-  if (platform === "mac") return MAC_COMBOS;
-  if (platform === "linux") return LINUX_COMBOS;
-  if (platform === "windows") return WINDOWS_COMBOS;
-  return os === "" || /windows/i.test(os) ? WINDOWS_COMBOS : /^macos/i.test(os) ? MAC_COMBOS : LINUX_COMBOS;
-};
+      {!isMobile && (
+        <>
+          <div className="dd-sep" />
+          <button
+            className="dd-item"
+            onClick={() => {
+              s.releaseAllKeys();
+              onToast?.(t("shortcuts.releasedAll"));
+              onClose();
+              s.focus();
+            }}
+          >
+            <span>{t("shortcuts.releaseAll")}</span>
+          </button>
+          <div className="dd-foot muted small">{t("shortcuts.footerHint")}</div>
+        </>
+      )}
+    </Dropdown>
+  );
+}
 
 type Menu =
   | null
@@ -188,6 +283,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
   useSession(s);
   const immersive = useStore((st) => st.immersive);
   const multi = useStore((st) => st.sessions.length > 1);
+  const captureSystemKeys = useStore((st) => st.captureSystemKeys);
+  const grabPaused = useStore((st) => st.grabPaused);
   const title = useSessionTitle(s);
   const [menu, setMenu] = useState<Menu>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -242,6 +339,10 @@ export function SessionView({ s }: { s: RemoteSession }) {
     lockHinted.current = true;
     setToast(t("session.mouseLocked"));
   }, [pointerLocked]);
+
+  useEffect(() => {
+    if (grabPaused) setToast(t("shortcuts.grabPausedToast"));
+  }, [grabPaused]);
 
   const fullscreen = async () => {
     setMenu(null);
@@ -436,59 +537,17 @@ export function SessionView({ s }: { s: RemoteSession }) {
           </div>
 
           <div className="menu-anchor">
-            <button className={`tb-btn icon ${menu === "keys" ? "on" : ""}`} title={t("session.shortcuts")} onClick={() => toggleMenu("keys")}>
+            <button
+              className={`tb-btn icon ${menu === "keys" ? "on" : ""}`}
+              title={t("session.shortcuts")}
+              onClick={() => toggleMenu("keys")}
+            >
               <IconKeyboard size={17} />
+              {s.hostActions.length === 0 && captureSystemKeys && (
+                <span className={`tb-dot ${grabPaused ? "warn" : ""}`} />
+              )}
             </button>
-            {menu === "keys" && (
-              <Dropdown onClose={closeMenu}>
-                {s.hostActions.length > 0
-                  ? // 手机：系统操作（返回、主页……），对方列出了哪些就显示哪些
-                    s.hostActions.map((a) => (
-                      <button
-                        key={a}
-                        className="dd-item"
-                        onClick={() => {
-                          s.sendSystem(a);
-                          closeMenu();
-                          s.focus();
-                        }}
-                      >
-                        {t(`action.${a}` as const)}
-                      </button>
-                    ))
-                  : combosFor(s.hostPlatform, s.hostOs).map((c) => (
-                      <button
-                        key={c.label}
-                        className="dd-item"
-                        onClick={() => {
-                          s.sendCombo(c.keys);
-                          closeMenu();
-                          s.focus();
-                        }}
-                      >
-                        {t(c.label)}
-                      </button>
-                    ))}
-                {s.hostPlatform === "mac" && (
-                  <>
-                    <div className="dd-sep" />
-                    <label className="dd-item toggle">
-                      <span>{t("session.swapCtrlCommand")}</span>
-                      <input
-                        type="checkbox"
-                        className="switch"
-                        checked={s.swapCtrlCommand}
-                        onChange={(e) => {
-                          s.setSwapCtrlCommand(e.target.checked);
-                          closeMenu();
-                          s.focus();
-                        }}
-                      />
-                    </label>
-                  </>
-                )}
-              </Dropdown>
-            )}
+            {menu === "keys" && <ShortcutsMenu s={s} onClose={closeMenu} onToast={setToast} />}
           </div>
 
           <div className="menu-anchor">

@@ -45,6 +45,15 @@ function activeProjectionSession() {
   return active;
 }
 
+/** Sessão alvo para eventos do gancho nativo WH_KEYBOARD_LL (janela principal ou monitor popout aberto). */
+function nativeHookTargetSession() {
+  const direct = activeProjectionSession();
+  if (direct) return direct;
+  const st = store.get();
+  if (st.confirm) return null;
+  return st.sessions.filter(isDesktop).find((s) => s.state === "live" && s.hasOpenPopouts) ?? null;
+}
+
 /**
  * 标签页的快捷键（桌面版；网页版里浏览器自己要用这些键）。
  * 正在看一台连着的电脑时一律不处理：所有快捷键（Ctrl+C/V/X/A/Z/F/R/W/T/P、F5、Alt+Tab 等）直接归远端（类似 AnyDesk）。
@@ -145,10 +154,86 @@ function Main() {
       if (proj && !isEditableTarget(document.activeElement)) {
         proj.focus();
       }
+      syncGrab();
     };
+    const onWindowBlur = () => {
+      syncGrab();
+    };
+    // Sincroniza o gancho nativo de atalhos do Windows (WH_KEYBOARD_LL) com o estado real da projeção
+    let lastGrab = false;
+    const syncGrab = () => {
+      if (!api.setKeyboardGrab) return;
+      const st = store.get();
+      const target = nativeHookTargetSession();
+      const editable = isEditableTarget(document.activeElement);
+      const want = Boolean(
+        st.captureSystemKeys &&
+          !st.grabPaused &&
+          target &&
+          !editable &&
+          (document.hasFocus() || target.hasOpenPopouts),
+      );
+      if (want === lastGrab) return;
+      lastGrab = want;
+      void api.setKeyboardGrab(want).catch(() => {});
+    };
+    const sessionUnsubs = new Map<string, () => void>();
+    const trackSessions = () => {
+      const activeIds = new Set<string>();
+      for (const s of store.get().sessions) {
+        if (!isDesktop(s)) continue;
+        activeIds.add(s.id);
+        if (!sessionUnsubs.has(s.id)) {
+          sessionUnsubs.set(s.id, s.subscribe(syncGrab));
+        }
+      }
+      for (const [id, unsub] of sessionUnsubs) {
+        if (!activeIds.has(id)) {
+          unsub();
+          sessionUnsubs.delete(id);
+        }
+      }
+    };
+    const unStoreGrab = store.subscribe(() => {
+      trackSessions();
+      syncGrab();
+    });
+    trackSessions();
+    const mutObs = new MutationObserver(syncGrab);
+    mutObs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "class"] });
+    const unNativeKey = api.onNativeKey?.((ev) => {
+      const target = nativeHookTargetSession();
+      switch (ev.kind) {
+        case "key":
+          target?.handleNativeKey(ev.code, ev.down, ev.mods);
+          break;
+        case "sas":
+          target?.sendCtrlAltDel();
+          break;
+        case "escapeGrab":
+          store.setGrabPaused(true);
+          for (const s of store.get().sessions) {
+            if (isDesktop(s) && s.state === "live") s.releaseAllKeys();
+          }
+          syncGrab();
+          break;
+        case "toggleGame":
+          target?.toggleGameMode();
+          break;
+        case "releaseAll":
+          for (const s of store.get().sessions) {
+            if (isDesktop(s) && s.state === "live") s.releaseAllKeys();
+          }
+          break;
+      }
+    });
+    syncGrab();
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp, true);
     window.addEventListener("focus", onWindowFocus);
+    window.addEventListener("blur", onWindowBlur);
+    document.addEventListener("focusin", syncGrab);
+    document.addEventListener("focusout", syncGrab);
     const noMenu = (e: MouseEvent) => {
       if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) e.preventDefault();
     };
@@ -175,9 +260,18 @@ function Main() {
       unUpdate?.();
       unClose?.();
       unWinFs();
+      unStoreGrab();
+      for (const unsub of sessionUnsubs.values()) unsub();
+      sessionUnsubs.clear();
+      unNativeKey?.();
+      mutObs.disconnect();
+      if (lastGrab) void api.setKeyboardGrab?.(false).catch(() => {});
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("focus", onWindowFocus);
+      window.removeEventListener("blur", onWindowBlur);
+      document.removeEventListener("focusin", syncGrab);
+      document.removeEventListener("focusout", syncGrab);
       window.removeEventListener("contextmenu", noMenu);
       window.removeEventListener("beforeunload", confirmLeave);
       document.removeEventListener("fullscreenchange", onFullscreenChange);
