@@ -42,6 +42,8 @@ import { Logo } from "./Logo";
 
 export function TitleBar() {
   const t = useT();
+  const app = useStore((s) => s.app);
+  const isExternal = app?.edition === "external";
   const [extOpen, setExtOpen] = useState(false);
   return (
     <>
@@ -49,7 +51,7 @@ export function TitleBar() {
         <BrandLogos compact />
         <TabStrip />
         <div className="title-actions">
-          {api.externalAppStatus && (
+          {!isExternal && api.externalAppStatus && (
             <button
               type="button"
               className="title-ext-btn"
@@ -60,13 +62,13 @@ export function TitleBar() {
               <span>{t("external.button")}</span>
             </button>
           )}
-          <ControlledIndicator />
-          <ServerIndicator />
+          {!isExternal && <ControlledIndicator />}
+          {isExternal ? <ExternalEngineIndicator /> : <ServerIndicator />}
           <SettingsButton />
         </div>
         {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons />}
       </header>
-      {api.externalAppStatus && <ExternalModal open={extOpen} onClose={() => setExtOpen(false)} />}
+      {!isExternal && api.externalAppStatus && <ExternalModal open={extOpen} onClose={() => setExtOpen(false)} />}
     </>
   );
 }
@@ -78,6 +80,8 @@ const DRAG_THRESHOLD = 4;
 
 function TabStrip() {
   const t = useT();
+  const app = useStore((s) => s.app);
+  const isExternal = app?.edition === "external";
   const sessions = useStore((s) => s.sessions);
   const view = useStore((s) => s.view);
   const busy = useStore((s) => s.draft.busy);
@@ -165,7 +169,9 @@ function TabStrip() {
         onMouseDown={keepFocus}
       >
         <span className="tab-icon">{busy ? <span className="spinner tiny" /> : <Logo size={17} />}</span>
-        <span className="tab-title">{sessions.length > 0 ? t("tabs.home") : t("app.title")}</span>
+        <span className="tab-title">
+          {sessions.length > 0 ? t("tabs.home") : isExternal ? t("external.title") : t("app.title")}
+        </span>
       </div>
       {grid && (
         <div
@@ -275,6 +281,31 @@ function ControlledIndicator() {
       <span className="dot live-ring" />
       <span className="pill-text">{t("tabs.controlled")}</span>
       {n > 1 && <span className="pill-count">{n}</span>}
+    </button>
+  );
+}
+
+/** Indicador de rede P2P externa no iRemote Externo (sem servidor próprio por padrão) */
+function ExternalEngineIndicator() {
+  const t = useT();
+  const engine = useStore((s) => s.externalEngine);
+  const tone = !engine ? "connecting" : engine.available && engine.deviceId ? "connected" : "disconnected";
+  const label = !engine
+    ? t("host.status.starting")
+    : engine.available && engine.deviceId
+      ? engine.relayServer
+        ? t("extEngine.statusCustomServer")
+        : t("extEngine.statusP2P")
+      : t("extEngine.statusMissing");
+  return (
+    <button
+      className={`pill-btn server ${tone}`}
+      title={label}
+      onMouseDown={keepFocus}
+      onClick={() => store.openSettings("server")}
+    >
+      <span className="dot" />
+      <span className="pill-text">{label}</span>
     </button>
   );
 }

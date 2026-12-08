@@ -20,7 +20,7 @@ services:
       # Preserva certificado HTTPS, server-trust.txt e controller-key.txt (identidade E2E)
       - ./data:/data
     environment:
-      AIRHAND_SERVER: ${AIRHAND_SERVER:?defina AIRHAND_SERVER no .env, ex.: 10.172.2.181:4433}
+      AIRHAND_SERVER: "${AIRHAND_SERVER:?defina AIRHAND_SERVER no .env, ex.: 10.172.2.181:4433}"
       AIRHAND_SERVER_FP: ${AIRHAND_SERVER_FP:-}
       AIRHAND_NAME: ${AIRHAND_NAME:-iRemote Web}
       # Senha local de contingência (exigida junto ou como alternativa ao LDAP)

@@ -296,13 +296,17 @@ pub fn pick(
             if (channel == Channel::Stable && pre) || v <= *current {
                 return None;
             }
+            let external_nsis = format!("iRemote-Externo_{v}_x64-setup.exe");
             let iremote_nsis = format!("iRemote_{v}_x64-setup.exe");
             let iremote_name = format!("iRemote_{v}_{suffix}");
             let legacy_name = format!("Airhand_{v}_{suffix}");
-            let a = r
-                .assets
-                .iter()
-                .find(|a| a.name == iremote_nsis || a.name == iremote_name || a.name == legacy_name)?;
+            let a = if crate::config::is_external_edition() {
+                r.assets.iter().find(|a| a.name == external_nsis)?
+            } else {
+                r.assets
+                    .iter()
+                    .find(|a| a.name == iremote_nsis || a.name == iremote_name || a.name == legacy_name)?
+            };
             let name = a.name.clone();
             if !a.browser_download_url.starts_with(&download) {
                 return None;

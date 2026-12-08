@@ -5,6 +5,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import type {
   AppInfo,
   Codec,
+  ExternalEngineState,
   HostDirectoryEntry,
   HostState,
   Problem,
@@ -96,6 +97,8 @@ interface State {
   host: HostState | null;
   /** 自动更新（桌面版）；网页版、还没读到时为 null */
   update: UpdateStatus | null;
+  /** Estado do motor externo RustDesk embarcado (usado no iRemote Externo) */
+  externalEngine: ExternalEngineState | null;
   decoders: Codec[];
   immersive: boolean;
   /** 画面增强（所有会话通用，见 enhance.ts） */
@@ -293,6 +296,7 @@ let state: State = {
   app: null,
   host: null,
   update: null,
+  externalEngine: null,
   decoders: ["h264"],
   immersive: false,
   enhance: loadEnhance(),
@@ -430,6 +434,7 @@ export const store = {
   },
   setHost: (host: HostState) => set({ host }),
   setUpdate: (update: UpdateStatus) => set({ update }),
+  setExternalEngine: (externalEngine: ExternalEngineState | null) => set({ externalEngine }),
   setDecoders: (decoders: Codec[]) => set({ decoders }),
   setView: (view: View) => {
     if (view === "settings") return store.openSettings();

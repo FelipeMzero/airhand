@@ -1,14 +1,18 @@
-; Instalador NSIS (PT-BR) do iRemote Externo (baseado no RustDesk — sem servidor próprio)
-; Empacota o cliente Windows x64 do RustDesk com identidade institucional HRMJ / ISMS,
-; atalhos na Área de Trabalho e Menu Iniciar e configuração padrão PT-BR (rede pública P2P).
+; Instalador NSIS (PT-BR) do iRemote Externo (HRMJ / ISMS)
+; Empacota o aplicativo iRemote (edição external — interface iRemote + logos HRMJ/ISMS +
+; conexão em 3 modos + cadastro pós-instalação de senhas de acesso remoto em Configurações + OTA)
+; junto com o motor embarcado do RustDesk (Rust/librustdesk.dll) em $INSTDIR\engine\.
 
 !include "MUI2.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.4.3"
+  !define APP_VERSION "0.4.4"
 !endif
-!ifndef SOURCE_EXE
-  !define SOURCE_EXE "rustdesk-portable.exe"
+!ifndef APP_EXE
+  !define APP_EXE "iRemoteExterno.exe"
+!endif
+!ifndef ENGINE_DIR
+  !define ENGINE_DIR "engine"
 !endif
 !ifndef OUT_FILE
   !define OUT_FILE "iRemote-Externo_${APP_VERSION}_x64-setup.exe"
@@ -24,7 +28,7 @@ SetCompressor /SOLID lzma
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Instalador do iRemote Externo (HRMJ / ISMS)"
-!define MUI_WELCOMEPAGE_TEXT "Este assistente instalará o iRemote Externo (baseado no RustDesk) para suporte remoto externo sem necessidade de servidor próprio.$\r$\n$\r$\n• Funciona via internet / P2P (rede pública RustDesk)$\r$\n• Integrado ao botão 'Acesso Externo' do iRemote Local$\r$\n• Idioma padrão: Português (Brasil)$\r$\n$\r$\nClique em Próximo para continuar."
+!define MUI_WELCOMEPAGE_TEXT "Este assistente instalará o iRemote Externo com o mesmo método de conexão do iRemote Local e motor P2P RustDesk embarcado (sem necessidade de servidor próprio).$\r$\n$\r$\n• Funciona via internet (rede pública P2P — zero servidor)$\r$\n• Cadastre a senha de acesso remoto após a instalação em Configurações → Este dispositivo$\r$\n• Atualização automática OTA via GitHub Releases$\r$\n$\r$\nClique em Próximo para continuar."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\iRemoteExterno.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir iRemote Externo agora"
 
@@ -41,11 +45,24 @@ SetCompressor /SOLID lzma
 Section "iRemote Externo" SecMain
   SetOutPath "$INSTDIR"
 
-  ; Encerra instância anterior caso esteja rodando (atualização OTA / reinstalação)
+  ; Encerra instâncias anteriores caso esteja atualizando (OTA ou reinstalação)
   nsExec::ExecToLog 'taskkill /F /IM iRemoteExterno.exe'
-  Sleep 400
+  nsExec::ExecToLog 'sc stop RustDesk'
+  nsExec::ExecToLog 'taskkill /F /IM RustDesk.exe'
+  Sleep 500
 
-  File "/oname=iRemoteExterno.exe" "${SOURCE_EXE}"
+  ; Binário principal do iRemote Externo (Tauri + React + Rust, IREMOTE_EDITION=external)
+  File "/oname=iRemoteExterno.exe" "${APP_EXE}"
+
+  ; Motor RustDesk embarcado (RustDesk.exe + librustdesk.dll + runtime mínimo) em $INSTDIR\engine
+  SetOutPath "$INSTDIR\engine"
+  File /r "${ENGINE_DIR}\*.*"
+
+  SetOutPath "$INSTDIR"
+
+  ; Instala e inicia o serviço Windows do motor externo em segundo plano (acesso não supervisionado / UAC)
+  nsExec::ExecToLog '"$INSTDIR\engine\RustDesk.exe" --install-service'
+  nsExec::ExecToLog 'sc start RustDesk'
 
   ; Registra instalação no Windows e em Programas e Recursos
   WriteRegStr HKLM "Software\iRemoteExterno" "InstallDir" "$INSTDIR"
@@ -61,22 +78,33 @@ Section "iRemote Externo" SecMain
   ; Regras no Firewall do Windows
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="iRemote Externo"'
   nsExec::ExecToLog 'netsh advfirewall firewall add rule name="iRemote Externo" dir=in action=allow program="$INSTDIR\iRemoteExterno.exe" enable=yes'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="iRemote Externo Engine"'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="iRemote Externo Engine" dir=in action=allow program="$INSTDIR\engine\RustDesk.exe" enable=yes'
 
-  ; Atalhos
+  ; Atalhos apenas para o iRemote Externo (sem poluir com atalhos separados do RustDesk)
   CreateDirectory "$SMPROGRAMS\iRemote Externo"
   CreateShortcut "$SMPROGRAMS\iRemote Externo\iRemote Externo.lnk" "$INSTDIR\iRemoteExterno.exe"
   CreateShortcut "$SMPROGRAMS\iRemote Externo\Desinstalar iRemote Externo.lnk" "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\iRemote Externo.lnk" "$INSTDIR\iRemoteExterno.exe"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+
+  ; Se foi executado em modo silencioso/OTA (/S), reabre automaticamente o iRemote Externo atualizado
+  IfSilent 0 +2
+    Exec '"$INSTDIR\iRemoteExterno.exe"'
 SectionEnd
 
 Section "Uninstall"
   nsExec::ExecToLog 'taskkill /F /IM iRemoteExterno.exe'
-  Sleep 400
+  nsExec::ExecToLog '"$INSTDIR\engine\RustDesk.exe" --uninstall-service'
+  nsExec::ExecToLog 'sc stop RustDesk'
+  nsExec::ExecToLog 'taskkill /F /IM RustDesk.exe'
+  Sleep 500
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="iRemote Externo"'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="iRemote Externo Engine"'
   Delete "$DESKTOP\iRemote Externo.lnk"
   RMDir /r "$SMPROGRAMS\iRemote Externo"
+  RMDir /r "$INSTDIR\engine"
   Delete "$INSTDIR\iRemoteExterno.exe"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

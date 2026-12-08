@@ -1,9 +1,9 @@
 [package]
 name = "airhand-ldap"
 description = "Pure-Rust LDAPv3 / Active Directory client (Bind auth, group authorization, computer & user directory sync)"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.4.2"
+edition = "2024"
+license = "MIT"
 
 [dependencies]
 anyhow = "1"

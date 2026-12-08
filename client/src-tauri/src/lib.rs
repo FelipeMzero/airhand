@@ -366,7 +366,11 @@ fn show_console_window(app: &AppHandle) {
 }
 
 fn console_title() -> String {
-    "iRemote".into()
+    if config::is_external_edition() {
+        "iRemote Externo".into()
+    } else {
+        "iRemote".into()
+    }
 }
 
 /// 主窗口里换了外观：窗口本身跟着换（macOS 的标题栏、窗口的底色），记进 config.toml
@@ -725,6 +729,7 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
 #[serde(rename_all = "camelCase")]
 struct AppInfo {
     version: &'static str,
+    edition: &'static str,
     server: String,
     pinned: bool,
     hostname: String,
@@ -736,6 +741,7 @@ struct AppInfo {
 fn app_info() -> AppInfo {
     AppInfo {
         version: config::VERSION,
+        edition: config::EDITION,
         server: config::link().server.clone(),
         pinned: config::pinned(),
         hostname: sysinfo::host_identity().0,
@@ -1058,6 +1064,67 @@ async fn diagnose_network(
     Ok(external::diagnose(lan_port).await)
 }
 
+/// Estado do motor externo (RustDesk embarcado: ID, serviço Windows, senha pós-instalação e peers salvos).
+#[tauri::command]
+async fn external_engine_status() -> Result<external::ExternalEngineState, String> {
+    tokio::task::spawn_blocking(external::engine_status)
+        .await
+        .map_err(|e| format!("Falha ao consultar motor externo: {e}"))
+}
+
+/// Cadastra, altera ou remove a senha de acesso remoto pós-instalação no motor externo.
+#[tauri::command]
+async fn external_set_remote_password(
+    password: Option<String>,
+    verification_method: String,
+    approve_mode: String,
+) -> Result<external::ExternalEngineState, String> {
+    tokio::task::spawn_blocking(move || {
+        external::set_remote_password(password, verification_method, approve_mode)
+    })
+    .await
+    .map_err(|e| format!("Falha interna ao salvar senha remota: {e}"))?
+}
+
+/// Instala, inicia ou para o serviço Windows do motor externo (RustDesk).
+#[tauri::command]
+async fn external_control_service(action: String) -> Result<external::ExternalEngineState, String> {
+    tokio::task::spawn_blocking(move || external::control_service(&action))
+        .await
+        .map_err(|e| format!("Falha interna ao controlar serviço externo: {e}"))?
+}
+
+/// Inicia conexão externa usando o mesmo método de conexão do iRemote (ID/IP + 3 modos de autenticação + DPAPI).
+#[tauri::command]
+async fn external_connect_peer(
+    request: external::ExternalConnectRequest,
+) -> Result<external::ExternalEngineState, String> {
+    tokio::task::spawn_blocking(move || external::connect_peer(request))
+        .await
+        .map_err(|e| format!("Falha interna ao conectar externamente: {e}"))?
+}
+
+/// Configura servidor externo opcional (vazio = rede pública P2P sem servidor próprio).
+#[tauri::command]
+async fn external_set_relay_server(
+    rendezvous_server: String,
+    key: String,
+) -> Result<external::ExternalEngineState, String> {
+    tokio::task::spawn_blocking(move || external::set_relay_server(rendezvous_server, key))
+        .await
+        .map_err(|e| format!("Falha interna ao configurar servidor externo: {e}"))?
+}
+
+/// Gerencia dispositivos externos salvos (renomear, senha DPAPI, remover, limpar histórico).
+#[tauri::command]
+async fn external_manage_peer(
+    request: external::ExternalPeerManageRequest,
+) -> Result<external::ExternalEngineState, String> {
+    tokio::task::spawn_blocking(move || external::manage_peer(request))
+        .await
+        .map_err(|e| format!("Falha interna ao gerenciar dispositivo externo: {e}"))?
+}
+
 // ───────────────────────────── 入口 ─────────────────────────────
 
 pub fn run() {
@@ -1075,14 +1142,15 @@ pub fn run() {
         std::process::exit(code);
     }
     init_logging();
+    let external_edition = config::is_external_edition();
     // Windows：为所有用户安装的 Airhand 由系统服务运行被控端；仅为当前用户安装的（没有系统服务）和调试构建直接运行时
     // 一样，被控端在本进程里运行。发布版没有安装时不能运行，提示运行安装程序
     #[cfg(windows)]
-    let service_mode = winsvc::installed_here();
+    let service_mode = !external_edition && winsvc::installed_here();
     #[cfg(windows)]
-    let user_install = !service_mode && winsvc::user::installed_here();
+    let user_install = !external_edition && !service_mode && winsvc::user::installed_here();
     #[cfg(all(windows, not(debug_assertions)))]
-    if !service_mode && !user_install {
+    if !external_edition && !service_mode && !user_install {
         winsvc::show_not_installed();
         return;
     }
@@ -1199,6 +1267,12 @@ pub fn run() {
             launch_external_app,
             install_external_app,
             diagnose_network,
+            external_engine_status,
+            external_set_remote_password,
+            external_control_service,
+            external_connect_peer,
+            external_set_relay_server,
+            external_manage_peer,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1221,8 +1295,10 @@ pub fn run() {
             // 两个被控端一起登记会在服务器上互相顶替
             let dev_controller =
                 cfg!(debug_assertions) && std::env::var_os("AIRHAND_DEV_CONTROLLER").is_some();
-            // 被控端一直运行，打开控制台也不停
-            let hosting = if service_mode {
+            // 被控端一直运行，打开控制台也不停 (na edição externa o host é o motor RustDesk P2P)
+            let hosting = if external_edition {
+                None
+            } else if service_mode {
                 Some(start_service_link(&handle, &hub))
             } else if dev_controller {
                 None

@@ -213,15 +213,59 @@ jobs:
           if-no-files-found: error
 
   build-iremote-external:
-    name: Build Windows x64 — iRemote Externo (RustDesk sem servidor)
+    name: Build Windows x64 — iRemote Externo (UI iRemote + Motor RustDesk P2P)
     needs: prepare-release
     if: needs.prepare-release.outputs.build_external == 'true'
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      IREMOTE_EDITION: external
+      AIRHAND_SERVER: ${{ inputs.server || '10.172.2.181:4433' }}
+      AIRHAND_SERVER_FP: ${{ inputs.fingerprint || '98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2' }}
+      AIRHAND_UPDATE_REPO: ${{ github.repository }}
+      CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v4
 
-      - name: Fetch latest official RustDesk Windows x64 executable (https://github.com/rustdesk/rustdesk)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: external-edition
+          workspaces: |
+            .
+            client/src-tauri
+
+      - name: Apply new patch version (${{ needs.prepare-release.outputs.version }})
+        shell: bash
+        run: node .github/scripts/set-version.mjs "${{ needs.prepare-release.outputs.version }}"
+
+      - name: Install NASM (optional)
+        shell: bash
+        run: |
+          if choco install nasm -y --no-progress; then
+            echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          else
+            echo "::warning::NASM unavailable, continuing without x86 asm"
+          fi
+
+      - name: Install frontend dependencies
+        working-directory: client
+        shell: bash
+        run: npm ci --no-audit --no-fund
+
+      - name: Build iRemote Externo Tauri binary (IREMOTE_EDITION=external + OTA)
+        working-directory: client
+        shell: bash
+        run: npx tauri build --no-bundle
+
+      - name: Fetch and extract official RustDesk Windows x64 engine (https://github.com/rustdesk/rustdesk)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -233,22 +277,29 @@ jobs:
           } else {
             $rel = gh api "repos/rustdesk/rustdesk/releases/tags/$($env:RD_TAG)" | ConvertFrom-Json
           }
-          Write-Host "Using RustDesk release: $($rel.tag_name)"
-          $asset = $rel.assets | Where-Object {
-            $_.name -match 'x86_64\.exe$' -and $_.name -notmatch 'sciter'
-          } | Select-Object -First 1
-          if (-not $asset) {
-            $asset = $rel.assets | Where-Object { $_.name -match 'x86_64\.exe$' } | Select-Object -First 1
+          Write-Host "Using RustDesk engine release: $($rel.tag_name)"
+          $msiAsset = $rel.assets | Where-Object { $_.name -match 'x86_64\.msi$' } | Select-Object -First 1
+          if (-not $msiAsset) {
+            throw "No Windows x86_64 .msi found in rustdesk/rustdesk $($rel.tag_name)"
           }
-          if (-not $asset) {
-            throw "No Windows x86_64 .exe found in rustdesk/rustdesk $($rel.tag_name)"
-          }
-          Write-Host "Downloading $($asset.name)..."
-          New-Item -ItemType Directory -Force -Path external-work | Out-Null
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "external-work\rustdesk-portable.exe"
-          Get-Item "external-work\rustdesk-portable.exe"
+          New-Item -ItemType Directory -Force -Path external-work\msi_extract | Out-Null
+          $msiPath = (Resolve-Path "external-work").Path + "\rustdesk.msi"
+          $extDir = (Resolve-Path "external-work\msi_extract").Path
+          Write-Host "Downloading $($msiAsset.name)..."
+          Invoke-WebRequest -Uri $msiAsset.browser_download_url -OutFile $msiPath
+          $p = Start-Process msiexec.exe -ArgumentList "/a `"$msiPath`" /qn TARGETDIR=`"$extDir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec admin extract failed with exit code $($p.ExitCode)" }
+          $rdExe = Get-ChildItem -Path $extDir -Recurse -Filter "RustDesk.exe" | Select-Object -First 1
+          if (-not $rdExe) { throw "RustDesk.exe not found inside extracted MSI" }
+          $engineSrc = $rdExe.Directory.FullName
+          $engineDst = (Resolve-Path "external-work").Path + "\engine"
+          Copy-Item -Path $engineSrc -Destination $engineDst -Recurse -Force
+          # Remove drivers opcionais pesados se não necessários para manter o instalador enxuto
+          if (Test-Path "$engineDst\drivers") { Remove-Item -Recurse -Force "$engineDst\drivers" }
+          Write-Host "Extracted RustDesk engine files from $engineSrc:"
+          Get-ChildItem -Path $engineDst | Select-Object Name, Length | Format-Table -AutoSize
 
-      - name: Build iRemote Externo NSIS installer (PT-BR / HRMJ / ISMS / Sem Servidor)
+      - name: Build iRemote Externo NSIS installer (PT-BR / HRMJ / ISMS / Sem Servidor + Senha pós-instalação)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -259,9 +310,10 @@ jobs:
             choco install nsis -y --no-progress
             $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           }
-          $srcExe = (Resolve-Path "external-work\rustdesk-portable.exe").Path
+          $appExe = (Resolve-Path "client\src-tauri\target\release\airhand.exe").Path
+          $engineDir = (Resolve-Path "external-work\engine").Path
           $outExe = Join-Path (Resolve-Path "dist-external").Path "iRemote-Externo_${ver}_x64-setup.exe"
-          & $makensis "/DAPP_VERSION=$ver" "/DSOURCE_EXE=$srcExe" "/DOUT_FILE=$outExe" "external\rustdesk-branding\iremote-externo.nsi"
+          & $makensis "/DAPP_VERSION=$ver" "/DAPP_EXE=$appExe" "/DENGINE_DIR=$engineDir" "/DOUT_FILE=$outExe" "external\rustdesk-branding\iremote-externo.nsi"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist-external
 

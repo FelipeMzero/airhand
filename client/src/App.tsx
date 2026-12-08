@@ -70,6 +70,9 @@ function Main() {
     void api.appInfo().then((info) => {
       store.setApp(info);
       setLang(info.lang);
+      if (info.edition === "external" && api.externalEngineStatus) {
+        void api.externalEngineStatus().then(store.setExternalEngine).catch(() => {});
+      }
     });
     void api.serverStatus().then(store.setServer);
     // 本机的被控端（桌面版）：主页上的控制码、谁在控制本机，设置里本机的选项

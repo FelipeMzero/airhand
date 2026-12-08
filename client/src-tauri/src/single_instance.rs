@@ -23,7 +23,22 @@ pub struct Guard {
 }
 
 #[cfg(windows)]
-const ACTIVATE_EVENT: windows::core::PCWSTR = windows::core::w!("Local\\Airhand.Activate");
+fn single_instance_mutex() -> windows::core::PCWSTR {
+    if crate::config::is_external_edition() {
+        windows::core::w!("Local\\iRemoteExterno.SingleInstance")
+    } else {
+        windows::core::w!("Local\\Airhand.SingleInstance")
+    }
+}
+
+#[cfg(windows)]
+fn activate_event_name() -> windows::core::PCWSTR {
+    if crate::config::is_external_edition() {
+        windows::core::w!("Local\\iRemoteExterno.Activate")
+    } else {
+        windows::core::w!("Local\\Airhand.Activate")
+    }
+}
 
 /// 占用单实例。已经有一个在运行时返回 `None`；`activate` 时还请它打开主窗口（用户又打开了一次 Airhand；
 /// 登录时自动启动的不请）
@@ -31,10 +46,9 @@ const ACTIVATE_EVENT: windows::core::PCWSTR = windows::core::w!("Local\\Airhand.
 pub fn acquire(activate: bool) -> Option<Guard> {
     use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::{CreateEventW, CreateMutexW};
-    use windows::core::w;
 
     unsafe {
-        let handle = CreateMutexW(None, true, w!("Local\\Airhand.SingleInstance")).ok()?;
+        let handle = CreateMutexW(None, true, single_instance_mutex()).ok()?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(handle);
             if activate {
@@ -42,7 +56,7 @@ pub fn acquire(activate: bool) -> Option<Guard> {
             }
             return None;
         }
-        let event = CreateEventW(None, false, false, ACTIVATE_EVENT).ok();
+        let event = CreateEventW(None, false, false, activate_event_name()).ok();
         Some(Guard {
             handle: handle.0 as usize,
             activate: event.map(|e| e.0 as usize),
@@ -59,7 +73,7 @@ fn activate_running() {
 
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
-        if let Ok(event) = OpenEventW(EVENT_MODIFY_STATE, false, ACTIVATE_EVENT) {
+        if let Ok(event) = OpenEventW(EVENT_MODIFY_STATE, false, activate_event_name()) {
             let _ = SetEvent(event);
             let _ = CloseHandle(event);
         }

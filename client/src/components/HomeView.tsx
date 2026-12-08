@@ -27,6 +27,7 @@ import { problemText, sessionStateText } from "../lib/messages";
 import { CODEC_LABEL, PRESETS, matchPreset, presetDesc, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { isDesktop, store, useSession, useStore, type Draft } from "../lib/store";
+import { ExternalHomeView } from "./ExternalHomeView";
 import {
   IconCheck,
   IconClose,
@@ -54,7 +55,11 @@ const PAIRING_PROBLEMS = new Set([
 ]);
 
 export function HomeView() {
+  const app = useStore((s) => s.app);
   const host = useStore((s) => s.host);
+  if (app?.edition === "external") {
+    return <ExternalHomeView />;
+  }
   // 桌面版：本机的卡片（读到状态之前先占着位置，页面不会跳一下）。调试构建只当控制端时没有
   const showHost = !!api.host && (host === null || host.available);
   return (
