@@ -23,15 +23,6 @@ function base({ size = 18, ...rest }: P, children: React.ReactNode) {
 }
 
 export const IconPlus = (p: P) => base(p, <path d="M12 5v14M5 12h14" />);
-/** Acesso externo / globo */
-export const IconExternal = (p: P) =>
-  base(
-    p,
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" />
-    </>,
-  );
 /** 终端（远程终端：不传画面，只开命令行） */
 export const IconTerminal = (p: P) =>
   base(

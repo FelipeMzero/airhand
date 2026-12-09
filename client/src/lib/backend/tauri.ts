@@ -8,10 +8,6 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   Backend,
-  ExternalAppStatus,
-  ExternalConnectRequest,
-  ExternalEngineState,
-  ExternalPeerManageRequest,
   HostState,
   LocalHost,
   NativeKeyEvent,
@@ -128,50 +124,6 @@ class DesktopConsole extends ConsoleLink implements Backend {
 
   setLocalUnattendedPassword(password: string | null) {
     return invoke<void>("set_local_unattended_password", { password });
-  }
-
-  externalAppStatus() {
-    return invoke<ExternalAppStatus>("external_app_status");
-  }
-
-  launchExternalApp(peerId?: string | null) {
-    return invoke<void>("launch_external_app", { peerId: peerId ?? null });
-  }
-
-  installExternalApp() {
-    return invoke<string>("install_external_app");
-  }
-
-  externalEngineStatus() {
-    return invoke<ExternalEngineState>("external_engine_status");
-  }
-
-  externalSetRemotePassword(password: string | null, verificationMethod: string, approveMode: string) {
-    return invoke<ExternalEngineState>("external_set_remote_password", {
-      password,
-      verificationMethod,
-      approveMode,
-    });
-  }
-
-  externalControlService(action: "install" | "start" | "stop") {
-    return invoke<ExternalEngineState>("external_control_service", { action });
-  }
-
-  externalConnectPeer(request: ExternalConnectRequest) {
-    return invoke<ExternalEngineState>("external_connect_peer", { request });
-  }
-
-  externalSetRelayServer(rendezvousServer: string, key: string) {
-    return invoke<ExternalEngineState>("external_set_relay_server", { rendezvousServer, key });
-  }
-
-  externalManagePeer(request: ExternalPeerManageRequest) {
-    return invoke<ExternalEngineState>("external_manage_peer", { request });
-  }
-
-  externalRegenerateId() {
-    return invoke<ExternalEngineState>("external_regenerate_id");
   }
 
   diagnoseNetwork() {

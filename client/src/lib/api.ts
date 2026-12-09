@@ -143,8 +143,6 @@ export type RemoteNotice =
 
 export interface AppInfo {
   version: string;
-  /** Edição compilada: `"local"` (corporativo/AD/LAN) ou `"external"` (iRemote Externo / RustDesk P2P sem servidor) */
-  edition?: "local" | "external";
   /** 中转服务器地址 */
   server: string;
   pinned: boolean;
@@ -206,60 +204,6 @@ export interface PendingConsent {
   safety: string;
   terminal: boolean;
   timeoutSecs: number;
-}
-
-/** Status do aplicativo iRemote Externo (RustDesk) instalado neste Windows */
-export interface ExternalAppStatus {
-  installed: boolean;
-  path: string | null;
-  variant: "iremote-externo" | "rustdesk" | null;
-  releaseUrl: string;
-}
-
-/** Dispositivo externo salvo no iRemote Externo (sem nunca expor a senha em claro) */
-export interface ExternalPeerView {
-  id: string;
-  alias: string | null;
-  lastUsed: number;
-  hasSavedPassword: boolean;
-}
-
-/** Estado completo do motor externo RustDesk embarcado (analisado via REA) */
-export interface ExternalEngineState {
-  available: boolean;
-  enginePath: string | null;
-  deviceId: string | null;
-  serviceInstalled: boolean;
-  serviceRunning: boolean;
-  hasPermanentPassword: boolean;
-  verificationMethod: "use-both-passwords" | "use-permanent-password" | "use-temporary-password" | string;
-  approveMode: "both" | "password" | "click" | string;
-  relayServer: string;
-  relayKey: string;
-  savedPeers: ExternalPeerView[];
-  /** Último erro ao obter/gerar o ID de 9 dígitos (quando houver) */
-  lastError?: string | null;
-}
-
-export interface ExternalConnectRequest {
-  peerId: string;
-  authMode: "password" | "consent" | "temporary";
-  password?: string | null;
-  /** `"desktop"` | `"file-transfer"` */
-  mode: "desktop" | "file-transfer";
-  /** Preset de qualidade do iRemote (`saver` | `balanced` | `smooth` | `hd` | `native`) */
-  quality?: string | null;
-  saveDevice?: boolean;
-  savePassword?: boolean;
-  useDefaultPassword?: boolean;
-  alias?: string | null;
-}
-
-export interface ExternalPeerManageRequest {
-  action: "rename" | "setPassword" | "clearPassword" | "remove" | "clearAll";
-  peerId?: string | null;
-  alias?: string | null;
-  password?: string | null;
 }
 
 /** Estado dos modificadores no instante de uma tecla capturada pelo gancho nativo do Windows */
@@ -820,30 +764,6 @@ export interface Backend {
   setAllowConsent?(on: boolean): Promise<void>;
   /** Define ou remove a senha local de acesso não supervisionado (modo LAN) */
   setLocalUnattendedPassword?(password: string | null): Promise<void>;
-  /** Verifica instalação do aplicativo iRemote Externo (RustDesk) */
-  externalAppStatus?(): Promise<ExternalAppStatus>;
-  /** Abre o aplicativo iRemote Externo (RustDesk) */
-  launchExternalApp?(peerId?: string | null): Promise<void>;
-  /** Baixa e instala o iRemote Externo direto do último Release do GitHub */
-  installExternalApp?(): Promise<string>;
-  /** Consulta estado do motor externo RustDesk embarcado (ID, serviço, senha pós-instalação e peers) */
-  externalEngineStatus?(): Promise<ExternalEngineState>;
-  /** Cadastra, altera ou remove a senha de acesso remoto pós-instalação no motor externo */
-  externalSetRemotePassword?(
-    password: string | null,
-    verificationMethod: string,
-    approveMode: string,
-  ): Promise<ExternalEngineState>;
-  /** Instala, inicia ou para o serviço Windows do motor externo */
-  externalControlService?(action: "install" | "start" | "stop"): Promise<ExternalEngineState>;
-  /** Conecta a uma máquina externa usando o mesmo método do iRemote (ID/IP + 3 modos + DPAPI) */
-  externalConnectPeer?(request: ExternalConnectRequest): Promise<ExternalEngineState>;
-  /** Configura servidor externo opcional (vazio = rede pública P2P sem servidor) */
-  externalSetRelayServer?(rendezvousServer: string, key: string): Promise<ExternalEngineState>;
-  /** Gerencia dispositivos externos salvos e suas senhas no cofre DPAPI */
-  externalManagePeer?(request: ExternalPeerManageRequest): Promise<ExternalEngineState>;
-  /** Gera um novo ID externo de 9 dígitos (inclusive para recuperação automática em caso de erro) */
-  externalRegenerateId?(): Promise<ExternalEngineState>;
   /** Executa diagnóstico de rede (Relay + LAN + DNS) */
   diagnoseNetwork?(): Promise<NetworkDiagnostics>;
   /** Ativa ou desativa a captura nativa de atalhos de teclado do Windows (WH_KEYBOARD_LL, somente desktop) */

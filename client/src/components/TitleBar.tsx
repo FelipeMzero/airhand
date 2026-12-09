@@ -25,7 +25,6 @@ import {
 } from "../lib/store";
 import {
   IconClose,
-  IconExternal,
   IconGrid,
   IconPlus,
   IconSettings,
@@ -40,49 +39,13 @@ import { BrandLogos } from "./BrandLogos";
 import { Logo } from "./Logo";
 
 export function TitleBar() {
-  const t = useT();
-  const app = useStore((s) => s.app);
-  const homeMode = useStore((s) => s.homeMode);
-  const isExternalOnly = app?.edition === "external";
-  const isHybrid = !isExternalOnly && !!api.externalEngineStatus;
-  const showingExternal = isExternalOnly || (isHybrid && homeMode === "external");
   return (
     <header className={`titlebar ${NATIVE_WINDOW_BUTTONS ? "native-buttons" : ""}`} data-tauri-drag-region="deep">
       <BrandLogos compact />
       <TabStrip />
       <div className="title-actions">
-        {isHybrid && (
-          <div className="segmented small hybrid-switch" role="group" aria-label={t("hybrid.switchLabel")}>
-            <button
-              type="button"
-              className={homeMode === "local" ? "active" : ""}
-              aria-pressed={homeMode === "local"}
-              onMouseDown={keepFocus}
-              onClick={() => {
-                store.setHomeMode("local");
-                store.setView("home");
-              }}
-            >
-              {t("hybrid.local")}
-            </button>
-            <button
-              type="button"
-              className={homeMode === "external" ? "active" : ""}
-              aria-pressed={homeMode === "external"}
-              onMouseDown={keepFocus}
-              onClick={() => {
-                store.setHomeMode("external");
-                store.setView("home");
-                void api.externalEngineStatus?.().then(store.setExternalEngine).catch(() => {});
-              }}
-            >
-              <IconExternal size={13} />
-              <span>{t("hybrid.external")}</span>
-            </button>
-          </div>
-        )}
-        {!isExternalOnly && <ControlledIndicator />}
-        {showingExternal ? <ExternalEngineIndicator /> : <ServerIndicator />}
+        <ControlledIndicator />
+        <ServerIndicator />
         <SettingsButton />
       </div>
       {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons />}
@@ -97,8 +60,6 @@ const DRAG_THRESHOLD = 4;
 
 function TabStrip() {
   const t = useT();
-  const app = useStore((s) => s.app);
-  const isExternal = app?.edition === "external";
   const sessions = useStore((s) => s.sessions);
   const view = useStore((s) => s.view);
   const busy = useStore((s) => s.draft.busy);
@@ -187,7 +148,7 @@ function TabStrip() {
       >
         <span className="tab-icon">{busy ? <span className="spinner tiny" /> : <Logo size={17} />}</span>
         <span className="tab-title">
-          {sessions.length > 0 ? t("tabs.home") : isExternal ? t("external.title") : t("app.title")}
+          {sessions.length > 0 ? t("tabs.home") : t("app.title")}
         </span>
       </div>
       {grid && (
@@ -298,31 +259,6 @@ function ControlledIndicator() {
       <span className="dot live-ring" />
       <span className="pill-text">{t("tabs.controlled")}</span>
       {n > 1 && <span className="pill-count">{n}</span>}
-    </button>
-  );
-}
-
-/** Indicador de rede P2P externa no iRemote Externo (sem servidor próprio por padrão) */
-function ExternalEngineIndicator() {
-  const t = useT();
-  const engine = useStore((s) => s.externalEngine);
-  const tone = !engine ? "connecting" : engine.available && engine.deviceId ? "connected" : "disconnected";
-  const label = !engine
-    ? t("host.status.starting")
-    : engine.available && engine.deviceId
-      ? engine.relayServer
-        ? t("extEngine.statusCustomServer")
-        : t("extEngine.statusP2P")
-      : t("extEngine.statusMissing");
-  return (
-    <button
-      className={`pill-btn server ${tone}`}
-      title={label}
-      onMouseDown={keepFocus}
-      onClick={() => store.openSettings("server")}
-    >
-      <span className="dot" />
-      <span className="pill-text">{label}</span>
     </button>
   );
 }

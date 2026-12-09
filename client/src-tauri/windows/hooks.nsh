@@ -59,7 +59,7 @@ Var AirhandInstallArgs
 ; ───────────────────────────── Textos em Português (Brasil) — 1046 ─────────────────────────────
 
 LangString AirhandWelcomeTitle 1046 "Bem-vindo ao instalador do iRemote"
-LangString AirhandWelcomeText 1046 "Este assistente instalará ou atualizará automaticamente o iRemote (Interno AD/LAN + Externo P2P) e todos os seus componentes integrados neste computador.$\r$\n$\r$\nNa próxima tela você verá os Termos de Instalação detalhando tudo o que será instalado e configurado automaticamente, sem perguntas extras durante o processo.$\r$\n$\r$\nSe o iRemote já estiver instalado, ele será atualizado mantendo suas configurações atuais.$\r$\n$\r$\nClique em Próximo para ler os termos e continuar."
+LangString AirhandWelcomeText 1046 "Este assistente instalará ou atualizará automaticamente o iRemote (Acesso Interno AD/LAN + Acesso Externo Automático) e todos os seus componentes integrados neste computador.$\r$\n$\r$\nNa próxima tela você verá os Termos de Instalação detalhando tudo o que será instalado e configurado automaticamente, sem perguntas extras durante o processo.$\r$\n$\r$\nSe o iRemote já estiver instalado, ele será atualizado mantendo suas configurações atuais.$\r$\n$\r$\nClique em Próximo para ler os termos e continuar."
 !define MUI_WELCOMEPAGE_TITLE "$(AirhandWelcomeTitle)"
 !define MUI_WELCOMEPAGE_TEXT "$(AirhandWelcomeText)"
 
@@ -75,7 +75,7 @@ LangString AirhandLicenseBtn 1046 "&Concordo"
 !define MUI_LICENSEPAGE_BUTTON "$(AirhandLicenseBtn)"
 
 LangString AirhandFinishTitle 1046 "Instalação do iRemote concluída"
-LangString AirhandFinishText 1046 "O iRemote foi instalado e configurado completamente no seu computador.$\r$\n$\r$\n• Servidor interno: ${AIRHAND_DEFAULT_SERVER}$\r$\n• Acesso externo P2P (ID de 9 dígitos): Integrado e pronto para uso$\r$\n• O iRemote fica disponível no ícone da bandeja do sistema (perto do relógio).$\r$\n$\r$\nClique em Concluir para fechar o instalador."
+LangString AirhandFinishText 1046 "O iRemote foi instalado e configurado completamente no seu computador.$\r$\n$\r$\n• Servidor interno: ${AIRHAND_DEFAULT_SERVER}$\r$\n• Acesso externo automático: LAN direta + fallback público (playit.gg)$\r$\n• O iRemote fica disponível no ícone da bandeja do sistema (perto do relógio).$\r$\n$\r$\nClique em Concluir para fechar o instalador."
 !define MUI_FINISHPAGE_TITLE "$(AirhandFinishTitle)"
 !define MUI_FINISHPAGE_TEXT "$(AirhandFinishText)"
 
@@ -125,7 +125,6 @@ LangString AirhandDetailUsbipFailed 1046 "Falha ao instalar o driver usbip-win2 
 LangString AirhandDetailFirewall 1046 "Configurando regras do Firewall do Windows para o iRemote…"
 LangString AirhandDetailInstallUser 1046 "Configurando o iRemote para o usuário atual…"
 LangString AirhandDetailInstallService 1046 "Instalando e iniciando o serviço do iRemote no Windows…"
-LangString AirhandDetailExternalService 1046 "Configurando serviço integrado de acesso externo P2P (ID de 9 dígitos)…"
 LangString AirhandDetailVddSkipped 1046 "Driver de monitor virtual não aplicado nesta máquina (código $0); recursos principais continuam normais."
 LangString AirhandDetailRemoving 1046 "Removendo serviço e registros do iRemote…"
 LangString AirhandDetailRemovingVdd 1046 "Removendo driver de monitor virtual…"
@@ -440,12 +439,6 @@ FunctionEnd
     nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --stop'
     Pop $0
   ${EndIf}
-  ; Encerra o motor P2P embarcado (caso esteja em execução) para permitir atualização limpa em cima da pasta existente
-  nsExec::ExecToLog '"$SYSDIR\sc.exe" stop RustDesk'
-  Pop $0
-  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM RustDesk.exe'
-  Pop $0
-  Sleep 800
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -513,46 +506,6 @@ FunctionEnd
       nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="iRemote (UDP Entrada)" dir=in action=allow program="$INSTDIR\${MAINBINARYNAME}.exe" protocol=UDP enable=yes'
       Pop $0
       nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="iRemote (UDP Saida)" dir=out action=allow program="$INSTDIR\${MAINBINARYNAME}.exe" protocol=UDP enable=yes'
-      Pop $0
-      ${If} ${FileExists} "$INSTDIR\engine\RustDesk.exe"
-        nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all program="$INSTDIR\engine\RustDesk.exe"'
-        Pop $0
-        nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="iRemote P2P (Entrada)" dir=in action=allow program="$INSTDIR\engine\RustDesk.exe" enable=yes'
-        Pop $0
-        nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="iRemote P2P (Saida)" dir=out action=allow program="$INSTDIR\engine\RustDesk.exe" enable=yes'
-        Pop $0
-      ${EndIf}
-    ${EndIf}
-  ${EndIf}
-
-  ; Instala, configura e inicia automaticamente o serviço P2P embarcado no modo AllUsers para garantir geração
-  ; imediata do ID de 9 dígitos no modo Externo e permitir iniciar/parar por usuários interativos sem UAC.
-  ${If} ${FileExists} "$INSTDIR\engine\RustDesk.exe"
-    ${If} $MultiUser.InstallMode == "AllUsers"
-      DetailPrint "$(AirhandDetailExternalService)"
-      nsExec::ExecToLog '"$SYSDIR\sc.exe" query RustDesk'
-      Pop $0
-      ${If} $0 != 0
-        nsExec::ExecToLog '"$INSTDIR\engine\RustDesk.exe" --install-service'
-        Pop $0
-        Sleep 800
-      ${EndIf}
-      nsExec::ExecToLog '"$SYSDIR\sc.exe" config RustDesk start= auto'
-      Pop $0
-      nsExec::ExecToLog '"$SYSDIR\sc.exe" sdset RustDesk D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)'
-      Pop $0
-      nsExec::ExecToLog '"$SYSDIR\sc.exe" start RustDesk'
-      Pop $0
-      ${If} $0 != 0
-      ${AndIf} $0 != 1056
-        ; Se o serviço pré-existente apontava para um caminho quebrado/removido, reconfigura para o motor embarcado e inicia novamente.
-        nsExec::ExecToLog '"$SYSDIR\sc.exe" config RustDesk binPath= "\"$INSTDIR\engine\RustDesk.exe\" --service" start= auto'
-        Pop $0
-        nsExec::ExecToLog '"$SYSDIR\sc.exe" start RustDesk'
-        Pop $0
-      ${EndIf}
-      Sleep 1000
-      nsExec::ExecToLog '"$INSTDIR\engine\RustDesk.exe" --get-id'
       Pop $0
     ${EndIf}
   ${EndIf}
@@ -683,10 +636,6 @@ FunctionEnd
     Quit
   ${EndIf}
   DetailPrint "$(AirhandDetailRemoving)"
-  nsExec::ExecToLog '"$SYSDIR\sc.exe" stop RustDesk'
-  Pop $0
-  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM RustDesk.exe'
-  Pop $0
   nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --uninstall'
   Pop $0
   ${If} $0 != 0
@@ -738,8 +687,6 @@ FunctionEnd
     RMDir /r "$APPDATA\${BUNDLEID}"
     RMDir /r "$LOCALAPPDATA\${BUNDLEID}"
     nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all program="$INSTDIR\${MAINBINARYNAME}.exe"'
-    Pop $0
-    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all program="$INSTDIR\engine\RustDesk.exe"'
     Pop $0
     RMDir /r "$INSTDIR\engine"
     RMDir "$INSTDIR"

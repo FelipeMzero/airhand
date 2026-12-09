@@ -24,20 +24,12 @@ pub struct Guard {
 
 #[cfg(windows)]
 fn single_instance_mutex() -> windows::core::PCWSTR {
-    if crate::config::is_external_edition() {
-        windows::core::w!("Local\\iRemoteExterno.SingleInstance")
-    } else {
-        windows::core::w!("Local\\Airhand.SingleInstance")
-    }
+    windows::core::w!("Local\\Airhand.SingleInstance")
 }
 
 #[cfg(windows)]
 fn activate_event_name() -> windows::core::PCWSTR {
-    if crate::config::is_external_edition() {
-        windows::core::w!("Local\\iRemoteExterno.Activate")
-    } else {
-        windows::core::w!("Local\\Airhand.Activate")
-    }
+    windows::core::w!("Local\\Airhand.Activate")
 }
 
 /// 占用单实例。已经有一个在运行时返回 `None`；`activate` 时还请它打开主窗口（用户又打开了一次 Airhand；

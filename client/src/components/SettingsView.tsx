@@ -42,7 +42,6 @@ import {
   IconWarn,
 } from "./Icons";
 import { BrandLogos } from "./BrandLogos";
-import { fmtExternalId } from "./ExternalHomeView";
 import { Logo } from "./Logo";
 
 const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings }[] = [
@@ -55,12 +54,10 @@ const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings 
 
 export function SettingsView() {
   const t = useT();
-  const app = useStore((s) => s.app);
-  const isExternal = app?.edition === "external";
   const current = useStore((s) => s.settingsSection);
   const host = useStore((s) => s.host);
   const update = useStore((s) => s.update);
-  const hasHost = isExternal || (!!api.host && !!host?.available);
+  const hasHost = !!api.host && !!host?.available;
   const hasUpdates = !!api.updates && !!update?.enabled;
   const shown = SECTIONS.filter((s) => (s.id === "host" ? hasHost : s.id === "updates" ? hasUpdates : true));
   // 这一部分没有了（例如网页版没有本机）：显示第一部分
@@ -103,8 +100,8 @@ export function SettingsView() {
       <div className="settings-body">
         <div className="settings-page" key={section}>
           {section === "general" && <GeneralPage />}
-          {section === "host" && (isExternal ? <ExternalHostPage /> : host && <HostPage host={host} />)}
-          {section === "server" && (isExternal ? <ExternalServerPage /> : <ServerPage />)}
+          {section === "host" && host && <HostPage host={host} />}
+          {section === "server" && <ServerPage />}
           {section === "updates" && update && <UpdatesPage u={update} />}
           {section === "about" && <AboutPage />}
         </div>
@@ -222,8 +219,7 @@ function CopyButton({ text }: { text: string }) {
 function GeneralPage() {
   const t = useT();
   const app = useStore((s) => s.app);
-  const externalPeersCount = useStore((s) => s.externalEngine?.savedPeers.length ?? 0);
-  const devicesCount = useStore((s) => s.devices.length) + externalPeersCount;
+  const devicesCount = useStore((s) => s.devices.length);
   const favCount = useStore((s) => s.favorites.length);
   const searchCount = useStore((s) => s.searchHistory.length);
   const captureSystemKeys = useStore((s) => s.captureSystemKeys);
@@ -460,7 +456,6 @@ function HostPage({ host }: { host: HostState }) {
             />
           )}
           {api.setLocalUnattendedPassword && <LocalPasswordRow host={host} />}
-          <DefaultConnectPasswordRow />
           {host.lanPort && (
             <Row title={t("lan.badge")} desc={t("lan.portLabel", { port: host.lanPort })}>
               <span className="status-pill good">
@@ -500,7 +495,6 @@ function HostPage({ host }: { host: HostState }) {
         </Group>
       )}
 
-      {api.externalEngineStatus && <ExternalHostGroups includeDefaultConnect={false} />}
     </>
   );
 }
@@ -516,11 +510,11 @@ function LocalPasswordRow({ host }: { host: HostState }) {
   const save = () => {
     const v = pw.trim();
     if (v.length < 6) {
-      setErr(t("extEngine.passwordTooShort"));
+      setErr(t("host.passwordTooShort"));
       return;
     }
     if (v !== confirm.trim()) {
-      setErr(t("extEngine.passwordMismatch"));
+      setErr(t("host.passwordMismatch"));
       return;
     }
     setErr(null);
@@ -564,7 +558,7 @@ function LocalPasswordRow({ host }: { host: HostState }) {
             type={show ? "text" : "password"}
             className="text-input"
             value={confirm}
-            placeholder={t("extEngine.confirmPasswordPlaceholder")}
+            placeholder={t("host.confirmPasswordPlaceholder")}
             autoComplete="new-password"
             onChange={(e) => {
               setConfirm(e.target.value);
@@ -578,7 +572,7 @@ function LocalPasswordRow({ host }: { host: HostState }) {
         {err && <div className="field-error">{err}</div>}
         <div className="local-pw-row">
           <button type="button" className="ghost-btn small" onClick={() => setShow((s) => !s)}>
-            {t(show ? "extEngine.hidePassword" : "extEngine.showPassword")}
+            {t(show ? "host.hidePassword" : "host.showPassword")}
           </button>
           <button type="button" className="primary-btn small" disabled={!pw.trim() || !confirm.trim()} onClick={save}>
             {saved ? <IconCheck size={14} /> : null}
@@ -598,466 +592,6 @@ function LocalPasswordRow({ host }: { host: HostState }) {
     </Row>
   );
 }
-
-/** Cadastro pós-instalação da senha padrão de conexão remota (salva criptografada via Windows DPAPI). */
-function DefaultConnectPasswordRow() {
-  const t = useT();
-  const savedPw = useStore((s) => s.unattendedPassword);
-  const remember = useStore((s) => s.rememberUnattended);
-  const [draft, setDraft] = useState("");
-  const [show, setShow] = useState(false);
-  const [done, setDone] = useState(false);
-
-  const hasSaved = remember && savedPw.trim().length > 0;
-
-  const save = () => {
-    const v = draft.trim();
-    if (!v) return;
-    store.setRememberUnattended(true);
-    store.setUnattendedPassword(v);
-    setDraft("");
-    setDone(true);
-    window.setTimeout(() => setDone(false), 2200);
-  };
-
-  return (
-    <Row
-      title={t("extEngine.defaultConnectPasswordTitle")}
-      desc={
-        <>
-          {t("extEngine.defaultConnectPasswordHint")}
-          {hasSaved && (
-            <span className="badge" style={{ marginLeft: 8 }}>
-              {t("host.localPasswordConfigured")}
-            </span>
-          )}
-        </>
-      }
-      stack
-    >
-      <div className="local-pw-row">
-        <input
-          type={show ? "text" : "password"}
-          className="text-input"
-          value={draft}
-          placeholder={t("extEngine.defaultConnectPasswordPlaceholder")}
-          autoComplete="new-password"
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") save();
-          }}
-        />
-        <button type="button" className="ghost-btn small" onClick={() => setShow((s) => !s)}>
-          {t(show ? "extEngine.hidePassword" : "extEngine.showPassword")}
-        </button>
-        <button type="button" className="primary-btn small" disabled={!draft.trim()} onClick={save}>
-          {done ? <IconCheck size={14} /> : null}
-          <span>{t("host.localPasswordSave")}</span>
-        </button>
-        {hasSaved && (
-          <button type="button" className="danger-ghost small" onClick={() => store.clearUnattendedPassword()}>
-            {t("host.localPasswordClear")}
-          </button>
-        )}
-      </div>
-    </Row>
-  );
-}
-
-/** Página "Este dispositivo" dedicada ao iRemote Externo: serviço Windows + cadastro pós-instalação da senha de acesso remoto. */
-function ExternalHostPage() {
-  const t = useT();
-  return (
-    <>
-      <h1 className="page-title">{t("settings.host")}</h1>
-      <ExternalHostGroups includeDefaultConnect />
-    </>
-  );
-}
-
-/** Grupos de configuração do motor externo (usados tanto no iRemote Híbrido quanto no iRemote Externo). */
-function ExternalHostGroups({ includeDefaultConnect }: { includeDefaultConnect: boolean }) {
-  const t = useT();
-  const engine = useStore((s) => s.externalEngine);
-  const [pw, setPw] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [show, setShow] = useState(false);
-  const [verification, setVerification] = useState(engine?.verificationMethod || "use-both-passwords");
-  const [approveMode, setApproveMode] = useState(engine?.approveMode || "both");
-  const [busy, setBusy] = useState(false);
-  const [svcBusy, setSvcBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [savedMsg, setSavedMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!engine && api.externalEngineStatus) {
-      void api.externalEngineStatus().then(store.setExternalEngine).catch(() => {});
-    }
-  }, []);
-
-  useEffect(() => {
-    if (engine) {
-      setVerification(engine.verificationMethod || "use-both-passwords");
-      setApproveMode(engine.approveMode || "both");
-    }
-  }, [engine?.verificationMethod, engine?.approveMode]);
-
-  const applyPassword = async (clear: boolean) => {
-    if (!api.externalSetRemotePassword) return;
-    setError(null);
-    setSavedMsg(null);
-    let targetPw: string | null = null;
-    if (!clear) {
-      const v = pw.trim();
-      if (v.length < 6) {
-        setError(t("extEngine.passwordTooShort"));
-        return;
-      }
-      if (v !== confirm.trim()) {
-        setError(t("extEngine.passwordMismatch"));
-        return;
-      }
-      targetPw = v;
-    }
-    setBusy(true);
-    try {
-      const next = await api.externalSetRemotePassword(targetPw, verification, approveMode);
-      store.setExternalEngine(next);
-      setPw("");
-      setConfirm("");
-      setSavedMsg(t(clear ? "extEngine.passwordClearedMsg" : "extEngine.passwordSavedMsg"));
-      window.setTimeout(() => setSavedMsg(null), 3500);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const runService = async (action: "install" | "start" | "stop") => {
-    if (!api.externalControlService) return;
-    setSvcBusy(true);
-    setError(null);
-    try {
-      const next = await api.externalControlService(action);
-      store.setExternalEngine(next);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSvcBusy(false);
-    }
-  };
-
-  return (
-    <>
-      <Group title={t("extEngine.serviceGroupTitle")}>
-        <Row title={t("extEngine.idLabel")} desc={engine?.lastError || t("extEngine.idSettingsHint")}>
-          {engine?.deviceId ? (
-            <>
-              <span className="row-value mono">{fmtExternalId(engine.deviceId)}</span>
-              <CopyButton text={engine.deviceId} />
-            </>
-          ) : (
-            <span className="status-pill muted">{t("extEngine.statusWaitingId")}</span>
-          )}
-          {api.externalRegenerateId && engine?.available && (
-            <button
-              type="button"
-              className="ghost-btn small"
-              disabled={svcBusy}
-              onClick={async () => {
-                setSvcBusy(true);
-                setError(null);
-                setSavedMsg(null);
-                try {
-                  const next = await api.externalRegenerateId?.();
-                  if (next) {
-                    store.setExternalEngine(next);
-                    if (next.deviceId) {
-                      setSavedMsg(t("extEngine.idRegenerated", { id: fmtExternalId(next.deviceId) }));
-                      window.setTimeout(() => setSavedMsg(null), 4000);
-                    }
-                  }
-                } catch (e) {
-                  setError(e instanceof Error ? e.message : String(e));
-                } finally {
-                  setSvcBusy(false);
-                }
-              }}
-            >
-              <IconRefresh size={13} className={svcBusy ? "spin" : undefined} />
-              <span>{t("extEngine.regenerateIdShort")}</span>
-            </button>
-          )}
-        </Row>
-        <Row
-          title={t("extEngine.serviceTitle")}
-          desc={t(engine?.serviceRunning ? "extEngine.serviceRunningDesc" : "extEngine.serviceStoppedDesc")}
-        >
-          <span className={`status-pill ${engine?.serviceRunning ? "good" : "warn"}`}>
-            <span className="dot" />
-            {t(engine?.serviceRunning ? "extEngine.serviceRunning" : "extEngine.serviceStopped")}
-          </span>
-          {engine?.serviceRunning ? (
-            <button
-              type="button"
-              className="ghost-btn small"
-              disabled={svcBusy}
-              onClick={() => void runService("stop")}
-            >
-              {t("extEngine.serviceStop")}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="primary-btn small"
-              disabled={svcBusy || !engine?.available}
-              onClick={() => void runService(engine?.serviceInstalled ? "start" : "install")}
-            >
-              {svcBusy ? <span className="spinner tiny" /> : null}
-              <span>{t(engine?.serviceInstalled ? "extEngine.serviceStart" : "extEngine.serviceInstall")}</span>
-            </button>
-          )}
-        </Row>
-      </Group>
-
-      <Group title={t("extEngine.postInstallPasswordGroup")}>
-        <Row
-          title={t("extEngine.remotePasswordTitle")}
-          desc={
-            <>
-              {t("extEngine.postInstallPasswordDesc")}
-              {engine?.hasPermanentPassword && (
-                <span className="badge" style={{ marginLeft: 8 }}>
-                  {t("host.localPasswordConfigured")}
-                </span>
-              )}
-            </>
-          }
-          stack
-        >
-          <div className="pw-register-form">
-            <div className="local-pw-row">
-              <input
-                type={show ? "text" : "password"}
-                className="text-input"
-                value={pw}
-                placeholder={t("extEngine.newPasswordPlaceholder")}
-                autoComplete="new-password"
-                disabled={busy}
-                onChange={(e) => {
-                  setPw(e.target.value);
-                  setError(null);
-                }}
-              />
-              <input
-                type={show ? "text" : "password"}
-                className="text-input"
-                value={confirm}
-                placeholder={t("extEngine.confirmPasswordPlaceholder")}
-                autoComplete="new-password"
-                disabled={busy}
-                onChange={(e) => {
-                  setConfirm(e.target.value);
-                  setError(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void applyPassword(false);
-                }}
-              />
-            </div>
-
-            <div className="ext-select-grid">
-              <label className="field">
-                <span className="field-label">{t("extEngine.verificationLabel")}</span>
-                <select
-                  className="text-input"
-                  value={verification}
-                  disabled={busy}
-                  onChange={(e) => setVerification(e.target.value)}
-                >
-                  <option value="use-both-passwords">{t("extEngine.verifBoth")}</option>
-                  <option value="use-permanent-password">{t("extEngine.verifPermanentOnly")}</option>
-                  <option value="use-temporary-password">{t("extEngine.verifTempOnly")}</option>
-                </select>
-              </label>
-              <label className="field">
-                <span className="field-label">{t("extEngine.approveModeLabel")}</span>
-                <select
-                  className="text-input"
-                  value={approveMode}
-                  disabled={busy}
-                  onChange={(e) => setApproveMode(e.target.value)}
-                >
-                  <option value="both">{t("extEngine.approveBoth")}</option>
-                  <option value="password">{t("extEngine.approvePasswordOnly")}</option>
-                  <option value="click">{t("extEngine.approveClickOnly")}</option>
-                </select>
-              </label>
-            </div>
-
-            {error && (
-              <div className="alert bad" role="alert">
-                <IconWarn size={15} />
-                <span className="alert-text">{error}</span>
-              </div>
-            )}
-            {savedMsg && (
-              <div className="alert" role="status">
-                <IconCheck size={15} />
-                <span className="alert-text">{savedMsg}</span>
-              </div>
-            )}
-
-            <div className="local-pw-row">
-              <button type="button" className="ghost-btn small" disabled={busy} onClick={() => setShow((s) => !s)}>
-                {t(show ? "extEngine.hidePassword" : "extEngine.showPassword")}
-              </button>
-              <button
-                type="button"
-                className="primary-btn small"
-                disabled={busy || !pw.trim() || !confirm.trim()}
-                onClick={() => void applyPassword(false)}
-              >
-                {busy ? <span className="spinner tiny" /> : null}
-                <span>{t("extEngine.saveRemotePassword")}</span>
-              </button>
-              {engine?.hasPermanentPassword && (
-                <button
-                  type="button"
-                  className="danger-ghost small"
-                  disabled={busy}
-                  onClick={() => void applyPassword(true)}
-                >
-                  {t("host.localPasswordClear")}
-                </button>
-              )}
-            </div>
-          </div>
-        </Row>
-
-        {includeDefaultConnect && <DefaultConnectPasswordRow />}
-      </Group>
-    </>
-  );
-}
-
-/** Página "Servidor" dedicada ao iRemote Externo (Rede Pública P2P por padrão, servidor próprio opcional). */
-function ExternalServerPage() {
-  const t = useT();
-  return (
-    <>
-      <h1 className="page-title">{t("settings.server")}</h1>
-      <ExternalServerGroup />
-    </>
-  );
-}
-
-/** Grupo de configuração da rede externa P2P (usado tanto no iRemote Híbrido quanto no iRemote Externo). */
-function ExternalServerGroup() {
-  const t = useT();
-  const engine = useStore((s) => s.externalEngine);
-  const [server, setServer] = useState(engine?.relayServer ?? "");
-  const [key, setKey] = useState(engine?.relayKey ?? "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-
-  useEffect(() => {
-    if (engine) {
-      setServer(engine.relayServer ?? "");
-      setKey(engine.relayKey ?? "");
-    }
-  }, [engine?.relayServer, engine?.relayKey]);
-
-  const apply = async (nextServer: string, nextKey: string) => {
-    if (!api.externalSetRelayServer) return;
-    setBusy(true);
-    setError(null);
-    setSaved(false);
-    try {
-      const updated = await api.externalSetRelayServer(nextServer, nextKey);
-      store.setExternalEngine(updated);
-      setSaved(true);
-      window.setTimeout(() => setSaved(false), 2500);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Group title={t("extEngine.networkTitle")} foot={t("extEngine.networkFoot")}>
-        <Row
-          title={engine?.relayServer ? t("extEngine.statusCustomServer") : t("extEngine.statusP2P")}
-          desc={engine?.relayServer ? engine.relayServer : t("extEngine.publicNetworkDesc")}
-        >
-          <span className="status-pill good">
-            <span className="dot" />
-            {engine?.relayServer ? "Custom" : "P2P"}
-          </span>
-        </Row>
-        <div className="row stack">
-          <div className="form">
-            <div className="field">
-              <label className="field-label">{t("extEngine.customServerLabel")}</label>
-              <input
-                className="text-input mono"
-                value={server}
-                placeholder={t("extEngine.customServerPlaceholder")}
-                disabled={busy}
-                onChange={(e) => setServer(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label className="field-label">{t("extEngine.customKeyLabel")}</label>
-              <input
-                className="text-input mono"
-                value={key}
-                placeholder={t("extEngine.customKeyPlaceholder")}
-                disabled={busy}
-                onChange={(e) => setKey(e.target.value)}
-              />
-            </div>
-            {error && (
-              <div className="alert bad" role="alert">
-                <IconWarn size={15} />
-                <span className="alert-text">{error}</span>
-              </div>
-            )}
-            <div className="local-pw-row">
-              <button
-                type="button"
-                className="primary-btn small"
-                disabled={busy}
-                onClick={() => void apply(server.trim(), key.trim())}
-              >
-                {saved ? <IconCheck size={14} /> : null}
-                <span>{t("host.localPasswordSave")}</span>
-              </button>
-              {(server.trim() || key.trim() || engine?.relayServer) && (
-                <button
-                  type="button"
-                  className="ghost-btn small"
-                  disabled={busy}
-                  onClick={() => {
-                    setServer("");
-                    setKey("");
-                    void apply("", "");
-                  }}
-                >
-                  {t("extEngine.resetPublicP2P")}
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      </Group>
-  );
-}
-
-// ───────────────────────── 服务器 ─────────────────────────
 
 function ServerPage() {
   const t = useT();
@@ -1133,7 +667,6 @@ function ServerPage() {
           ))}
       </Group>
       {api.diagnoseNetwork && <NetworkDiagGroup />}
-      {api.externalEngineStatus && <ExternalServerGroup />}
     </>
   );
 }

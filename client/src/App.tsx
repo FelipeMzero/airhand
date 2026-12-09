@@ -101,9 +101,6 @@ function Main() {
     void api.appInfo().then((info) => {
       store.setApp(info);
       setLang(info.lang);
-      if (api.externalEngineStatus) {
-        void api.externalEngineStatus().then(store.setExternalEngine).catch(() => {});
-      }
     });
     const applyServerStatus = (next: Parameters<typeof store.setServer>[0]) => {
       const prevState = store.get().server.state;

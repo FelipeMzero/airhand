@@ -88,26 +88,6 @@ const fn fingerprint_is_valid(s: &str) -> bool {
 /// 产品版本
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Edição compilada do aplicativo: `"local"` (corporativo/AD/LAN) ou `"external"` (iRemote Externo / RustDesk P2P sem servidor).
-pub const EDITION: &str = match option_env!("IREMOTE_EDITION") {
-    Some(v) if !v.is_empty() => v,
-    _ => "local",
-};
-
-/// Verdadeiro quando o binário foi compilado como **iRemote Externo** (`IREMOTE_EDITION=external`).
-pub const fn is_external_edition() -> bool {
-    let b = EDITION.as_bytes();
-    b.len() == 8
-        && (b[0] | 32) == b'e'
-        && (b[1] | 32) == b'x'
-        && (b[2] | 32) == b't'
-        && (b[3] | 32) == b'e'
-        && (b[4] | 32) == b'r'
-        && (b[5] | 32) == b'n'
-        && (b[6] | 32) == b'a'
-        && (b[7] | 32) == b'l'
-}
-
 /// 配置文件名
 #[cfg_attr(test, allow(dead_code))]
 pub const FILE_NAME: &str = "config.toml";
@@ -275,11 +255,6 @@ impl Settings {
 pub fn path() -> Option<PathBuf> {
     #[cfg(all(windows, not(test)))]
     {
-        if is_external_edition() {
-            if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-                return Some(local.join("iRemote Externo").join(FILE_NAME));
-            }
-        }
         let exe = std::env::current_exe().ok()?;
         Some(exe.parent()?.join(FILE_NAME))
     }
@@ -2135,8 +2110,6 @@ pub(crate) mod secret {
         ControllerKey,
         /// Senha não supervisionada / AD salva pelo usuário no desktop (criptografada via DPAPI por usuário)
         UnattendedPassword,
-        /// Senha de acesso remoto de um dispositivo externo (criptografada via DPAPI por usuário)
-        ExternalPeerPassword,
     }
 
     #[cfg(windows)]
@@ -2146,7 +2119,6 @@ pub(crate) mod secret {
             Kind::Pairing => b"airhand pairing code v1",
             Kind::ControllerKey => b"airhand console identity v1",
             Kind::UnattendedPassword => b"iremote unattended password v1",
-            Kind::ExternalPeerPassword => b"iremote external peer password v1",
         }
     }
 
@@ -2268,11 +2240,7 @@ pub(crate) mod secret {
 
 #[cfg(windows)]
 fn unattended_reg_subkey() -> &'static str {
-    if is_external_edition() {
-        r"Software\iRemoteExterno"
-    } else {
-        r"Software\iRemote"
-    }
+    r"Software\iRemote"
 }
 
 /// Carrega a senha não supervisionada / AD salva pelo usuário atual (criptografada via Windows DPAPI em HKCU).

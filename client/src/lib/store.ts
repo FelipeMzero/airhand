@@ -5,7 +5,6 @@ import { useCallback, useSyncExternalStore } from "react";
 import type {
   AppInfo,
   Codec,
-  ExternalEngineState,
   HostDirectoryEntry,
   HostState,
   Problem,
@@ -97,10 +96,6 @@ interface State {
   host: HostState | null;
   /** 自动更新（桌面版）；网页版、还没读到时为 null */
   update: UpdateStatus | null;
-  /** Modo ativo na tela inicial híbrida: interno (AD / LAN) ou externo (P2P sem servidor) */
-  homeMode: "local" | "external";
-  /** Estado do motor externo RustDesk embarcado (usado no modo Híbrido e no iRemote Externo) */
-  externalEngine: ExternalEngineState | null;
   decoders: Codec[];
   immersive: boolean;
   /** 画面增强（所有会话通用，见 enhance.ts） */
@@ -141,7 +136,6 @@ const LEGACY_UNATTENDED_REM_KEY = "airhand.rememberUnattended";
 const FAVORITES_KEY = "iremote.favorites";
 const SEARCH_HISTORY_KEY = "iremote.searchHistory";
 const DIR_CACHE_KEY = "iremote.directoryCache";
-const HOME_MODE_KEY = "iremote.homeMode";
 const CAPTURE_KEYS_KEY = "iremote.captureSystemKeys";
 
 function loadCaptureSystemKeys(): boolean {
@@ -149,14 +143,6 @@ function loadCaptureSystemKeys(): boolean {
     return globalThis.localStorage?.getItem(CAPTURE_KEYS_KEY) !== "0";
   } catch {
     return true;
-  }
-}
-
-function loadHomeMode(): "local" | "external" {
-  try {
-    return globalThis.localStorage?.getItem(HOME_MODE_KEY) === "external" ? "external" : "local";
-  } catch {
-    return "local";
   }
 }
 
@@ -320,8 +306,6 @@ let state: State = {
   app: null,
   host: null,
   update: null,
-  homeMode: loadHomeMode(),
-  externalEngine: null,
   decoders: ["h264"],
   immersive: false,
   enhance: loadEnhance(),
@@ -414,15 +398,7 @@ export const store = {
   hostOnline: (code: number) => {
     for (const s of state.sessions) s.hostOnline(code);
   },
-  setApp: (app: AppInfo) =>
-    set({
-      app,
-      homeMode: app.edition === "external" ? "external" : state.homeMode,
-    }),
-  setHomeMode: (homeMode: "local" | "external") => {
-    saveLocal(HOME_MODE_KEY, homeMode);
-    set({ homeMode, view: state.view === "settings" ? "home" : state.view });
-  },
+  setApp: (app: AppInfo) => set({ app }),
   setSecurePasswordSaver: (saver: ((password: string | null) => void) | null) => {
     securePasswordSaver = saver;
   },
@@ -469,7 +445,6 @@ export const store = {
   },
   setHost: (host: HostState) => set({ host }),
   setUpdate: (update: UpdateStatus) => set({ update }),
-  setExternalEngine: (externalEngine: ExternalEngineState | null) => set({ externalEngine }),
   setDecoders: (decoders: Codec[]) => set({ decoders }),
   setView: (view: View) => {
     if (view === "settings") return store.openSettings();

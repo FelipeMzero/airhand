@@ -2,16 +2,16 @@ TERMOS DE INSTALAÇÃO — iRemote (HRMJ / Instituto Mais Saúde)
 ======================================================================
 
 Ao prosseguir e clicar em "Concordo", você autoriza a instalação e/ou
-atualização automática do aplicativo único híbrido iRemote e de todos os
-seus componentes integrados neste computador, sem perguntas adicionais
+atualização automática do aplicativo iRemote e de todos os seus
+componentes integrados neste computador, sem perguntas adicionais
 durante o processo.
 
 O QUE SERÁ INSTALADO E CONFIGURADO AUTOMATICAMENTE:
 
-1. Aplicativo Único Híbrido iRemote (Windows x64)
+1. Aplicativo iRemote (Windows x64)
    • Acesso Interno Corporativo (Active Directory / LDAP / LAN Direta /
-     Windows Server RDS) e Acesso Externo P2P (sem servidor próprio)
-     integrados no mesmo programa.
+     Windows Server RDS) com Acesso Externo Automático pela própria
+     rede do iRemote (LAN direta + fallback público via playit.gg).
    • Atualização automática no mesmo local (in-place): se o iRemote já
      estiver instalado, todas as suas configurações, chaves e histórico
      serão preservados.
@@ -22,34 +22,27 @@ O QUE SERÁ INSTALADO E CONFIGURADO AUTOMATICAMENTE:
      de UAC (Controle de Conta de Usuário) e estações RDS.
    • Inicialização automática com o Windows ativada por padrão.
 
-3. Motor e Serviço de Acesso Externo P2P Integrado
-   • Instalado dentro da pasta do iRemote (engine\) sem criar um segundo
-     programa na lista de aplicativos.
-   • Serviço de suporte externo instalado e iniciado automaticamente
-     para garantir geração automática do ID de 9 dígitos e suporte
-     remoto não supervisionado.
-
-4. Configuração Corporativa e Atalhos do Windows
+3. Configuração Corporativa e Atalhos do Windows
    • Servidor interno pré-configurado: 10.172.2.181:4433 (UDP / QUIC)
      com verificação de certificado TLS fixada (SHA-256).
    • Política do Windows SoftwareSASGeneration habilitada para permitir
      envio remoto nativo de Ctrl+Alt+Del (SendSAS).
    • Idioma padrão configurado para Português (Brasil).
 
-5. Driver de Monitor Virtual (MttVDD — Licença MIT)
+4. Driver de Monitor Virtual (MttVDD — Licença MIT)
    • Instalado automaticamente (mantido desativado fora de uso) para
      permitir controle remoto mesmo com monitor desligado/desconectado
      e uso do Modo Privacidade.
 
-6. Driver de Periféricos e Microfone Remoto (usbip-win2 — Licença BSD)
+5. Driver de Periféricos e Microfone Remoto (usbip-win2 — Licença BSD)
    • Instalado automaticamente de forma silenciosa para permitir
      encaminhamento de microfone remoto e controles (gamepads).
 
-7. Regras Automáticas do Firewall do Windows
-   • Criação de regras de permissão (entrada e saída) para o iRemote e
-     para o motor P2P embarcado, evitando bloqueios de rede.
+6. Regras Automáticas do Firewall do Windows
+   • Criação de regras de permissão (entrada e saída) para o iRemote,
+     evitando bloqueios de rede.
 
-8. Atualizações Automáticas (OTA)
+7. Atualizações Automáticas (OTA)
    • Verificação automática de novas versões oficiais nos Releases do
      repositório corporativo com validação de integridade SHA-256.
 

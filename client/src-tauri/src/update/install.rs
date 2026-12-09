@@ -52,7 +52,7 @@ impl Target {
         {
             if cfg!(debug_assertions) {
                 Target::Manual
-            } else if service_mode || crate::config::is_external_edition() {
+            } else if service_mode {
                 Target::WindowsAllUsers
             } else if user_install {
                 Target::WindowsUser
@@ -410,12 +410,7 @@ mod windows {
             lpVerb: if elevate { w!("runas") } else { PCWSTR::null() },
             lpFile: PCWSTR(path.as_ptr()),
             // 被动模式：有进度条，不问问题（安装方式按已有的那一份，见 hooks.nsh）
-            // Na edição externa (NSIS dedicado), usa /S para atualização silenciosa com reinício automático.
-            lpParameters: if crate::config::is_external_edition() {
-                w!("/S")
-            } else {
-                w!("/P")
-            },
+            lpParameters: w!("/P"),
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };

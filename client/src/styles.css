@@ -3348,26 +3348,6 @@ label.row-title {
   height: 26px;
 }
 
-/* ───────── Botão Acesso Externo (RustDesk) na barra superior ───────── */
-.title-ext-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: var(--r-sm);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-2);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  transition: background 120ms var(--ease), color 120ms var(--ease);
-}
-.title-ext-btn:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
 /* ───────── Banner OTA na Home e Notas de Versão ───────── */
 .ota-banner {
   display: flex;
@@ -3549,14 +3529,4 @@ label.row-title {
   min-width: 120px;
   height: 30px;
   font-size: 12.5px;
-}
-/* Seletor Híbrido (Interno AD/LAN | Externo P2P) na barra superior */
-.hybrid-switch {
-  margin-right: 4px;
-}
-.hybrid-switch button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
 }

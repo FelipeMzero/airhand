@@ -11,6 +11,9 @@ Esta edição do instalador foi otimizada **exclusivamente para Windows (x64)** 
 - **Servidor pré-configurado**:
   - Compilado com padrão **`10.172.2.181:4433`** e impressão digital TLS SHA-256 fixada (`98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2`) em `client/src-tauri/src/config.rs` e no script de build.
   - Pode ser alterado depois em **Configurações → Servidor** ou passado por parâmetro na instalação.
+- **Acesso externo automático (sem segundo programa)**:
+  - Fora da LAN, o cliente usa automaticamente o fallback público configurado em `DEFAULT_FALLBACK_SERVER` (`lr-anyone.tun.ply.gg:40204`, túnel **playit.gg** para o mesmo servidor iRemote).
+  - O fallback só é anexado ao servidor padrão; para apontar outro endereço público, compile com `AIRHAND_FALLBACK_SERVER=host:porta`.
 - **Regras automáticas no Firewall do Windows**:
   - Na instalação para **todos os usuários**, cria automaticamente regras UDP de entrada e saída no Windows Defender Firewall para o `airhand.exe` (removidas automaticamente na desinstalação).
 - **Suporte completo a implantação silenciosa e personalizada**:

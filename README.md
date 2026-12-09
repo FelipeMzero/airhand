@@ -6,9 +6,9 @@ O **iRemote** é uma solução de acesso remoto de alto desempenho baseada em **
 
 ## Principais Recursos
 
-- **Duas Versões Windows Integradas (Local/AD + Externo via RustDesk)**:
-  - **iRemote Local (Corporativo / AD / LAN)**: pré-configurado para o servidor interno `10.172.2.181:4433` + Active Directory + descoberta/conexão LAN local sem servidor (`UDP 4434 / 4435`) + identidade institucional **HRMJ / Instituto Mais Saúde**.
-  - **iRemote Externo (baseado no RustDesk)**: instalador Windows dedicado para suporte remoto **externo sem precisar de servidor próprio** (rede pública/P2P), acessível pelo botão **Acesso Externo** diretamente no topo do iRemote Local (com download e verificação SHA-256 em 1 clique).
+- **Acesso Interno e Externo no Mesmo Aplicativo**:
+  - **Acesso Interno (Corporativo / AD / LAN)**: pré-configurado para o servidor interno `10.172.2.181:4433` + Active Directory + descoberta/conexão LAN local sem servidor (`UDP 4434 / 4435`) + identidade institucional **HRMJ / Instituto Mais Saúde**.
+  - **Acesso Externo Automático**: usa o próprio servidor iRemote. Quando a LAN não está acessível (fora do hospital), o cliente alterna automaticamente para o endereço público de fallback via **playit.gg**, sem instalar um segundo programa nem configurar servidor adicional.
 - **Três Modos de Autorização de Conexão**:
   - **Senha de Acesso Não Supervisionado**: senha global do servidor, credencial do Active Directory (`usuario:senha`) ou **senha local opcional** (para conexões LAN diretas sem servidor);
   - **Aceite Interativo pelo Usuário Remoto**: popup em destaque na tela da máquina alvo com **Aceitar uma vez**, **Aceitar e lembrar** ou **Recusar** (com contagem regressiva de 45s e código de segurança);
@@ -41,9 +41,8 @@ O **iRemote** é uma solução de acesso remoto de alto desempenho baseada em **
 
 Baixe sempre a versão mais recente na aba [Releases (`Latest`)](https://github.com/FelipeMzero/airhand/releases/latest):
 
-- **iRemote Local — Instalador completo / OTA (NSIS `.exe`):** `iRemote_<versão>_x64-setup.exe`
-- **iRemote Local — Instalador corporativo / GPO (MSI `.msi`):** `iRemote_<versão>_x64_pt-BR.msi`
-- **iRemote Externo — RustDesk sem servidor (NSIS `.exe`):** `iRemote-Externo_<versão>_x64-setup.exe`
+- **iRemote — Instalador completo / OTA (NSIS `.exe`):** `iRemote_<versão>_x64-setup.exe`
+- **iRemote — Instalador corporativo / GPO (MSI `.msi`):** `iRemote_<versão>_x64_pt-BR.msi`
 
 Consulte [docs/instalador-windows.md](docs/instalador-windows.md) para parâmetros de implantação silenciosa (`/S /AllUsers /SERVER=... /VDD /NOUSBIP`).
 
@@ -142,10 +141,16 @@ Acesse via navegador em `https://10.172.2.181`.
 
 ## Acesso Externo (Fora da Rede Local)
 
-Como o relay usa **QUIC sobre UDP porta `4433`** e o console web usa **HTTPS TCP `443`**:
+O iRemote usa **QUIC sobre UDP** e o console web usa **HTTPS TCP `443`**. O acesso externo é feito pelo **próprio servidor iRemote**, com fallback automático:
 
-1. **IP Público + DDNS + Port Forward (clientes externos sem VPN):**
-   - Encaminhe **`UDP 4433` → `10.172.2.181:4433`** (obrigatório para o relay) e opcionalmente **`TCP 443` → `10.172.2.181:443`** (console web).
+- **LAN primeiro**: o cliente tenta o servidor interno `10.172.2.181:4433`.
+- **Fallback público automático**: quando a LAN não está acessível, o cliente usa o endereço público configurado em `DEFAULT_FALLBACK_SERVER` (`lr-anyone.tun.ply.gg:40204`), que aponta para o mesmo servidor iRemote via túnel **playit.gg**. O fallback só é anexado automaticamente quando o servidor configurado é o padrão; pode ser alterado em tempo de compilação com `AIRHAND_FALLBACK_SERVER`.
+- **Nenhum programa extra**: não é necessário instalar um segundo aplicativo nem manter um servidor adicional.
+
+O túnel playit.gg precisa estar ativo no servidor. Se preferir publicar diretamente:
+
+1. **IP Público + DDNS + Port Forward:**
+   - Encaminhe **`UDP 4433` → `10.172.2.181:4433`** (relay) e opcionalmente **`TCP 443` → `10.172.2.181:443`** (console web).
    - Inclua seu domínio externo em `AIRHAND_CERT_NAMES` (ex.: `airhand,localhost,10.172.2.181,remoto.suaempresa.com.br`).
 2. **VPN Mesh (Tailscale / ZeroTier / WireGuard):**
    - Instale no servidor Docker e nos equipamentos externos para trafegar `UDP 4433` e `HTTPS 443` criptografados sem abrir portas no roteador.
