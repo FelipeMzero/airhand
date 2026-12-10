@@ -13,6 +13,9 @@ O **iRemote** é uma solução de acesso remoto de alto desempenho baseada em **
   - **Senha de Acesso Não Supervisionado**: senha global do servidor, credencial do Active Directory (`usuario:senha`) ou **senha local opcional** (para conexões LAN diretas sem servidor);
   - **Aceite Interativo pelo Usuário Remoto**: popup em destaque na tela da máquina alvo com **Aceitar uma vez**, **Aceitar e lembrar** ou **Recusar** (com contagem regressiva de 45s e código de segurança);
   - **Código de Pareamento de 6 Dígitos**: código exibido na tela do outro usuário.
+- **Privacidade, LGPD e Aviso de Conexão (HRMJ / ISMS)**:
+  - **Política de Privacidade e LGPD** completa em **Configurações → Sobre**, com finalidade do acesso remoto, dados acessados, base legal, segurança/auditoria, compartilhamento, retenção, direitos do titular e contato do DPO, sob as diretrizes da **ISMS** do HRMJ.
+  - **Aviso de 5 segundos em tela cheia** na máquina que será controlada antes de cada sessão remota (desktop ou terminal), com nome do controlador, código de segurança e contagem regressiva. A sessão só começa depois da contagem; o usuário pode interromper pelo ícone do iRemote na bandeja do sistema.
 - **Busca e Conexão Local por IP / Hostname (Sem Servidor) + Diretório AD**:
   - Conecte digitando o **código de 6 dígitos**, ou pesquise diretamente por **IP local** (`10.172.2.50`), **hostname / FQDN** (`SRV-TS01`), **OU/setor** ou **nome completo do usuário no Active Directory** — funcionando tanto via servidor/AD quanto diretamente na **LAN local** mesmo com o servidor offline.
   - Colar um IP ou hostname na aba de código alterna automaticamente para a busca por **IP / Hostname** (e vice-versa), com autocompletar de buscas recentes e botão **Limpar histórico** em **Configurações → Geral**.
@@ -178,9 +181,68 @@ cargo test --workspace
 # Console Web
 cargo test --manifest-path web/Cargo.toml
 
-# Frontend (TypeScript, i18n pt/en/zh, input hover, console e build)
+# Frontend (TypeScript, i18n PT-BR, input hover, console e build)
 cd client && npm test && npm run build
 ```
+
+## Histórico desta branch (`windows-msi-ptbr`)
+
+Esta branch mantém o fork [`FelipeMzero/airhand`](https://github.com/FelipeMzero/airhand) com foco em **Windows x64 corporativo**, instaladores **PT-BR (MSI/NSIS)**, **OTA automático** e integração **HRMJ / ISMS**. Todo push na branch dispara o workflow [`.github/workflows/windows-msi.yml`](.github/workflows/windows-msi.yml), que calcula a próxima versão patch, testa, gera os bundles e publica a release com tag e `SHA256SUMS.txt`.
+
+### Privacidade / LGPD e aviso de conexão (implementado nesta atualização)
+
+- **Política de Privacidade e LGPD** dentro de **Configurações → Sobre**, com texto completo em PT-BR: finalidade, dados e informações acessadas, base legal (LGPD — Lei nº 13.709/2018), segurança e auditoria, compartilhamento, retenção/eliminação, direitos do titular, responsabilidades do usuário e contato do DPO, sob as diretrizes da **ISMS** do HRMJ.
+- **Aviso de conexão remota iminente** na máquina controlada: overlay em tela cheia com nome do controlador, código de segurança, contagem regressiva de **5 segundos** e aviso de privacidade/ISMS. A sessão **só começa depois da contagem**, tanto para **controle de tela** quanto para **terminal remoto**. A janela do iRemote é trazida para frente automaticamente.
+- Arquivos principais:
+  - `client/src/lib/privacy-policy.ts` — texto da política;
+  - `client/src/components/IncomingWarningOverlay.tsx` — aviso em tela cheia;
+  - `client/src-tauri/src/host/gate.rs` — publica/limpa o aviso e aguarda os 5 segundos;
+  - `client/src-tauri/src/host/session.rs` e `client/src-tauri/src/host/terminal/mod.rs` — bloqueiam o início da sessão até o aviso terminar;
+  - `client/src-tauri/src/lib.rs` — abre/focaliza a janela quando o aviso aparece;
+  - `client/src/locales/pt.ts` e `client/src/styles.css` — textos e estilos.
+
+### Correções incluídas na v0.4.11
+
+| Correção | Detalhes |
+|---|---|
+| **i18n somente PT-BR** | O fallback de idioma passou a ser sempre `pt` (antes caía para `en`). Testes e comentários de `client/tests/i18n.test.ts` e `client/src/lib/i18n.ts` alinhados ao PT-BR como único idioma suportado. |
+| **Tauri 2.13.0** | `@tauri-apps/api` e `@tauri-apps/cli` fixados em `^2.13.0` no `client/package.json` + `package-lock.json`, alinhados ao crate Rust `tauri` 2.13.0 do `Cargo.lock`. |
+| **`kbd_hook` (Windows)** | Corrigida a liberação de teclas ao soltar fora da área remota (`take_remote_release` antes de `clear_swallowed`), sem perder o `PassAndReleaseAll`. Novo teste de regressão `releasing_non_swallowed_key_outside_remote_area_still_sends_release_all`. |
+| **Download do usbip-win2** | `client/scripts/fetch-usbip-win2.mjs` agora tenta **6 vezes** com backoff exponencial (5s, 10s, 20s, 40s, 80s) para tolerar 503 transitório do GitHub Releases; anotação TypeScript inválida removida do arquivo `.mjs`. |
+| **Workflow de build** | `prepare-release` calcula a versão patch, `build-iremote` roda `npm ci`, testes do client, testes Rust (proto/link), bundle do RustDesk, `npx tauri build --bundles msi,nsis` e testes `--release` do `kbd_hook`/`external`; `publish-release` publica os assets e o `SHA256SUMS.txt`. |
+
+### Release v0.4.11 (10/12/2026)
+
+- **Workflow run:** [48590490972](https://github.com/FelipeMzero/airhand/actions/runs/48590490972) — conclusão **success** (~28 min).
+- **Commit:** `4667a4c` (`Refine kbd_hook release logic and add regression test`).
+- **Release:** [v0.4.11](https://github.com/FelipeMzero/airhand/releases/tag/v0.4.11) — publicada como **Latest**, sem draft/prerelease.
+
+| Asset | Tamanho |
+|---|---|
+| `iRemote_0.4.11_x64-setup.exe` (NSIS/OTA) | 54.472.424 bytes |
+| `iRemote_0.4.11_x64_pt-BR.msi` (GPO) | 43.058.414 bytes |
+| `SHA256SUMS.txt` | 190 bytes |
+
+```text
+a556b6759f10cecfb0a81f8b96168bf3622c112a7fa69036451f1b0822fdd8f7  iRemote_0.4.11_x64-setup.exe
+50674487d37ee79f88ac2d49834f31dff848ff21b6e59bd64d2cd07665dab108  iRemote_0.4.11_x64_pt-BR.msi
+```
+
+O único aviso do CI é a deprecação do Node 20 nas actions (`checkout@v4`, `upload-artifact@v4`), que é apenas um annotation e não afeta a build.
+
+### Validação
+
+- `cd client && npm test` → **144 testes passando** (typecheck + testes do client).
+- `node --check client/scripts/fetch-usbip-win2.mjs` → OK.
+- Testes Rust de `kbd_hook` e `external` executados no CI com `cargo test --release --lib`.
+- Localmente, `cargo test` pode falhar por falta de `cmake` (build script do `opusic-sys`); o CI possui `cmake` e valida os testes Rust.
+
+### Notas operacionais locais (não versionadas)
+
+- `build-windows.ps1` é um auxiliar local de build e pode conter ajustes locais não commitados (ex.: `pause` no final).
+- `external/USBip-0.9.8.1-x64.exe` é baixado localmente para o bundle; **não** é versionado. SHA-256 conferido: `38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a`.
+
+---
 
 ## Licença
 

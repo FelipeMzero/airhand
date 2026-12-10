@@ -208,6 +208,17 @@ export interface PendingConsent {
   timeoutSecs: number;
 }
 
+/** Aviso de conexão remota iminente exibido na máquina controlada antes de a sessão começar */
+export interface IncomingWarning {
+  id: number;
+  name: string;
+  terminal: boolean;
+  safety: string;
+  seconds: number;
+  /** Quando o aviso começou (ms desde a época Unix) */
+  startedAt: number;
+}
+
 /** Status do aplicativo iRemote Externo (RustDesk) instalado neste Windows */
 export interface ExternalAppStatus {
   installed: boolean;
@@ -364,6 +375,8 @@ export interface HostState {
   canUninstall: boolean;
   /** Solicitação pendente de aceite interativo na tela */
   pendingConsent?: PendingConsent | null;
+  /** Aviso de conexão remota iminente exibido antes de a sessão começar */
+  incomingWarning?: IncomingWarning | null;
   /** Porta LAN direta ativa neste host */
   lanPort?: number | null;
   /** Permite pedidos interativos de aceite neste host */

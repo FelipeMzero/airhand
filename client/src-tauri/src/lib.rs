@@ -1389,8 +1389,15 @@ pub fn run() {
                     let prev_consent = host
                         .as_ref()
                         .and_then(|h: &status::HostView| h.pending_consent.as_ref().map(|c| c.id));
-                    if new_consent.is_some() && new_consent != prev_consent {
-                        // Traz a janela principal para frente para o usuário aceitar ou recusar imediatamente.
+                    let new_warning = view.incoming_warning.as_ref().map(|w| w.id);
+                    let prev_warning = host
+                        .as_ref()
+                        .and_then(|h: &status::HostView| h.incoming_warning.as_ref().map(|w| w.id));
+                    if (new_consent.is_some() && new_consent != prev_consent)
+                        || (new_warning.is_some() && new_warning != prev_warning)
+                    {
+                        // Traz a janela principal para frente para o usuário aceitar ou recusar
+                        // imediatamente (ou ver o aviso de conexão iminente).
                         let h2 = handle.clone();
                         let _ = handle.run_on_main_thread(move || open_console(&h2));
                     }

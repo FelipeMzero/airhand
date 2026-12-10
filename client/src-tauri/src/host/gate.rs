@@ -9,6 +9,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use airhand_link::host::{Admitted, Gate, Pairing, PairingState, PairingStore};
 use airhand_link::secure::{
@@ -19,7 +20,10 @@ use tokio::sync::oneshot;
 use tracing::{info, warn};
 
 use crate::config;
-use crate::status::{PendingConsent, StatusHub};
+use crate::status::{IncomingWarning, PendingConsent, StatusHub};
+
+/// Tempo do aviso exibido na tela da máquina controlada antes de a sessão remota começar.
+pub const INCOMING_WARNING: Duration = Duration::from_secs(5);
 
 struct PendingSlot {
     id: u64,
@@ -31,7 +35,59 @@ pub struct DesktopGate {
     pairing: Pairing,
     hub: StatusHub,
     next_consent_id: AtomicU64,
+    next_warning_id: AtomicU64,
     pending_consent: Mutex<Option<PendingSlot>>,
+}
+
+/// Mostra o aviso na tela da máquina controlada e o remove ao terminar (ou se a sessão for cancelada).
+struct IncomingGuard {
+    hub: StatusHub,
+    id: u64,
+}
+
+impl IncomingGuard {
+    fn show(hub: &StatusHub, id: u64, name: &str, safety: &str, terminal: bool) -> Self {
+        let name = if name.trim().is_empty() {
+            "Dispositivo remoto".to_string()
+        } else {
+            name.to_string()
+        };
+        hub.send_modify(|s| {
+            s.host.incoming_warning = Some(IncomingWarning {
+                id,
+                name,
+                terminal,
+                safety: safety.to_string(),
+                seconds: INCOMING_WARNING.as_secs() as u32,
+                started_at: unix_millis(),
+            });
+        });
+        Self {
+            hub: hub.clone(),
+            id,
+        }
+    }
+}
+
+impl Drop for IncomingGuard {
+    fn drop(&mut self) {
+        self.hub.send_modify(|s| {
+            if s.host
+                .incoming_warning
+                .as_ref()
+                .is_some_and(|w| w.id == self.id)
+            {
+                s.host.incoming_warning = None;
+            }
+        });
+    }
+}
+
+fn unix_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default()
 }
 
 /// 配对状态写进 config.toml，托盘里显示配对码、暂停了没有、配对过几个
@@ -85,6 +141,7 @@ impl DesktopGate {
             pairing,
             hub,
             next_consent_id: AtomicU64::new(1),
+            next_warning_id: AtomicU64::new(1),
             pending_consent: Mutex::new(None),
         })
     }
@@ -130,6 +187,14 @@ impl DesktopGate {
                 }
             });
         }
+    }
+
+    /// Aviso de conexão iminente na tela da máquina controlada: o usuário vê quem está
+    /// conectando e a sessão só começa depois de [`INCOMING_WARNING`].
+    pub async fn warn_incoming(&self, a: &Admitted) {
+        let id = self.next_warning_id.fetch_add(1, Ordering::Relaxed);
+        let _guard = IncomingGuard::show(&self.hub, id, &a.name, &a.safety, a.terminal);
+        tokio::time::sleep(INCOMING_WARNING).await;
     }
 
     /// 会话已经通过认证并开始：只显示加密握手中确认过的名称。服务器的 Incoming 不发布到列表。
@@ -317,6 +382,28 @@ mod tests {
         gate.new_pairing_code();
         assert!(!hub.borrow().host.pairing_locked);
         assert_ne!(hub.borrow().host.pairing.as_deref(), Some(code.as_str()));
+    }
+
+    /// O aviso mostra quem está conectando e é removido quando a espera termina (ou é cancelada);
+    /// um aviso mais novo não é apagado pelo mais antigo.
+    #[test]
+    fn the_incoming_warning_is_published_and_cleared() {
+        let hub = crate::status::new_hub();
+        let first = IncomingGuard::show(&hub, 1, "PC do suporte", "1234", false);
+        let warning = hub.borrow().host.incoming_warning.clone().unwrap();
+        assert_eq!(warning.id, 1);
+        assert_eq!(warning.name, "PC do suporte");
+        assert_eq!(warning.safety, "1234");
+        assert_eq!(warning.seconds, INCOMING_WARNING.as_secs() as u32);
+        assert!(!warning.terminal);
+        assert!(warning.started_at > 0);
+
+        let second = IncomingGuard::show(&hub, 2, "", "5678", true);
+        assert_eq!(hub.borrow().host.incoming_warning.as_ref().unwrap().name, "Dispositivo remoto");
+        drop(first);
+        assert_eq!(hub.borrow().host.incoming_warning.as_ref().unwrap().id, 2);
+        drop(second);
+        assert!(hub.borrow().host.incoming_warning.is_none());
     }
 
     /// 托盘里的配对过几个跟着变；更换控制码时全部忘掉

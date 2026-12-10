@@ -61,6 +61,9 @@ pub struct HostStatus {
     /// Pedido pendente de aceite interativo aguardando o usuário logado clicar em Aceitar / Recusar.
     #[serde(default)]
     pub pending_consent: Option<PendingConsent>,
+    /// Aviso de conexão remota iminente exibido na tela da máquina controlada.
+    #[serde(default)]
+    pub incoming_warning: Option<IncomingWarning>,
     /// Porta UDP/QUIC onde o host escuta conexões diretas LAN (sem servidor).
     #[serde(default)]
     pub lan_port: Option<u16>,
@@ -84,6 +87,24 @@ pub struct PendingConsent {
     pub timeout_secs: u32,
 }
 
+/// Aviso exibido na tela da máquina controlada antes de a sessão remota começar:
+/// o usuário vê quem está conectando e a sessão só começa depois da contagem.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IncomingWarning {
+    pub id: u64,
+    /// Nome do controlador (vem do handshake).
+    pub name: String,
+    /// Terminal remoto (sem imagem) em vez de controle de tela.
+    pub terminal: bool,
+    /// Código de segurança do handshake, para o usuário confirmar a origem.
+    pub safety: String,
+    /// Quantos segundos o aviso fica na tela.
+    pub seconds: u32,
+    /// Quando o aviso começou (ms desde a época Unix).
+    pub started_at: u64,
+}
+
 impl Default for HostStatus {
     fn default() -> Self {
         Self {
@@ -97,6 +118,7 @@ impl Default for HostStatus {
             prevent_sleep: None,
             remote_terminal: None,
             pending_consent: None,
+            incoming_warning: None,
             lan_port: None,
             allow_consent: None,
             has_local_password: false,
@@ -172,6 +194,8 @@ pub struct HostView {
     pub can_uninstall: bool,
     /// Solicitação interativa de acesso pendente (Aceitar / Recusar).
     pub pending_consent: Option<PendingConsent>,
+    /// Aviso de conexão remota iminente exibido na tela da máquina controlada.
+    pub incoming_warning: Option<IncomingWarning>,
     /// Porta LAN direta ativa nesta máquina (ex.: 4435).
     pub lan_port: Option<u16>,
     /// Permite aceite interativo nesta máquina.
@@ -265,6 +289,7 @@ impl HostView {
             user_install: user_install(st),
             can_uninstall: can_uninstall(),
             pending_consent: h.pending_consent.clone(),
+            incoming_warning: h.incoming_warning.clone(),
             lan_port: h.lan_port,
             allow_consent: h.allow_consent,
             has_local_password: h.has_local_password,

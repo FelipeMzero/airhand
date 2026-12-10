@@ -152,6 +152,13 @@ impl Platform for TerminalSession {
     }
 
     async fn start(&mut self, _start: Start) -> Result<()> {
+        // A tela pode estar apagada: acorda para o usuário conseguir ver o aviso.
+        power::wake_display();
+        // Aviso na tela da máquina controlada antes de abrir o terminal (mesmo tempo do desktop).
+        if let Some((gate, _, admitted)) = &self.identity {
+            let (gate, admitted) = (gate.clone(), admitted.clone());
+            gate.warn_incoming(&admitted).await;
+        }
         self._up = Some(power::stay_up());
         let (hostname, os) = crate::sysinfo::host_identity();
         info!(session_id = self.session_id, "terminal session starting");

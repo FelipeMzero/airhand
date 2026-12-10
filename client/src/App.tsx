@@ -3,6 +3,7 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ConsentDialog } from "./components/ConsentDialog";
 import { GridView } from "./components/GridView";
 import { HomeView } from "./components/HomeView";
+import { IncomingWarningOverlay } from "./components/IncomingWarningOverlay";
 import { Popouts } from "./components/PopoutView";
 import { SessionView } from "./components/SessionView";
 import { SettingsView } from "./components/SettingsView";
@@ -475,6 +476,7 @@ function Main() {
       </main>
       <ConfirmDialog />
       <ConsentDialog />
+      <IncomingWarningOverlay />
       {/* 放在单独窗口里的显示器：界面渲染到那些窗口里（portal） */}
       <Popouts />
     </div>

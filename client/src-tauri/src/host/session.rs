@@ -581,6 +581,12 @@ impl Platform for Desktop {
         if !dark {
             power::wake_display();
         }
+        // Aviso na tela da máquina controlada: o usuário vê quem está conectando e a sessão
+        // só começa depois da contagem (o mesmo vale para o terminal remoto).
+        if let Some((gate, _, admitted)) = &self.identity {
+            let (gate, admitted) = (gate.clone(), admitted.clone());
+            gate.warn_incoming(&admitted).await;
+        }
         let (mut displays, codecs, env_notice, encoder_notice) = tokio::task::spawn_blocking(|| {
             (
                 capture::displays(),

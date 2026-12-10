@@ -21,6 +21,7 @@ import { hostAction } from "../lib/actions";
 import { t, useT } from "../lib/i18n";
 import { problemText, updateProblemText } from "../lib/messages";
 import { OS } from "../lib/platform";
+import { PRIVACY_POLICY } from "../lib/privacy-policy";
 import { normalizeFingerprint, validServer } from "../lib/server-config";
 import { serverStatus, store, useStore, type SettingsSection } from "../lib/store";
 import { THEMES, setThemePref, useResolvedTheme, useThemePref, type ThemePref } from "../lib/theme";
@@ -1489,6 +1490,19 @@ function AboutPage() {
       <div style={{ marginBottom: 16 }}>
         <BrandLogos />
       </div>
+
+      {/* Política de Privacidade / LGPD para a equipe de TI do HRMJ sob a ISMS */}
+      <Group title={t("privacy.title")} foot={t("privacy.updated")}>
+        <div className="row">
+          <div className="row-text">
+            <div className="row-desc">{t("privacy.summary")}</div>
+          </div>
+        </div>
+        <details className="privacy-details">
+          <summary>{t("privacy.open")}</summary>
+          <div className="privacy-body">{PRIVACY_POLICY}</div>
+        </details>
+      </Group>
 
       {web && app?.authUser && (
         <Group title={app.authUser}>
