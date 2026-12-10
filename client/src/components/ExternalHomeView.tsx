@@ -842,7 +842,7 @@ function ExternalSavedPeers({ engine }: { engine: ExternalEngineState | null }) 
     store.setExternalEngine(next);
   };
 
-  const localeTag = getLang() === "zh" ? "zh-CN" : getLang() === "pt" ? "pt-BR" : "en";
+  const localeTag = getLang() === "pt" ? "pt-BR" : "en";
 
   return (
     <section className="devices" aria-labelledby="ext-devices-title">

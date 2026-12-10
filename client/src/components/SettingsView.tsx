@@ -18,7 +18,7 @@ import {
   type UpdateStatus,
 } from "../lib/api";
 import { hostAction } from "../lib/actions";
-import { setLang, t, useLang, useT, type Lang, type MsgKey } from "../lib/i18n";
+import { t, useT } from "../lib/i18n";
 import { problemText, updateProblemText } from "../lib/messages";
 import { OS } from "../lib/platform";
 import { normalizeFingerprint, validServer } from "../lib/server-config";
@@ -45,7 +45,7 @@ import { BrandLogos } from "./BrandLogos";
 import { fmtExternalId } from "./ExternalHomeView";
 import { Logo } from "./Logo";
 
-const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings }[] = [
+const SECTIONS: { id: SettingsSection; label: string; icon: typeof IconSettings }[] = [
   { id: "general", label: "settings.general", icon: IconSettings },
   { id: "host", label: "settings.host", icon: IconMonitor },
   { id: "server", label: "settings.server", icon: IconServer },

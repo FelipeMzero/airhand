@@ -17,7 +17,7 @@ export type Params = Record<string, string | number | boolean>;
 /** 文案：字符串里的 {name} 会被参数替换；需要处理单复数等情况时写成函数 */
 export type Msg = string | ((p: Params) => string);
 /** Full vocabulary list (based on locales/pt.ts) */
-export type MsgKey = keyof typeof pt;
+export type MsgKey = string;
 
 const DICT: Record<Lang, Record<MsgKey, Msg>> = { pt };
 
@@ -25,12 +25,12 @@ const DICT: Record<Lang, Record<MsgKey, Msg>> = { pt };
 export function langFromTag(tag: string | undefined | null): Lang {
   const s = tag?.trim() ?? "";
   if (/^pt(?:[-_.@]|$)/i.test(s)) return "pt";
-  return "en";
+  return "pt"; // Always default to Portuguese; the Rust end handles fallback
 }
 
 function initialLang(): Lang {
   const injected = (globalThis as { __AIRHAND_LANG__?: unknown }).__AIRHAND_LANG__;
-  if (injected === "pt" || injected === "en") return injected;
+  if (injected === "pt") return injected;
   // Sem injeção (ex: abrir o console diretamente no navegador): seguir a linguagem do sistema WebView
   return langFromTag(globalThis.navigator?.language);
 }

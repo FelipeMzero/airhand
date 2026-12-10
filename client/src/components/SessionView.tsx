@@ -10,7 +10,7 @@ import {
 } from "react";
 import { closeTab, fmtCode, toggleFullscreen } from "../lib/actions";
 import { api, MOUSE_MODES, type MouseMode } from "../lib/api";
-import { getLang, t, useT } from "../lib/i18n";
+import { t, useT } from "../lib/i18n";
 import { LocalFiles } from "../lib/files";
 import { gamepads } from "../lib/gamepad";
 import { errorText, gamepadHint, noticeText, problemText, sessionStateText } from "../lib/messages";
@@ -954,7 +954,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
                     names: s.remoteFiles.items
                       .slice(0, 3)
                       .map((i) => i.path[0])
-                      .join(getLang() === "zh" ? "、" : ", ")
+                      .join(", ")
                       .concat(s.remoteFiles.items.length > 3 ? "…" : ""),
                   })}
             </span>
