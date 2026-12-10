@@ -40,15 +40,25 @@ O **iRemote** é uma solução de acesso remoto de alto desempenho baseada em **
 
 ---
 
-## Downloads (Windows x64 — PT-BR)
+## Downloads (Windows x86 e x64 — PT-BR)
 
 Baixe sempre a versão mais recente na aba [Releases (`Latest`)](https://github.com/FelipeMzero/airhand/releases/latest):
 
-- **iRemote Local — Instalador completo / OTA (NSIS `.exe`):** `iRemote_<versão>_x64-setup.exe`
-- **iRemote Local — Instalador corporativo / GPO (MSI `.msi`):** `iRemote_<versão>_x64_pt-BR.msi`
-- **iRemote Externo — RustDesk sem servidor (NSIS `.exe`):** `iRemote-Externo_<versão>_x64-setup.exe`
+### iRemote Local
 
-Consulte [docs/instalador-windows.md](docs/instalador-windows.md) para parâmetros de implantação silenciosa (`/S /AllUsers /SERVER=... /VDD /NOUSBIP`).
+- **x64 — Instalador completo / OTA (NSIS `.exe`):** `iRemote_<versão>_x64-setup.exe`
+- **x64 — Instalador corporativo / GPO (MSI `.msi`):** `iRemote_<versão>_x64_pt-BR.msi`
+- **x86 — Instalador completo / OTA (NSIS `.exe`):** `iRemote_<versão>_x86-setup.exe`
+- **x86 — Instalador corporativo / GPO (MSI `.msi`):** `iRemote_<versão>_x86_pt-BR.msi`
+
+### iRemote Externo (baseado no RustDesk)
+
+- **x64 — Instalador sem servidor (NSIS `.exe`):** `iRemote-Externo_<versão>_x64-setup.exe`
+- **x86 — Instalador sem servidor (NSIS `.exe`):** `iRemote-Externo_<versão>_x86-setup.exe`
+
+Consulte [docs/instalador-windows.md](docs/instalador-windows.md) para parâmetros de implantação silenciosa (`/S /AllUsers /SERVER=... /VDD /NOUSBIP`) e para a nova opção `-Architectures` do script de build (`x64`, `x86` ou `x64,x86`).
+
+> **Versão mínima suportada:** Windows 7 (com WebView2 Runtime) para x64 e x86. O Windows XP requer um caminho de código separado ("modo legado") que ainda não está implementado nesta branch.
 
 ---
 

@@ -19,6 +19,7 @@ param(
     [string]$Fingerprint = "98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2",
     [string]$UpdateRepo = "",
     [string]$Bundles = "msi,nsis",
+    [string]$Architectures = "x64,x86",
     [switch]$SkipTests,
     [switch]$SkipNpmInstall
 )
@@ -159,6 +160,80 @@ if ($Fingerprint) {
     }
 }
 
+# Valida arquiteturas solicitadas (x64 e/ou x86, separados por vírgula)
+$RequestedArchitectures = ($Architectures -split ',').ForEach({ $_.Trim() }) | Where-Object { $_ -ne '' }
+if ($RequestedArchitectures.Count -eq 0) {
+    Write-Fail "Nenhuma arquitetura válida informada em -Architectures. Use 'x64', 'x86' ou 'x64,x86'."
+    exit 1
+}
+foreach ($arch in $RequestedArchitectures) {
+    if ($arch -notin @('x64', 'x86')) {
+        Write-Fail "Arquitetura inválida: '$arch'. Use 'x64' ou 'x86'."
+        exit 1
+    }
+}
+Write-Host "  Arquiteturas solicitadas: $($RequestedArchitectures -join ', ')" -ForegroundColor Green
+
+# Mapeia arquitetura do instalador para target Rust do cargo
+function Get-CargoTarget([string]$Arch) {
+    if ($arch -eq 'x64') { return 'x86_64-pc-windows-msvc' }
+    if ($arch -eq 'x86') { return 'i686-pc-windows-msvc' }
+    throw "Arquitetura não mapeada: $arch"
+}
+
+# Configura o ambiente MSVC (cl.exe/link.exe) para a arquitetura solicitada,
+# necessário para compilar dependências C (openh264, opus, ring, etc.) em x86 e x64.
+function Enter-MsvcEnvironment([string]$Arch) {
+    $vsArch = if ($Arch -eq 'x86') { 'x86' } else { 'amd64' }
+
+    # Tenta localizar o vswhere.exe
+    $vswherePaths = @(
+        "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe",
+        "${env:ProgramFiles}\Microsoft Visual Studio\Installer\vswhere.exe"
+    )
+    $vswhere = $null
+    foreach ($p in $vswherePaths) {
+        if (Test-Path $p) { $vswhere = $p; break }
+    }
+
+    $vcVarsBat = $null
+    if ($vswhere) {
+        $vsInstallDir = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.BuildTools -property installationPath 2>$null
+        if ($vsInstallDir) {
+            $candidate = Join-Path $vsInstallDir "VC\Auxiliary\Build\vcvarsall.bat"
+            if (Test-Path $candidate) { $vcVarsBat = $candidate }
+        }
+    }
+    if (-not $vcVarsBat) {
+        # Caminhos padrão de fallback
+        foreach ($base in @("${env:ProgramFiles(x86)}\Microsoft Visual Studio", "${env:ProgramFiles}\Microsoft Visual Studio")) {
+            $candidate = Join-Path $base "VC\Auxiliary\Build\vcvarsall.bat"
+            if (Test-Path $candidate) { $vcVarsBat = $candidate; break }
+        }
+    }
+
+    if (-not $vcVarsBat) {
+        Write-Warn "vcvarsall.bat não encontrado. O build para '$Arch' pode falhar se cl.exe/link.exe não estiverem no PATH."
+        return
+    }
+
+    Write-Host "  Configurando ambiente MSVC ($vsArch) via $vcVarsBat" -ForegroundColor DarkGray
+    # Executa vcvarsall.bat e captura as variáveis de ambiente que ele define
+    $cmd = """$vcVarsBat"" $vsArch && set"
+    $envOutput = cmd /c $cmd 2>$null
+    foreach ($line in $envOutput) {
+        if ($line -match '^([^=]+)=(.*)$') {
+            $name = $matches[1]
+            $value = $matches[2]
+            # Só sobrescreve variáveis relevantes do MSVC
+            if ($name -in @('PATH','INCLUDE','LIB','LIBPATH','CL','TMP','TEMP') -or $name -like 'VC*') {
+                $env:$name = $value
+            }
+        }
+    }
+    Write-Host "  Ambiente MSVC configurado para $vsArch." -ForegroundColor DarkGray
+}
+
 # Garante uso da toolchain MSVC no Windows (necessária para /DELAYLOAD:mfplat.dll e CRT estático)
 $rustupExe = Find-Executable "rustup"
 if ($rustupExe) {
@@ -185,38 +260,70 @@ try {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 
-    Write-Step "Compilando os instaladores Windows ($Bundles) do iRemote (servidor: $Server)"
-    $env:AIRHAND_SERVER = $Server
-    $env:AIRHAND_SERVER_FP = $Fingerprint
-    if ($UpdateRepo) {
-        $env:AIRHAND_UPDATE_REPO = $UpdateRepo
-    } else {
-        Remove-Item Env:AIRHAND_UPDATE_REPO -ErrorAction SilentlyContinue
+    $AllArtifacts = @()
+    $BuildFailed = $false
+
+    foreach ($arch in $RequestedArchitectures) {
+        $cargoTarget = Get-CargoTarget -Arch $arch
+        Write-Step "Compilando instaladores Windows ($Bundles) para $arch (target Rust: $cargoTarget) — servidor: $Server"
+
+        # Configura o ambiente MSVC (cl.exe/link.exe) para a arquitetura alvo
+        Enter-MsvcEnvironment -Arch $arch
+
+        $env:AIRHAND_SERVER = $Server
+        $env:AIRHAND_SERVER_FP = $Fingerprint
+        if ($UpdateRepo) {
+            $env:AIRHAND_UPDATE_REPO = $UpdateRepo
+        } else {
+            Remove-Item Env:AIRHAND_UPDATE_REPO -ErrorAction SilentlyContinue
+        }
+        $env:CARGO_BUILD_TARGET = $cargoTarget
+
+        & npx tauri build --bundles $Bundles
+        if ($LASTEXITCODE -ne 0) {
+            Write-Fail "Falha na compilação para a arquitetura '$arch' (target: $cargoTarget)."
+            $BuildFailed = $true
+            continue
+        }
+
+        $bundleRoot = Join-Path $ClientDir "src-tauri\target\release\bundle"
+        $archArtifacts = @()
+        $archArtifacts += Get-ChildItem -Path (Join-Path $bundleRoot "nsis") -Filter "*-setup.exe" -ErrorAction SilentlyContinue
+        $archArtifacts += Get-ChildItem -Path (Join-Path $bundleRoot "msi") -Filter "*.msi" -ErrorAction SilentlyContinue
+
+        foreach ($art in $archArtifacts) {
+            $AllArtifacts += [pscustomobject]@{
+                Path = $art.FullName
+                Arch = $arch
+                SizeMB = [Math]::Round($art.Length / 1MB, 2)
+                Hash = (Get-FileHash -Algorithm SHA256 -Path $art.FullName).Hash.ToLowerInvariant()
+            }
+        }
     }
 
-    & npx tauri build --bundles $Bundles
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($BuildFailed) {
+        Write-Fail "Uma ou mais arquiteturas falharam na compilação."
+        exit 1
+    }
 
-    $bundleRoot = Join-Path $ClientDir "src-tauri\target\release\bundle"
-    $artifacts = @()
-    $artifacts += Get-ChildItem -Path (Join-Path $bundleRoot "nsis") -Filter "*-setup.exe" -ErrorAction SilentlyContinue
-    $artifacts += Get-ChildItem -Path (Join-Path $bundleRoot "msi") -Filter "*.msi" -ErrorAction SilentlyContinue
-
-    if ($artifacts.Count -gt 0) {
+    if ($AllArtifacts.Count -gt 0) {
         Write-Host ""
         Write-Host "============================================================" -ForegroundColor Green
         Write-Host " Instaladores Windows do iRemote gerados com sucesso!" -ForegroundColor Green
-        foreach ($art in $artifacts) {
-            $hash = (Get-FileHash -Algorithm SHA256 -Path $art.FullName).Hash.ToLowerInvariant()
-            $sizeMb = [Math]::Round($art.Length / 1MB, 2)
-            Write-Host " Arquivo : $($art.FullName) ($sizeMb MB)" -ForegroundColor Green
-            Write-Host " SHA-256 : $hash" -ForegroundColor Green
+        foreach ($art in $AllArtifacts | Sort-Object Arch, Path) {
+            Write-Host " Arquivo : $($art.Path) ($($art.SizeMB) MB, $($art.Arch))" -ForegroundColor Green
+            Write-Host " SHA-256 : $($art.Hash)" -ForegroundColor Green
         }
         Write-Host " Servidor: $Server" -ForegroundColor Green
+        Write-Host " Arquiteturas: $($RequestedArchitectures -join ', ')" -ForegroundColor Green
         Write-Host "============================================================" -ForegroundColor Green
     } else {
-        Write-Warn "Build finalizado, mas nenhum instalador foi encontrado em $bundleRoot."
+        Write-Warn "Build finalizado, mas nenhum instalador foi encontrado."
     }
 } finally {
     Pop-Location
+    # Limpa variável de ambiente do cargo target após o build
+    if ($env:CARGO_BUILD_TARGET) { Remove-Item Env:CARGO_BUILD_TARGET -ErrorAction SilentlyContinue }
 }
+
+pause

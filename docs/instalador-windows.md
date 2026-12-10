@@ -33,7 +33,11 @@ Esta edição do instalador foi otimizada **exclusivamente para Windows (x64)** 
 ### Pré-requisitos
 
 1. **Node.js 20+**: `winget install OpenJS.NodeJS.LTS`
-2. **Rust (toolchain MSVC)**: `winget install Rustlang.Rustup` e `rustup toolchain install stable-x86_64-pc-windows-msvc`
+2. **Rust (toolchain MSVC)**: `winget install Rustlang.Rustup` e instale os targets:
+   ```powershell
+   rustup toolchain install stable-x86_64-pc-windows-msvc
+   rustup target add i686-pc-windows-msvc   # para build x86 (32 bits)
+   ```
 3. **CMake**: `winget install Kitware.CMake`
 4. **Visual Studio 2022 Build Tools (C++)**:
    ```powershell
@@ -46,7 +50,17 @@ Esta edição do instalador foi otimizada **exclusivamente para Windows (x64)** 
 Na pasta raiz do repositório (`airhand`), execute:
 
 ```powershell
+# Ambos x64 e x86 (padrão)
 .\build-windows.ps1
+
+# Apenas x64
+.\build-windows.ps1 -Architectures x64
+
+# Apenas x86
+.\build-windows.ps1 -Architectures x86
+
+# Com impressão digital do servidor e arquitetura específica
+.\build-windows.ps1 -Server "10.172.2.181:4433" -Fingerprint "<64-digitos-hex>" -Architectures x64,x86
 ```
 
 Para fixar também a impressão digital SHA-256 do certificado do servidor `10.172.2.181`:
@@ -59,7 +73,9 @@ O instalador final será gerado em:
 
 ```text
 client\src-tauri\target\release\bundle\nsis\iRemote_<versão>_x64-setup.exe
+client\src-tauri\target\release\bundle\nsis\iRemote_<versão>_x86-setup.exe
 client\src-tauri\target\release\bundle\msi\iRemote_<versão>_x64_pt-BR.msi
+client\src-tauri\target\release\bundle\msi\iRemote_<versão>_x86_pt-BR.msi
 ```
 
 ---
