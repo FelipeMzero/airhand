@@ -33,7 +33,7 @@ function writeNsh() {
   if (!existsSync(nsh) || readFileSync(nsh, "utf8") !== text) writeFileSync(nsh, text);
 }
 
-async function sleep(ms: number) {
+async function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
