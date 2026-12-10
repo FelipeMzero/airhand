@@ -517,8 +517,11 @@ impl HookState {
                         Decision::SwallowSilent
                     };
                 }
+                // take_remote_release() deve ser chamado ANTES de clear_swallowed(), pois este último
+                // zera remote_needs_release quando swallowed_count chega a 0.
+                let needs_release = self.take_remote_release();
                 if self.clear_swallowed(idx) {
-                    return if self.take_remote_release() {
+                    return if needs_release {
                         Decision::SwallowSilentAndReleaseAll
                     } else {
                         Decision::SwallowSilent
