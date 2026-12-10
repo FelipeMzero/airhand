@@ -517,10 +517,12 @@ impl HookState {
                         Decision::SwallowSilent
                     };
                 }
-                // take_remote_release() deve ser chamado ANTES de clear_swallowed(), pois este último
-                // zera remote_needs_release quando swallowed_count chega a 0.
-                let needs_release = self.take_remote_release();
-                if self.clear_swallowed(idx) {
+                // Só consome remote_needs_release se a tecla realmente foi engolida. clear_swallowed()
+                // zera a flag quando swallowed_count chega a 0, então take_remote_release() precisa
+                // vir antes; se a tecla não foi engolida, a flag fica para o PassAndReleaseAll abaixo.
+                if self.swallowed[idx] {
+                    let needs_release = self.take_remote_release();
+                    self.clear_swallowed(idx);
                     return if needs_release {
                         Decision::SwallowSilentAndReleaseAll
                     } else {
@@ -1235,6 +1237,22 @@ mod tests {
         assert_eq!(
             st.process(VK_LWIN, 0x5B, true, false, false),
             Decision::SwallowSilent
+        );
+    }
+
+    #[test]
+    fn releasing_non_swallowed_key_outside_remote_area_still_sends_release_all() {
+        let mut st = HookState::new();
+        // Segura AltLeft dentro da área remota (keydown engolido → remote_needs_release = true)
+        assert!(matches!(
+            st.process(VK_LMENU, 0x38, false, true, true),
+            Decision::Swallow(NativeKeyEvent::Key { code: "AltLeft", down: true, .. })
+        ));
+        // Solta uma tecla que NÃO foi engolida (Shift) já fora da área remota:
+        // a flag de release não pode ser consumida à toa; o remoto ainda precisa receber ReleaseAll.
+        assert_eq!(
+            st.process(VK_LSHIFT, 0x2A, false, false, false),
+            Decision::PassAndReleaseAll
         );
     }
 

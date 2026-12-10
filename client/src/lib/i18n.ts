@@ -1,7 +1,7 @@
 // Interface language: only Portuguese (Brazil).
 //
 // The current language is decided by the Rust end (selected and recorded in config.toml's language field,
-// if not selected, it follows the system language; if not Portuguese, use English.
+// if not selected, it follows the system language; if not Portuguese, use Portuguese as fallback.
 // The language can also be changed from the tray menu, but will always default to Portuguese.
 // Open the console via window.__AIRHAND_LANG__ injection, subsequent switching via "lang-changed" event sync.
 // Switching calls api.setLanguage, recorded by the Rust end in the config file (web console has no config file, not saved).

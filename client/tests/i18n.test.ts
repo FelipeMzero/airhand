@@ -1,7 +1,6 @@
 // Interface language: only Portuguese (Brazil).
-// Interface language: only Portuguese (Brazil).
 // The current language is decided by the Rust end (selected and recorded in config.toml's language field,
-// if not selected, it follows the system language; if not Portuguese, use English).
+// if not selected, it follows the system language; if not Portuguese, use Portuguese as fallback).
 // The language can also be changed from the tray menu, but will always default to Portuguese.
 // Open the console via window.__AIRHAND_LANG__ injection, subsequent switching via "lang-changed" event sync.
 // Switching calls api.setLanguage, recorded by the Rust end in the config file (web console has no config file, not saved).
@@ -12,7 +11,7 @@ import { getLang, langFromTag, setLang, t, type MsgKey } from "../src/lib/i18n.t
 
 // Interface language: only Portuguese (Brazil).
 // The current language is decided by the Rust end (selected and recorded in config.toml's language field,
-// if not selected, it follows the system language; if not Portuguese, use English).
+// if not selected, it follows the system language; if not Portuguese, use Portuguese as fallback).
 
 test("linguagem suporta apenas Português (Brasil)", () => {
   // Only pt is supported; every tag falls back to pt
@@ -30,7 +29,7 @@ test("tags de linguagem caem para 'pt'", () => {
   assert.equal(langFromTag("pt_BR"), "pt");
 });
 
-test("tags de linguagem caem para 'pt'", () => {
+test("tags de linguagem não-portuguesas caem para 'pt'", () => {
   // Non-Portuguese tags fall back to Portuguese (the only supported language)
   assert.equal(langFromTag("en-US"), "pt");
   assert.equal(langFromTag("fr-FR"), "pt");
