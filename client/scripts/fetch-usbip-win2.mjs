@@ -33,9 +33,13 @@ function writeNsh() {
   if (!existsSync(nsh) || readFileSync(nsh, "utf8") !== text) writeFileSync(nsh, text);
 }
 
+async function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function download() {
   let last;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 6; attempt++) {
     try {
       const res = await fetch(URL, { redirect: "follow", signal: AbortSignal.timeout(300_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
@@ -43,6 +47,10 @@ async function download() {
     } catch (e) {
       last = e;
       console.warn(`usbip-win2: download attempt ${attempt} failed: ${e.message ?? e}`);
+      if (attempt < 6) {
+        // Backoff exponencial simples: 5s, 10s, 20s, 40s, 80s
+        await sleep(Math.min(5000 * 2 ** (attempt - 1), 80000));
+      }
     }
   }
   throw last;
