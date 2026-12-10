@@ -15,12 +15,12 @@ import { getLang, langFromTag, setLang, t, type MsgKey } from "../src/lib/i18n.t
 // if not selected, it follows the system language; if not Portuguese, use English).
 
 test("linguagem suporta apenas Português (Brasil)", () => {
-  // Only pt is supported; other tags fall back to pt or en
+  // Only pt is supported; every tag falls back to pt
   assert.equal(langFromTag("pt"), "pt");
   assert.equal(langFromTag("pt-BR"), "pt");
-  assert.equal(langFromTag("en"), "en");
-  assert.equal(langFromTag("zh"), "en"); // fallback to en
-  assert.equal(langFromTag(""), "en");
+  assert.equal(langFromTag("en"), "pt"); // fallback to pt
+  assert.equal(langFromTag("zh"), "pt"); // fallback to pt
+  assert.equal(langFromTag(""), "pt"); // fallback to pt
 });
 
 test("tags de linguagem caem para 'pt'", () => {
@@ -30,10 +30,10 @@ test("tags de linguagem caem para 'pt'", () => {
   assert.equal(langFromTag("pt_BR"), "pt");
 });
 
-test("tags de linguagem caem para 'en'", () => {
-  // Non-Portuguese tags fall back to English
-  assert.equal(langFromTag("en-US"), "en");
-  assert.equal(langFromTag("fr-FR"), "en");
-  assert.equal(langFromTag("ja"), "en");
-  assert.equal(langFromTag("zh"), "en");
+test("tags de linguagem caem para 'pt'", () => {
+  // Non-Portuguese tags fall back to Portuguese (the only supported language)
+  assert.equal(langFromTag("en-US"), "pt");
+  assert.equal(langFromTag("fr-FR"), "pt");
+  assert.equal(langFromTag("ja"), "pt");
+  assert.equal(langFromTag("zh"), "pt");
 });

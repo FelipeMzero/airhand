@@ -6,7 +6,7 @@
 // Open the console via window.__AIRHAND_LANG__ injection, subsequent switching via "lang-changed" event sync.
 // Switching calls api.setLanguage, recorded by the Rust end in the config file (web console has no config file, not saved).
 // Vocabulary is in src/locales/.
-// NOTE: Only pt-BR is supported; other languages automatically fall back to en.
+// NOTE: Only pt-BR is supported; other languages automatically fall back to pt.
 
 import { useSyncExternalStore } from "react";
 import pt from "../locales/pt.ts";
@@ -21,7 +21,7 @@ export type MsgKey = string;
 
 const DICT: Record<Lang, Record<MsgKey, Msg>> = { pt };
 
-/** Rust i18n::Lang::from_tag rule adapted: only Portuguese is supported, others fall back to English */
+/** Rust i18n::Lang::from_tag rule adapted: only Portuguese is supported, others fall back to Portuguese */
 export function langFromTag(tag: string | undefined | null): Lang {
   const s = tag?.trim() ?? "";
   if (/^pt(?:[-_.@]|$)/i.test(s)) return "pt";
