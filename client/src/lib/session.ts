@@ -398,15 +398,18 @@ export class RemoteSession implements GamepadTarget {
     input.onHoverChange = (hovered) => {
       // Notifica App.tsx para ligar/desligar o gancho WH_KEYBOARD_LL conforme o mouse entra/sai da tela remota
       this.emit();
-      // Em tela cheia, captura teclas de sistema (Win/Alt+Tab) somente enquanto o mouse estiver na tela remota
-      // e a captura de atalhos do Windows estiver ativada.
+      // Captura teclas de sistema (Win/Alt+Tab) somente enquanto o mouse estiver na tela remota
+      // e a captura de atalhos do Windows estiver ativada. Não exige mais tela cheia completa,
+      // basta o mouse estar dentro da área de compartilhamento.
       const doc = screen.ownerDocument;
       const kb = (doc?.defaultView?.navigator as (Navigator & {
         keyboard?: { lock?: () => Promise<void>; unlock?: () => void };
       }) | undefined)?.keyboard;
       if (!kb) return;
       const st = store.get();
-      if (hovered && doc?.fullscreenElement && st.captureSystemKeys && !st.grabPaused) {
+      // Mouse na área remota E captura de sistema ativada E não pausado
+      const captureEnabled = hovered && st.captureSystemKeys && !st.grabPaused;
+      if (captureEnabled) {
         void kb.lock?.().catch(() => {});
       } else if (!hovered) {
         kb.unlock?.();
@@ -1524,10 +1527,22 @@ export class RemoteSession implements GamepadTarget {
   }
 
   /** Encaminha uma tecla do Windows interceptada pelo gancho nativo WH_KEYBOARD_LL. */
-  handleNativeKey(code: string, down: boolean, mods?: NativeKeyMods): boolean {
+  handleNativeKey(code: string, down: boolean, mods?: NativeKeyMods, windowLabel?: string): boolean {
     if ((!this.interactive && this.popouts.size === 0) || this.state !== "live" || this.sid === null) return false;
-    this.input.handleNativeKey(code, down, mods);
+    const popoutInput = windowLabel ? this.popoutInputFor(windowLabel) : null;
+    (popoutInput ?? this.input).handleNativeKey(code, down, mods);
     return true;
+  }
+
+  /** Entrada do monitor popout cuja janela Tauri tem este label (null se não for desta sessão) */
+  private popoutInputFor(label: string) {
+    for (const d of this.popouts.values()) if (d.popout.label === label) return d.input;
+    return null;
+  }
+
+  /** Esta sessão possui o popout com este label de janela */
+  ownsPopout(label: string): boolean {
+    return this.popoutInputFor(label) !== null;
   }
 
   /** Dispara Ctrl+Alt+Del (SendSAS real no host Windows). */

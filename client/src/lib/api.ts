@@ -272,11 +272,23 @@ export interface NativeKeyMods {
 
 /** Evento emitido pelo gancho nativo WH_KEYBOARD_LL (desktop Windows) */
 export type NativeKeyEvent =
-  | { kind: "key"; code: string; down: boolean; mods: NativeKeyMods }
-  | { kind: "sas" }
+  | { kind: "key"; code: string; down: boolean; mods: NativeKeyMods; windowLabel?: string }
+  | { kind: "sas"; windowLabel?: string }
   | { kind: "escapeGrab" }
-  | { kind: "toggleGame" }
+  | { kind: "toggleGame"; windowLabel?: string }
   | { kind: "releaseAll" };
+
+/**
+ * Área de vídeo remoto de uma janela (pixels físicos relativos à área cliente da janela Tauri `label`).
+ * O gancho nativo só intercepta atalhos enquanto o cursor estiver dentro de um destes retângulos.
+ */
+export interface RemoteViewportRect {
+  label: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 /** Resultado do diagnóstico rápido de rede (Relay + LAN + DNS) */
 export interface NetworkDiagnostics {
@@ -848,6 +860,8 @@ export interface Backend {
   diagnoseNetwork?(): Promise<NetworkDiagnostics>;
   /** Ativa ou desativa a captura nativa de atalhos de teclado do Windows (WH_KEYBOARD_LL, somente desktop) */
   setKeyboardGrab?(enabled: boolean): Promise<void>;
+  /** Atualiza a captura nativa + retângulos das áreas remotas (isolamento estrito por posição do cursor, somente desktop) */
+  setKeyboardGrabState?(enabled: boolean, viewports: RemoteViewportRect[]): Promise<void>;
   /** Assina eventos de atalhos do Windows capturados nativamente pelo gancho WH_KEYBOARD_LL (somente desktop) */
   onNativeKey?(cb: (ev: NativeKeyEvent) => void): () => void;
   /**

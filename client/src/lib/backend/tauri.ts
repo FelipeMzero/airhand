@@ -17,6 +17,7 @@ import type {
   NativeKeyEvent,
   NetworkDiagnostics,
   PopoutFrames,
+  RemoteViewportRect,
   SavedDevice,
   ServerConfig,
   ServerSettings,
@@ -180,6 +181,10 @@ class DesktopConsole extends ConsoleLink implements Backend {
 
   setKeyboardGrab(enabled: boolean) {
     return invoke<void>("set_keyboard_grab", { enabled });
+  }
+
+  setKeyboardGrabState(enabled: boolean, viewports: RemoteViewportRect[]) {
+    return invoke<void>("set_keyboard_grab_state", { enabled, viewports });
   }
 
   onNativeKey(cb: (ev: NativeKeyEvent) => void) {

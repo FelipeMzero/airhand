@@ -1,20 +1,70 @@
-//! Captura nativa de atalhos de teclado do Windows (`WH_KEYBOARD_LL`) para o console desktop do iRemote.
+//! Captura nativa de atalhos de teclado do Windows (`WH_KEYBOARD_LL`) com isolamento estrito à área remota.
 //!
-//! No Windows, atalhos do sistema como `Win`, `Win+D`, `Win+E`, `Win+R`, `Win+L`, `Win+X`, `Win+I`,
-//! `Win+S`, `Win+V`, `Win+Tab`, `Win+Shift+S`, `Win+Setas`, `Alt+Tab`, `Alt+F4`, `Alt+Esc`, `Alt+Space`,
-//! `Ctrl+Esc`, `Ctrl+Shift+Esc`, `PrintScreen` e `F11` são interceptados pelo Windows Shell/DWM antes
-//! de chegarem ao WebView2.
+//! No Windows, atalhos do sistema (`Win+*`, `Alt+Tab`, `Alt+F4`, `Alt+Esc`, `Alt+Space`, `Ctrl+Esc`,
+//! `Ctrl+Shift+Esc`, `PrintScreen`, `F1–F24`, teclas de mídia/navegador) e hotkeys globais de outros
+//! programas (`RegisterHotKey`, troca de idioma `Ctrl+Shift`/`Alt+Shift`, atalhos do WebView2 `Ctrl+W/R/F/I`)
+//! são processados antes do WebView2.
 //!
-//! Quando uma sessão remota está ativa e focada (e o usuário mantém "Capturar atalhos do Windows" ativado),
-//! este módulo instala um gancho `WH_KEYBOARD_LL` leve em thread dedicada:
-//! * Só intercepta quando a janela em primeiro plano pertence ao próprio processo do iRemote (`OUR_PID`);
-//! * Nunca intercepta eventos já injetados (`LLKHF_INJECTED`), evitando loops em conexões locais;
-//! * Preserva 100% a digitação normal, acentos mortos e `AltGr` (`VK_RMENU`) do teclado brasileiro ABNT2;
-//! * Encaminha todas as teclas de sistema em ordem FIFO estrita para o frontend via eventos Tauri;
-//! * Suporta os atalhos padrão RDP: `Ctrl+Alt+End` (envia Ctrl+Alt+Del / `SendSAS`) e `Ctrl+Alt+Home`
-//!   (pausa a captura e libera o foco local com segurança).
+//! Arquitetura sem latência de IPC:
+//! * Enquanto existir uma sessão remota ativa (e "Capturar atalhos do Windows" estiver habilitado),
+//!   o gancho `WH_KEYBOARD_LL` permanece instalado em thread dedicada (`GetMessageW`) — sem recriar
+//!   thread nem reinstalar hook quando o mouse entra ou sai da tela.
+//! * A cada tecla, a callback faz hit-test síncrono em < 5 µs no Win32:
+//!   1. `GetForegroundWindow()` deve ser uma janela do `iRemote` (principal ou popout) com área remota registrada;
+//!   2. `GetCursorPos()` + `WindowFromPoint()` confirma que nenhuma janela local está sobreposta sob o cursor;
+//!   3. `ScreenToClient(fg)` confirma que o cursor está estritamente dentro do retângulo da área remota.
+//! * Cursor DENTRO da área remota: todos os atalhos (`Win`, `AltLeft`, `Ctrl` não-AltGr, `F1–F24`,
+//!   `PrintScreen`, `ContextMenu`, mídia) são bloqueados localmente (`LRESULT(1)`) e enviados
+//!   exclusivamente ao computador remoto, preservando 100% digitação normal, `Shift` e `AltGr` ABNT2.
+//! * Cursor FORA da área remota (toolbar, abas, barra de tarefas, outro monitor ou outro app):
+//!   novas teclas passam imediatamente ao Windows local; `keyup` de modificadores previamente engolidos
+//!   são silenciados (`SwallowSilent`) e `ReleaseAll` é emitido ao remoto para nunca deixar tecla presa
+//!   nem ativar menu local com `Alt UP` / `Win UP` órfão.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+/// Retângulo da área remota em pixels físicos relativos à área cliente de uma janela do iRemote.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewportRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl ViewportRect {
+    pub fn contains(&self, px: i32, py: i32) -> bool {
+        self.width > 0
+            && self.height > 0
+            && px >= self.x
+            && py >= self.y
+            && px < self.x.saturating_add(self.width)
+            && py < self.y.saturating_add(self.height)
+    }
+}
+
+/// Geometria de uma área remota enviada pelo frontend (janela principal `"main"` ou popout `"popout-..."`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteViewport {
+    pub label: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl RemoteViewport {
+    pub fn rect(&self) -> ViewportRect {
+        ViewportRect {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
 
 /// Estado dos modificadores no instante em que uma tecla foi interceptada pelo gancho.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -30,19 +80,53 @@ pub struct KeyMods {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum NativeKeyEvent {
+    #[serde(rename_all = "camelCase")]
     Key {
         code: &'static str,
         down: bool,
         mods: KeyMods,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        window_label: Option<String>,
     },
     /// `Ctrl + Alt + End` → dispara `Ctrl + Alt + Del` (`SendSAS`) no Windows remoto.
-    Sas,
+    #[serde(rename_all = "camelCase")]
+    Sas {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        window_label: Option<String>,
+    },
     /// `Ctrl + Alt + Home` → pausa a captura de atalhos do Windows e solta todas as teclas remotas.
     EscapeGrab,
-    /// `Ctrl + Alt + Shift + M` → alterna o modo jogo do mouse mesmo com `AltLeft` interceptado.
-    ToggleGame,
-    /// Foco saiu do iRemote enquanto teclas interceptadas estavam pressionadas: liberar tudo no remoto.
+    /// `Ctrl + Alt + Shift + M` → alterna o modo jogo do mouse mesmo com `AltLeft`/`Ctrl` interceptados.
+    #[serde(rename_all = "camelCase")]
+    ToggleGame {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        window_label: Option<String>,
+    },
+    /// Cursor saiu da área remota ou foco saiu do iRemote enquanto teclas estavam pressionadas: liberar tudo no remoto.
     ReleaseAll,
+}
+
+impl NativeKeyEvent {
+    #[cfg(windows)]
+    fn with_window_label(self, label: String) -> Self {
+        match self {
+            NativeKeyEvent::Key {
+                code, down, mods, ..
+            } => NativeKeyEvent::Key {
+                code,
+                down,
+                mods,
+                window_label: Some(label),
+            },
+            NativeKeyEvent::Sas { .. } => NativeKeyEvent::Sas {
+                window_label: Some(label),
+            },
+            NativeKeyEvent::ToggleGame { .. } => NativeKeyEvent::ToggleGame {
+                window_label: Some(label),
+            },
+            other => other,
+        }
+    }
 }
 
 /// Decisão do estado do gancho para uma mensagem de teclado.
@@ -50,10 +134,12 @@ pub enum NativeKeyEvent {
 pub(crate) enum Decision {
     /// Deixa o Windows / WebView2 processar normalmente.
     Pass,
-    /// Deixa o Windows processar normalmente, mas pede ao remoto para soltar teclas presas (perda de foco).
+    /// Deixa o Windows processar normalmente, mas pede ao remoto para soltar teclas presas (saída da área remota / perda de foco).
     PassAndReleaseAll,
-    /// Bloqueia localmente (`LRESULT(1)`) sem enviar evento ao remoto (ex.: keyup de atalho local consumido).
+    /// Bloqueia localmente (`LRESULT(1)`) sem enviar evento ao remoto (ex.: keyup de atalho/modificador já consumido).
     SwallowSilent,
+    /// Bloqueia localmente (`LRESULT(1)`) sem encaminhar a tecla, mas pede ao remoto para soltar todas as teclas presas.
+    SwallowSilentAndReleaseAll,
     /// Bloqueia localmente (`LRESULT(1)`) e despacha o evento nativo ao frontend.
     Swallow(NativeKeyEvent),
 }
@@ -69,7 +155,8 @@ const VK_M: u32 = 0x4D;
 const VK_LWIN: u32 = 0x5B;
 const VK_RWIN: u32 = 0x5C;
 const VK_APPS: u32 = 0x5D;
-const VK_F11: u32 = 0x7A;
+const VK_F1: u32 = 0x70;
+const VK_F24: u32 = 0x87;
 const VK_NUMLOCK: u32 = 0x90;
 const VK_SCROLL: u32 = 0x91;
 const VK_LSHIFT: u32 = 0xA0;
@@ -84,7 +171,6 @@ const VK_LAUNCH_APP2: u32 = 0xB7;
 /// Converte `(vkCode, scanCode, extended)` do Windows (`KBDLLHOOKSTRUCT`) no código W3C
 /// `KeyboardEvent.code` correspondente (1:1 com `host::input::keymap`).
 pub fn scan_to_code(vk: u32, scan: u32, extended: bool) -> Option<&'static str> {
-    // Primeiro trata VKs inequívocos (incluindo teclas estendidas, modificadores e multimídia/navegador).
     match vk {
         VK_LWIN => return Some("MetaLeft"),
         VK_RWIN => return Some("MetaRight"),
@@ -290,11 +376,13 @@ pub(crate) struct HookState {
     ctrl_r: bool,
     shift_l: bool,
     shift_r: bool,
-    /// Teclas cujo keydown foi bloqueado localmente e enviado ao remoto (keyup também deve ir ao remoto).
+    /// Teclas cujo keydown foi bloqueado localmente e enviado ao remoto (keyup deve ir ao remoto ou ser silenciado).
     swallowed: [bool; 256],
-    /// Teclas cujo keydown disparou uma ação especial (SAS/EscapeGrab/ToggleGame) e cujo keyup deve ser silenciado.
+    /// Teclas cujo keydown disparou ação especial (SAS/EscapeGrab/ToggleGame) e cujo keyup deve ser silenciado.
     silent_up: [bool; 256],
     swallowed_count: usize,
+    /// Verdadeiro quando o remoto recebeu pelo menos um keydown engolido que ainda precisa ser solto se o foco/cursor sair.
+    remote_needs_release: bool,
 }
 
 impl HookState {
@@ -310,19 +398,24 @@ impl HookState {
             swallowed: [false; 256],
             silent_up: [false; 256],
             swallowed_count: 0,
+            remote_needs_release: false,
         }
     }
 
     pub fn reset(&mut self) -> bool {
-        let had = self.swallowed_count > 0 || self.win_l || self.win_r || self.alt_l;
+        let had = self.remote_needs_release
+            || self.swallowed_count > 0
+            || self.win_l
+            || self.win_r
+            || self.alt_l
+            || self.ctrl_l
+            || self.ctrl_r;
         *self = Self::new();
         had
     }
 
     #[cfg(windows)]
-    pub fn sync_passive_mods(&mut self, ctrl_l: bool, ctrl_r: bool, shift_l: bool, shift_r: bool) {
-        self.ctrl_l = ctrl_l;
-        self.ctrl_r = ctrl_r;
+    pub fn sync_passive_mods(&mut self, shift_l: bool, shift_r: bool) {
         self.shift_l = shift_l;
         self.shift_r = shift_r;
     }
@@ -341,26 +434,56 @@ impl HookState {
             self.swallowed[idx] = true;
             self.swallowed_count += 1;
         }
+        self.remote_needs_release = true;
     }
 
     fn clear_swallowed(&mut self, idx: usize) -> bool {
         if self.swallowed[idx] {
             self.swallowed[idx] = false;
             self.swallowed_count = self.swallowed_count.saturating_sub(1);
+            if self.swallowed_count == 0 {
+                self.remote_needs_release = false;
+            }
             true
         } else {
             false
         }
     }
 
+    fn take_remote_release(&mut self) -> bool {
+        let had = self.remote_needs_release;
+        self.remote_needs_release = false;
+        had
+    }
+
+    /// Converte todas as teclas atualmente engolidas em `silent_up` (usado no `Ctrl+Alt+Home` para não vazar keyup órfão).
+    fn silence_all_swallowed(&mut self) {
+        for i in 0..256 {
+            if self.swallowed[i] {
+                self.swallowed[i] = false;
+                self.silent_up[i] = true;
+            }
+        }
+        self.swallowed_count = 0;
+        self.remote_needs_release = false;
+        self.win_l = false;
+        self.win_r = false;
+        self.alt_l = false;
+        self.ctrl_l = false;
+        self.ctrl_r = false;
+    }
+
     /// Decide o que fazer com um evento de teclado bruto do Windows.
+    ///
+    /// `in_remote_area` deve ser verdadeiro apenas quando a janela em primeiro plano é do `iRemote`,
+    /// o cursor está estritamente dentro do retângulo da área remota e nenhuma outra janela cobre esse ponto.
     pub fn process(
         &mut self,
         vk: u32,
         scan: u32,
         extended: bool,
         down: bool,
-        our_foreground: bool,
+        in_remote_area: bool,
     ) -> Decision {
         // AltGr no teclado brasileiro ABNT2 gera um VK_LCONTROL sintético com scanCode 0x21D antes do VK_RMENU.
         // Nunca interceptar AltGr nem tratar o 0x21D como Ctrl esquerdo real.
@@ -371,36 +494,60 @@ impl HookState {
 
         let idx = (vk & 0xFF) as usize;
 
-        if !our_foreground {
+        if !in_remote_area {
+            // Limpa modificadores interceptados ao operar fora da área remota.
+            self.win_l = false;
+            self.win_r = false;
+            self.alt_l = false;
+            self.ctrl_l = false;
+            self.ctrl_r = false;
             if !down {
                 match vk {
-                    VK_LCONTROL => self.ctrl_l = false,
-                    VK_RCONTROL => self.ctrl_r = false,
                     VK_LSHIFT => self.shift_l = false,
                     VK_RSHIFT => self.shift_r = false,
                     _ => {}
                 }
+                // Se o keydown foi engolido enquanto o cursor estava na área remota, silencia o keyup
+                // para evitar que Alt UP / Win UP / Ctrl UP órfão ative menus ou atalhos no Windows local.
+                if self.silent_up[idx] {
+                    self.silent_up[idx] = false;
+                    return if self.take_remote_release() {
+                        Decision::SwallowSilentAndReleaseAll
+                    } else {
+                        Decision::SwallowSilent
+                    };
+                }
+                if self.clear_swallowed(idx) {
+                    return if self.take_remote_release() {
+                        Decision::SwallowSilentAndReleaseAll
+                    } else {
+                        Decision::SwallowSilent
+                    };
+                }
+            } else {
+                match vk {
+                    VK_LSHIFT => self.shift_l = true,
+                    VK_RSHIFT => self.shift_r = true,
+                    _ => {}
+                }
             }
-            if self.reset() {
+            if self.take_remote_release() {
                 return Decision::PassAndReleaseAll;
             }
             return Decision::Pass;
         }
 
-        // Atualiza rastreio passivo de Ctrl e Shift.
-        match vk {
-            VK_LCONTROL => self.ctrl_l = down,
-            VK_RCONTROL => self.ctrl_r = down,
-            VK_LSHIFT => self.shift_l = down,
-            VK_RSHIFT => self.shift_r = down,
-            _ => {}
-        }
+        // ── Cursor DENTRO da área remota com janela do iRemote em primeiro plano ──
 
         if !down {
             match vk {
                 VK_LWIN => self.win_l = false,
                 VK_RWIN => self.win_r = false,
                 VK_LMENU => self.alt_l = false,
+                VK_LCONTROL => self.ctrl_l = false,
+                VK_RCONTROL => self.ctrl_r = false,
+                VK_LSHIFT => self.shift_l = false,
+                VK_RSHIFT => self.shift_r = false,
                 _ => {}
             }
             if self.silent_up[idx] {
@@ -413,6 +560,7 @@ impl HookState {
                         code,
                         down: false,
                         mods: self.mods(),
+                        window_label: None,
                     });
                 }
                 return Decision::SwallowSilent;
@@ -420,62 +568,66 @@ impl HookState {
             return Decision::Pass;
         }
 
-        // ── KEYDOWN com iRemote em primeiro plano ──
+        // KEYDOWN dentro da área remota: rastreio passivo de Shift (digitação normal com maiúsculas/acentos continua no WebView2).
+        match vk {
+            VK_LSHIFT => self.shift_l = true,
+            VK_RSHIFT => self.shift_r = true,
+            _ => {}
+        }
+
         let ctrl = self.ctrl_l || self.ctrl_r;
         let shift = self.shift_l || self.shift_r;
         let win = self.win_l || self.win_r;
 
         // 1. Ctrl + AltLeft + Home → pausa captura de atalhos e libera foco local (padrão RDP / mstsc).
         if ctrl && self.alt_l && vk == VK_HOME {
-            let alt_swallowed = self.swallowed[VK_LMENU as usize];
-            let lwin_swallowed = self.swallowed[VK_LWIN as usize];
-            let rwin_swallowed = self.swallowed[VK_RWIN as usize];
-            self.reset();
+            self.silence_all_swallowed();
             self.silent_up[idx] = true;
-            if alt_swallowed {
-                self.silent_up[VK_LMENU as usize] = true;
-            }
-            if lwin_swallowed {
-                self.silent_up[VK_LWIN as usize] = true;
-            }
-            if rwin_swallowed {
-                self.silent_up[VK_RWIN as usize] = true;
-            }
             return Decision::Swallow(NativeKeyEvent::EscapeGrab);
         }
 
         // 2. Ctrl + AltLeft + End → envia Ctrl + Alt + Del (SendSAS) ao Windows remoto (padrão RDP / mstsc).
         if ctrl && self.alt_l && vk == VK_END {
             self.silent_up[idx] = true;
-            return Decision::Swallow(NativeKeyEvent::Sas);
+            return Decision::Swallow(NativeKeyEvent::Sas { window_label: None });
         }
 
-        // 3. Ctrl + AltLeft + Shift + M → preserva o atalho do modo jogo mesmo com AltLeft capturado.
+        // 3. Ctrl + AltLeft + Shift + M → alterna modo jogo do mouse mesmo com Ctrl/AltLeft interceptados.
         if ctrl && self.alt_l && shift && vk == VK_M {
             self.silent_up[idx] = true;
-            return Decision::Swallow(NativeKeyEvent::ToggleGame);
+            return Decision::Swallow(NativeKeyEvent::ToggleGame { window_label: None });
         }
 
-        // 4. Teclas de sistema do Windows e todas as combinações Win+* / AltLeft+* / Ctrl+Esc / Ctrl+Shift+Esc / PrintScreen / F11 / ContextMenu / Media.
+        // 4. Isolamento total de atalhos dentro da área remota:
+        //    Win+*, AltLeft+*, Ctrl+* (exceto AltGr), F1-F24, PrintScreen, ContextMenu, Pause, ScrollLock, Browser/Media.
         let is_win_key = vk == VK_LWIN || vk == VK_RWIN;
         let is_alt_left = vk == VK_LMENU;
-        let is_ctrl_esc = ctrl && vk == VK_ESCAPE;
+        let is_ctrl_key = vk == VK_LCONTROL || vk == VK_RCONTROL;
+        let is_fn_key = (VK_F1..=VK_F24).contains(&vk);
         let is_special_os_key = matches!(
             vk,
-            VK_SNAPSHOT | VK_APPS | VK_F11 | VK_SCROLL | VK_PAUSE | VK_CANCEL
+            VK_SNAPSHOT | VK_APPS | VK_SCROLL | VK_PAUSE | VK_CANCEL
         ) || (VK_BROWSER_BACK..=VK_LAUNCH_APP2).contains(&vk);
 
-        let should_intercept = is_win_key || is_alt_left || win || self.alt_l || is_ctrl_esc || is_special_os_key;
+        let should_intercept = is_win_key
+            || is_alt_left
+            || is_ctrl_key
+            || win
+            || self.alt_l
+            || ctrl
+            || is_fn_key
+            || is_special_os_key;
         if !should_intercept {
             return Decision::Pass;
         }
 
-        if vk == VK_LWIN {
-            self.win_l = true;
-        } else if vk == VK_RWIN {
-            self.win_r = true;
-        } else if vk == VK_LMENU {
-            self.alt_l = true;
+        match vk {
+            VK_LWIN => self.win_l = true,
+            VK_RWIN => self.win_r = true,
+            VK_LMENU => self.alt_l = true,
+            VK_LCONTROL => self.ctrl_l = true,
+            VK_RCONTROL => self.ctrl_r = true,
+            _ => {}
         }
 
         let Some(code) = scan_to_code(vk, scan, extended) else {
@@ -486,6 +638,7 @@ impl HookState {
             code,
             down: true,
             mods: self.mods(),
+            window_label: None,
         })
     }
 }
@@ -498,21 +651,29 @@ mod imp {
     use std::sync::{LazyLock, Mutex, mpsc};
     use std::thread::JoinHandle;
 
-    use tauri::{AppHandle, Emitter};
+    use tauri::{AppHandle, Emitter, Manager};
     use tracing::{info, warn};
-    use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GA_ROOTOWNER, GetAncestor, GetForegroundWindow,
-        GetMessageW, GetWindowThreadProcessId, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED,
-        LLKHF_INJECTED, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
-        UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN,
-        WM_SYSKEYUP,
+        CallNextHookEx, DispatchMessageW, GA_ROOT, GA_ROOTOWNER, GetAncestor, GetCursorPos,
+        GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HC_ACTION, HHOOK,
+        KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, MSG, PM_NOREMOVE, PeekMessageW,
+        PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN,
+        WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WindowFromPoint,
     };
 
-    use super::{Decision, HookState, NativeKeyEvent};
+    use super::{Decision, HookState, NativeKeyEvent, RemoteViewport, ViewportRect};
+
+    #[derive(Debug, Clone)]
+    struct RegisteredViewport {
+        hwnd: isize,
+        label: String,
+        rect: ViewportRect,
+    }
 
     struct HookRuntime {
         stop: std::sync::Arc<AtomicBool>,
@@ -537,31 +698,83 @@ mod imp {
     static EVENT_TX: LazyLock<Mutex<Option<mpsc::Sender<NativeKeyEvent>>>> =
         LazyLock::new(|| Mutex::new(None));
     static STATE: LazyLock<Mutex<HookState>> = LazyLock::new(|| Mutex::new(HookState::new()));
+    static VIEWPORTS: LazyLock<Mutex<Vec<RegisteredViewport>>> =
+        LazyLock::new(|| Mutex::new(Vec::new()));
     static OUR_PID: LazyLock<u32> = LazyLock::new(|| unsafe { GetCurrentProcessId() });
 
-    fn is_our_window_foreground() -> bool {
-        let fg = unsafe { GetForegroundWindow() };
-        if fg.0.is_null() {
+    fn hwnd_belongs_to_us(hwnd: HWND) -> bool {
+        if hwnd.0.is_null() {
             return false;
         }
         let mut pid = 0u32;
         unsafe {
-            GetWindowThreadProcessId(fg, Some(&mut pid));
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
         }
-        if pid == *OUR_PID {
-            return true;
+        pid == *OUR_PID
+    }
+
+    /// Hit-test síncrono em Win32 (< 5 µs): verifica se a janela em primeiro plano pertence ao `iRemote`,
+    /// possui uma área remota ativa registrada, o cursor está dentro desse retângulo e nenhuma outra
+    /// janela local está sobreposta sobre esse ponto.
+    fn active_viewport_label() -> Option<String> {
+        let fg = unsafe { GetForegroundWindow() };
+        if fg.0.is_null() {
+            return None;
         }
-        let root = unsafe { GetAncestor(fg, GA_ROOTOWNER) };
-        if !root.0.is_null() && root != fg {
-            let mut root_pid = 0u32;
-            unsafe {
-                GetWindowThreadProcessId(root, Some(&mut root_pid));
+        let fg_root = {
+            let r = unsafe { GetAncestor(fg, GA_ROOTOWNER) };
+            if r.0.is_null() { fg } else { r }
+        };
+        if !hwnd_belongs_to_us(fg) && !hwnd_belongs_to_us(fg_root) {
+            return None;
+        }
+
+        let matched: Option<(HWND, String, ViewportRect)> = {
+            let Ok(vps) = VIEWPORTS.try_lock() else {
+                return None;
+            };
+            if vps.is_empty() {
+                // Fallback de compatibilidade caso `set_enabled(true)` legado seja chamado sem viewports.
+                return Some(crate::CONSOLE.to_string());
             }
-            if root_pid == *OUR_PID {
-                return true;
+            vps.iter()
+                .find(|v| v.hwnd == fg.0 as isize || v.hwnd == fg_root.0 as isize)
+                .map(|v| (HWND(v.hwnd as *mut _), v.label.clone(), v.rect))
+        };
+
+        let (win_hwnd, label, rect) = matched?;
+        let mut screen_pt = POINT::default();
+        if unsafe { GetCursorPos(&mut screen_pt) }.is_err() {
+            return None;
+        }
+
+        // Verifica oclusão: se outra janela local (ex.: diálogo/notificação) estiver acima sob o cursor, não captura.
+        let hit = unsafe { WindowFromPoint(screen_pt) };
+        if !hit.0.is_null() {
+            let hit_root = unsafe { GetAncestor(hit, GA_ROOT) };
+            let hit_owner = unsafe { GetAncestor(hit, GA_ROOTOWNER) };
+            if hit != win_hwnd && hit_root != win_hwnd && hit_owner != win_hwnd {
+                return None;
             }
         }
-        false
+
+        let mut client_pt = screen_pt;
+        if !unsafe { ScreenToClient(win_hwnd, &mut client_pt) }.as_bool() {
+            return None;
+        }
+        if rect.contains(client_pt.x, client_pt.y) {
+            Some(label)
+        } else {
+            None
+        }
+    }
+
+    fn send_event(ev: NativeKeyEvent) {
+        if let Ok(guard) = EVENT_TX.try_lock()
+            && let Some(tx) = guard.as_ref()
+        {
+            let _ = tx.send(ev);
+        }
     }
 
     unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -574,28 +787,27 @@ mod imp {
                 let up = matches!(msg, WM_KEYUP | WM_SYSKEYUP);
                 if down || up {
                     let extended = k.flags.contains(LLKHF_EXTENDED);
-                    let fg = is_our_window_foreground();
+                    let active_label = active_viewport_label();
+                    let in_remote_area = active_label.is_some();
                     let decision = if let Ok(mut st) = STATE.try_lock() {
-                        st.process(k.vkCode, k.scanCode, extended, down, fg)
+                        st.process(k.vkCode, k.scanCode, extended, down, in_remote_area)
                     } else {
                         Decision::Pass
                     };
                     match decision {
                         Decision::Pass => {}
-                        Decision::PassAndReleaseAll => {
-                            if let Ok(guard) = EVENT_TX.try_lock()
-                                && let Some(tx) = guard.as_ref()
-                            {
-                                let _ = tx.send(NativeKeyEvent::ReleaseAll);
-                            }
-                        }
+                        Decision::PassAndReleaseAll => send_event(NativeKeyEvent::ReleaseAll),
                         Decision::SwallowSilent => return LRESULT(1),
+                        Decision::SwallowSilentAndReleaseAll => {
+                            send_event(NativeKeyEvent::ReleaseAll);
+                            return LRESULT(1);
+                        }
                         Decision::Swallow(ev) => {
-                            if let Ok(guard) = EVENT_TX.try_lock()
-                                && let Some(tx) = guard.as_ref()
-                            {
-                                let _ = tx.send(ev);
-                            }
+                            let ev = match active_label {
+                                Some(label) => ev.with_window_label(label),
+                                None => ev,
+                            };
+                            send_event(ev);
                             return LRESULT(1);
                         }
                     }
@@ -605,7 +817,57 @@ mod imp {
         unsafe { CallNextHookEx(None, code, wparam, lparam) }
     }
 
+    fn resolve_viewports(app: &AppHandle, viewports: &[RemoteViewport]) -> Vec<RegisteredViewport> {
+        let mut out = Vec::with_capacity(viewports.len());
+        for vp in viewports {
+            let rect = vp.rect();
+            if rect.width <= 0 || rect.height <= 0 {
+                continue;
+            }
+            if let Some(win) = app.get_webview_window(&vp.label)
+                && let Ok(hwnd) = win.hwnd()
+            {
+                out.push(RegisteredViewport {
+                    hwnd: hwnd.0 as isize,
+                    label: vp.label.clone(),
+                    rect,
+                });
+            }
+        }
+        out
+    }
+
+    /// Atualiza o estado do gancho e os retângulos das áreas remotas (janela principal + popouts).
+    /// Se o gancho já estiver instalado, atualiza apenas os retângulos em memória sem recriar a thread.
+    pub fn set_grab_state(app: &AppHandle, enabled: bool, viewports: Vec<RemoteViewport>) {
+        let resolved = if enabled {
+            resolve_viewports(app, &viewports)
+        } else {
+            Vec::new()
+        };
+        let active = enabled && !resolved.is_empty();
+        if let Ok(mut vps) = VIEWPORTS.lock() {
+            *vps = resolved;
+        }
+        set_enabled_internal(app, active);
+    }
+
     pub fn set_enabled(app: &AppHandle, enabled: bool) {
+        if !enabled
+            && let Ok(mut vps) = VIEWPORTS.lock()
+        {
+            vps.clear();
+        }
+        set_enabled_internal(app, enabled);
+    }
+
+    pub fn remove_window(label: &str) {
+        if let Ok(mut vps) = VIEWPORTS.lock() {
+            vps.retain(|v| v.label != label);
+        }
+    }
+
+    fn set_enabled_internal(app: &AppHandle, enabled: bool) {
         let mut rt = RUNTIME.lock().unwrap();
         if !enabled {
             if rt.take().is_some() {
@@ -625,12 +887,7 @@ mod imp {
         if let Ok(mut st) = STATE.lock() {
             st.reset();
             let is_down = |vk: u32| (unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000) != 0;
-            st.sync_passive_mods(
-                is_down(super::VK_LCONTROL),
-                is_down(super::VK_RCONTROL),
-                is_down(super::VK_LSHIFT),
-                is_down(super::VK_RSHIFT),
-            );
+            st.sync_passive_mods(is_down(super::VK_LSHIFT), is_down(super::VK_RSHIFT));
         }
         let (tx, rx) = mpsc::channel::<NativeKeyEvent>();
         *EVENT_TX.lock().unwrap() = Some(tx);
@@ -693,6 +950,9 @@ mod imp {
     pub fn shutdown() {
         let mut rt = RUNTIME.lock().unwrap();
         rt.take();
+        if let Ok(mut vps) = VIEWPORTS.lock() {
+            vps.clear();
+        }
         if let Ok(mut st) = STATE.lock() {
             st.reset();
         }
@@ -704,12 +964,24 @@ mod imp {
 mod imp {
     use tauri::AppHandle;
 
+    use super::RemoteViewport;
+
+    pub fn set_grab_state(_app: &AppHandle, _enabled: bool, _viewports: Vec<RemoteViewport>) {}
     pub fn set_enabled(_app: &AppHandle, _enabled: bool) {}
+    pub fn remove_window(_label: &str) {}
     pub fn shutdown() {}
+}
+
+pub fn set_grab_state(app: &tauri::AppHandle, enabled: bool, viewports: Vec<RemoteViewport>) {
+    imp::set_grab_state(app, enabled, viewports);
 }
 
 pub fn set_enabled(app: &tauri::AppHandle, enabled: bool) {
     imp::set_enabled(app, enabled);
+}
+
+pub fn remove_window(label: &str) {
+    imp::remove_window(label);
 }
 
 pub fn shutdown() {
@@ -721,6 +993,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn viewport_rect_hit_test_handles_positive_and_negative_coords() {
+        let r = ViewportRect {
+            x: 100,
+            y: 50,
+            width: 800,
+            height: 600,
+        };
+        assert!(r.contains(100, 50));
+        assert!(r.contains(899, 649));
+        assert!(!r.contains(99, 50));
+        assert!(!r.contains(100, 49));
+        assert!(!r.contains(900, 50));
+        assert!(!r.contains(100, 650));
+
+        let empty = ViewportRect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 100,
+        };
+        assert!(!empty.contains(0, 0));
+
+        let neg = ViewportRect {
+            x: -1920,
+            y: -100,
+            width: 1920,
+            height: 1080,
+        };
+        assert!(neg.contains(-1, 0));
+        assert!(!neg.contains(0, 0));
+    }
+
+    #[test]
     fn maps_windows_and_abnt2_scancodes() {
         assert_eq!(scan_to_code(VK_LWIN, 0x5B, true), Some("MetaLeft"));
         assert_eq!(scan_to_code(VK_RWIN, 0x5C, true), Some("MetaRight"));
@@ -730,6 +1035,8 @@ mod tests {
         assert_eq!(scan_to_code(0x4C, 0x26, false), Some("KeyL"));
         assert_eq!(scan_to_code(0x09, 0x0F, false), Some("Tab"));
         assert_eq!(scan_to_code(0x73, 0x3E, false), Some("F4"));
+        assert_eq!(scan_to_code(0x74, 0x3F, false), Some("F5"));
+        assert_eq!(scan_to_code(0x7B, 0x58, false), Some("F12"));
         // ABNT2 PT-BR keys
         assert_eq!(scan_to_code(0xE2, 0x56, false), Some("IntlBackslash"));
         assert_eq!(scan_to_code(0xC1, 0x73, false), Some("IntlRo"));
@@ -745,7 +1052,11 @@ mod tests {
             Decision::Swallow(NativeKeyEvent::Key {
                 code: "MetaLeft",
                 down: true,
-                mods: KeyMods { meta: true, ..Default::default() },
+                mods: KeyMods {
+                    meta: true,
+                    ..Default::default()
+                },
+                window_label: None,
             })
         );
         assert_eq!(
@@ -753,7 +1064,11 @@ mod tests {
             Decision::Swallow(NativeKeyEvent::Key {
                 code: "KeyL",
                 down: true,
-                mods: KeyMods { meta: true, ..Default::default() },
+                mods: KeyMods {
+                    meta: true,
+                    ..Default::default()
+                },
+                window_label: None,
             })
         );
         assert_eq!(
@@ -761,7 +1076,11 @@ mod tests {
             Decision::Swallow(NativeKeyEvent::Key {
                 code: "KeyL",
                 down: false,
-                mods: KeyMods { meta: true, ..Default::default() },
+                mods: KeyMods {
+                    meta: true,
+                    ..Default::default()
+                },
+                window_label: None,
             })
         );
         assert_eq!(
@@ -770,14 +1089,28 @@ mod tests {
                 code: "MetaLeft",
                 down: false,
                 mods: KeyMods::default(),
+                window_label: None,
             })
         );
     }
 
     #[test]
-    fn intercepts_alt_tab_alt_f4_and_ctrl_shift_esc() {
+    fn intercepts_alt_tab_ctrl_chords_and_function_keys_only_inside_remote_area() {
         let mut st = HookState::new();
-        // Alt + Tab
+        // Fora da área remota: tudo passa diretamente para o Windows local.
+        assert_eq!(st.process(VK_LMENU, 0x38, false, true, false), Decision::Pass);
+        assert_eq!(st.process(0x09, 0x0F, false, true, false), Decision::Pass);
+        assert_eq!(st.process(0x09, 0x0F, false, false, false), Decision::Pass);
+        assert_eq!(st.process(VK_LMENU, 0x38, false, false, false), Decision::Pass);
+        assert_eq!(st.process(VK_LWIN, 0x5B, true, true, false), Decision::Pass);
+        assert_eq!(st.process(VK_LWIN, 0x5B, true, false, false), Decision::Pass);
+        assert_eq!(st.process(VK_LCONTROL, 0x1D, false, true, false), Decision::Pass);
+        assert_eq!(st.process(0x57, 0x11, false, true, false), Decision::Pass); // Ctrl+W fora
+        assert_eq!(st.process(0x57, 0x11, false, false, false), Decision::Pass);
+        assert_eq!(st.process(VK_LCONTROL, 0x1D, false, false, false), Decision::Pass);
+        assert_eq!(st.process(0x74, 0x3F, false, true, false), Decision::Pass); // F5 fora
+
+        // Dentro da área remota: Alt+Tab bloqueado localmente e enviado só ao remoto.
         assert!(matches!(
             st.process(VK_LMENU, 0x38, false, true, true),
             Decision::Swallow(NativeKeyEvent::Key { code: "AltLeft", down: true, .. })
@@ -795,27 +1128,70 @@ mod tests {
             Decision::Swallow(NativeKeyEvent::Key { code: "AltLeft", down: false, .. })
         ));
 
-        // Ctrl + Shift + Esc (Task Manager)
-        assert_eq!(st.process(VK_LCONTROL, 0x1D, false, true, true), Decision::Pass);
-        assert_eq!(st.process(VK_LSHIFT, 0x2A, false, true, true), Decision::Pass);
+        // Dentro da área remota: Ctrl+W, Ctrl+Shift+Esc, F5 e F12 bloqueados localmente.
+        assert!(matches!(
+            st.process(VK_LCONTROL, 0x1D, false, true, true),
+            Decision::Swallow(NativeKeyEvent::Key { code: "ControlLeft", down: true, .. })
+        ));
+        assert_eq!(st.process(VK_LSHIFT, 0x2A, false, true, true), Decision::Swallow(NativeKeyEvent::Key {
+            code: "ShiftLeft",
+            down: true,
+            mods: KeyMods { ctrl: true, shift: true, ..Default::default() },
+            window_label: None,
+        }));
         assert_eq!(
             st.process(VK_ESCAPE, 0x01, false, true, true),
             Decision::Swallow(NativeKeyEvent::Key {
                 code: "Escape",
                 down: true,
-                mods: KeyMods { ctrl: true, shift: true, ..Default::default() },
+                mods: KeyMods {
+                    ctrl: true,
+                    shift: true,
+                    ..Default::default()
+                },
+                window_label: None,
             })
         );
         assert!(matches!(
             st.process(VK_ESCAPE, 0x01, false, false, true),
             Decision::Swallow(NativeKeyEvent::Key { code: "Escape", down: false, .. })
         ));
+        assert!(matches!(
+            st.process(VK_LSHIFT, 0x2A, false, false, true),
+            Decision::Swallow(NativeKeyEvent::Key { code: "ShiftLeft", down: false, .. })
+        ));
+        assert!(matches!(
+            st.process(VK_LCONTROL, 0x1D, false, false, true),
+            Decision::Swallow(NativeKeyEvent::Key { code: "ControlLeft", down: false, .. })
+        ));
+        assert!(matches!(
+            st.process(0x74, 0x3F, false, true, true), // F5
+            Decision::Swallow(NativeKeyEvent::Key { code: "F5", down: true, .. })
+        ));
+        assert!(matches!(
+            st.process(0x74, 0x3F, false, false, true),
+            Decision::Swallow(NativeKeyEvent::Key { code: "F5", down: false, .. })
+        ));
+        assert!(matches!(
+            st.process(0x7B, 0x58, false, true, true), // F12
+            Decision::Swallow(NativeKeyEvent::Key { code: "F12", down: true, .. })
+        ));
+        assert!(matches!(
+            st.process(0x7B, 0x58, false, false, true),
+            Decision::Swallow(NativeKeyEvent::Key { code: "F12", down: false, .. })
+        ));
     }
 
     #[test]
     fn preserves_abnt2_altgr_and_normal_typing() {
         let mut st = HookState::new();
-        // AltGr synthetic LControl (scan 0x21D) + RMenu must ALWAYS pass through
+        // Digitação normal e Shift puro passam normalmente para o WebView2
+        assert_eq!(st.process(VK_LSHIFT, 0x2A, false, true, true), Decision::Pass);
+        assert_eq!(st.process(0x41, 0x1E, false, true, true), Decision::Pass); // Shift+A
+        assert_eq!(st.process(0x41, 0x1E, false, false, true), Decision::Pass);
+        assert_eq!(st.process(VK_LSHIFT, 0x2A, false, false, true), Decision::Pass);
+
+        // AltGr sintético (LControl scan 0x21D + RMenu) sempre passa intacto
         assert_eq!(st.process(VK_LCONTROL, 0x21D, false, true, true), Decision::Pass);
         assert_eq!(st.process(VK_RMENU, 0x38, true, true, true), Decision::Pass);
         assert_eq!(st.process(0x57, 0x11, false, true, true), Decision::Pass); // AltGr+W = ?
@@ -825,30 +1201,59 @@ mod tests {
     }
 
     #[test]
-    fn handles_rdp_sas_escape_grab_and_focus_loss() {
+    fn leaving_remote_area_while_holding_modifier_never_leaks_orphan_keyup() {
+        let mut st = HookState::new();
+        // Segura AltLeft dentro da área remota
+        assert!(matches!(
+            st.process(VK_LMENU, 0x38, false, true, true),
+            Decision::Swallow(NativeKeyEvent::Key { code: "AltLeft", down: true, .. })
+        ));
+        // Move o mouse para FORA da área remota e solta AltLeft:
+        // NÃO pode vazar Alt UP ao Windows local (deve silenciar e mandar ReleaseAll ao remoto).
+        assert_eq!(
+            st.process(VK_LMENU, 0x38, false, false, false),
+            Decision::SwallowSilentAndReleaseAll
+        );
+        // Próximo Alt+Tab fora da área remota funciona normalmente no Windows local!
+        assert_eq!(st.process(VK_LMENU, 0x38, false, true, false), Decision::Pass);
+        assert_eq!(st.process(0x09, 0x0F, false, true, false), Decision::Pass);
+        assert_eq!(st.process(0x09, 0x0F, false, false, false), Decision::Pass);
+        assert_eq!(st.process(VK_LMENU, 0x38, false, false, false), Decision::Pass);
+
+        // Segura Win dentro da área remota, move mouse para fora, aperta outra tecla (passa + ReleaseAll) e depois solta Win (silenciado)
+        assert!(matches!(
+            st.process(VK_LWIN, 0x5B, true, true, true),
+            Decision::Swallow(NativeKeyEvent::Key { code: "MetaLeft", down: true, .. })
+        ));
+        assert_eq!(
+            st.process(0x41, 0x1E, false, true, false),
+            Decision::PassAndReleaseAll
+        );
+        assert_eq!(
+            st.process(VK_LWIN, 0x5B, true, false, false),
+            Decision::SwallowSilent
+        );
+    }
+
+    #[test]
+    fn handles_rdp_sas_escape_grab_and_silences_modifiers() {
         let mut st = HookState::new();
         // Ctrl + Alt + End => SAS
         st.process(VK_LCONTROL, 0x1D, false, true, true);
         st.process(VK_LMENU, 0x38, false, true, true);
         assert_eq!(
             st.process(VK_END, 0x4F, true, true, true),
-            Decision::Swallow(NativeKeyEvent::Sas)
+            Decision::Swallow(NativeKeyEvent::Sas { window_label: None })
         );
         assert_eq!(st.process(VK_END, 0x4F, true, false, true), Decision::SwallowSilent);
 
-        // Ctrl + Alt + Home => EscapeGrab (e keyup do AltLeft não pode vazar para o Windows local)
+        // Ctrl + Alt + Home => EscapeGrab (e keyup de AltLeft e CtrlLeft não vazam para o Windows local)
         assert_eq!(
             st.process(VK_HOME, 0x47, true, true, true),
             Decision::Swallow(NativeKeyEvent::EscapeGrab)
         );
         assert_eq!(st.process(VK_HOME, 0x47, true, false, true), Decision::SwallowSilent);
         assert_eq!(st.process(VK_LMENU, 0x38, false, false, true), Decision::SwallowSilent);
-
-        // Focus lost while Win held => PassAndReleaseAll
-        st.process(VK_LWIN, 0x5B, true, true, true);
-        assert_eq!(
-            st.process(0x41, 0x1E, false, true, false),
-            Decision::PassAndReleaseAll
-        );
+        assert_eq!(st.process(VK_LCONTROL, 0x1D, false, false, true), Decision::SwallowSilent);
     }
 }

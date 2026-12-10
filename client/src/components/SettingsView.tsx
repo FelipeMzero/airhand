@@ -239,7 +239,7 @@ function GeneralPage() {
       </Group>
       <Group title={t("settings.language")}>
         <Row title="Idioma / Language / 语言">
-          <LangSwitch />
+          <span>{t("pt")}</span>
         </Row>
       </Group>
       <Group title={t("shortcuts.settingsGroup")}>
@@ -327,31 +327,6 @@ function ThemePicker() {
         })}
       </div>
       {pref === "system" && <div className="row-desc">{t(`theme.systemNow.${resolved}`)}</div>}
-    </div>
-  );
-}
-
-/** 每个选项都用它自己的语言书写，看不懂当前语言的人也能找到 */
-const LANGS: { id: Lang; label: string }[] = [
-  { id: "pt", label: "Português" },
-  { id: "en", label: "English" },
-  { id: "zh", label: "简体中文" },
-];
-
-export function LangSwitch() {
-  const lang = useLang();
-  const choose = (l: Lang) => {
-    setLang(l);
-    // 同步给 Rust 端：托盘菜单、之后产生的提示与错误
-    void api.setLanguage(l);
-  };
-  return (
-    <div className="segmented" role="group" aria-label="Idioma / Language / 语言">
-      {LANGS.map((l) => (
-        <button key={l.id} className={lang === l.id ? "active" : ""} aria-pressed={lang === l.id} onClick={() => choose(l.id)}>
-          {l.label}
-        </button>
-      ))}
     </div>
   );
 }
@@ -1416,16 +1391,20 @@ function UpdatesPage({ u }: { u: UpdateStatus }) {
       <Group title={t("update.channel")} foot={t(`update.channelHint.${u.channel}` as const)}>
         <Row title={t("update.channel")}>
           <div className="segmented" role="group" aria-label={t("update.channel")}>
-            {CHANNELS.map((c) => (
-              <button
-                key={c}
-                className={u.channel === c ? "active" : ""}
-                aria-pressed={u.channel === c}
-                onClick={() => void updates.setChannel(c)}
-              >
-                {t(`update.channel.${c}` as const)}
-              </button>
-            ))}
+            {CHANNELS.map((c) => {
+              const release = "release" in u ? u.release : null;
+              const version = release?.version ?? "";
+              return (
+                <button
+                  key={c}
+                  className={u.channel === c ? "active" : ""}
+                  aria-pressed={u.channel === c}
+                  onClick={() => void updates.setChannel(c)}
+                >
+                  {t(`update.channel.${c}` as const)} {version && `v${version}`}
+                </button>
+              );
+            })}
           </div>
         </Row>
         <ToggleRow

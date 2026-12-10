@@ -9,7 +9,7 @@ import { SettingsView } from "./components/SettingsView";
 import { TitleBar } from "./components/TitleBar";
 import { WebUnsupported, webUnsupported } from "./components/WebUnsupported";
 import { allowClose, applyFullscreen, closeTab, loadDevices, reopenLast } from "./lib/actions";
-import { api } from "./lib/api";
+import { api, type RemoteViewportRect } from "./lib/api";
 import { supportedDecoders } from "./lib/codec";
 import { setLang, useLang } from "./lib/i18n";
 import { markPlatform } from "./lib/platform";
@@ -52,6 +52,63 @@ function nativeHookTargetSession() {
   const st = store.get();
   if (st.confirm) return null;
   return st.sessions.filter(isDesktop).find((s) => s.state === "live" && s.hasOpenPopouts) ?? null;
+}
+
+/** Recorta do topo de `r` qualquer barra sobreposta (toolbar revelada no modo imersivo / barra do popout em tela cheia). */
+function clipTopOverlays(r: DOMRect, doc: Document, selector: string): { top: number; bottom: number } {
+  let top = r.top;
+  for (const el of doc.querySelectorAll<HTMLElement>(selector)) {
+    const b = el.getBoundingClientRect();
+    if (b.height <= 0 || b.bottom <= top || b.top >= r.bottom || b.right <= r.left || b.left >= r.right) continue;
+    if (b.top <= top + 1) top = Math.max(top, b.bottom);
+  }
+  return { top, bottom: r.bottom };
+}
+
+function toPhysical(label: string, r: DOMRect, top: number, bottom: number, dpr: number): RemoteViewportRect | null {
+  const x = Math.round(r.left * dpr);
+  const y = Math.round(top * dpr);
+  const width = Math.round(r.right * dpr) - x;
+  const height = Math.round(bottom * dpr) - y;
+  return width > 0 && height > 0 ? { label, x, y, width, height } : null;
+}
+
+/**
+ * Áreas de vídeo remoto visíveis agora (pixels físicos relativos à área cliente de cada janela Tauri).
+ * O gancho nativo só intercepta atalhos com o cursor dentro de uma delas; fora (abas, toolbar, barra de título,
+ * outras janelas) os atalhos ficam no Windows local.
+ */
+function collectRemoteViewports(): RemoteViewportRect[] {
+  const out: RemoteViewportRect[] = [];
+  const proj = activeProjectionSession();
+  if (proj && !isEditableTarget(document.activeElement)) {
+    const stage = document.querySelector<HTMLElement>(`[data-remote-viewport="${CSS.escape(proj.id)}"]`);
+    if (stage) {
+      const r = stage.getBoundingClientRect();
+      const { top, bottom } = clipTopOverlays(r, document, ".toolbar.revealed");
+      const vp = toPhysical("main", r, top, bottom, window.devicePixelRatio || 1);
+      if (vp) out.push(vp);
+    }
+  }
+  const st = store.get();
+  if (st.confirm) return out;
+  for (const s of st.sessions) {
+    if (!isDesktop(s) || s.state !== "live") continue;
+    for (const { popout } of s.popoutWindows) {
+      if (popout.closed || !popout.ready) continue;
+      try {
+        const doc = popout.doc;
+        if (doc.querySelector("dialog[open], .popover") || isEditableTarget(doc.activeElement)) continue;
+        const r = popout.host.getBoundingClientRect();
+        const { top, bottom } = clipTopOverlays(r, doc, ".popout-bar");
+        const vp = toPhysical(popout.label, r, top, bottom, popout.dpr);
+        if (vp) out.push(vp);
+      } catch {
+        // janela sendo fechada
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -143,10 +200,14 @@ function Main() {
       // Na tela de projeção ativa (sem modal/popover/input), encaminha TODOS os atalhos nativamente ao remoto (Ctrl+C/V/X/A/Z/R/F/P/W/T, F5, Alt+Tab, Win...)
       const proj = activeProjectionSession();
       if (proj && !isEditableTarget(e.target) && !isEditableTarget(document.activeElement)) {
-        if (e.target !== proj.screen && !proj.screen.contains(e.target as Node | null)) {
-          if (proj.handleWindowKey(e, true)) return;
+        // Mouse fora da área remota e foco fora do canvas: o teclado volta a ser do iRemote local (atalhos de abas etc.)
+        const remoteOwnsKeys = proj.hovered || document.activeElement === proj.screen || proj.screen.contains(document.activeElement);
+        if (remoteOwnsKeys) {
+          if (e.target !== proj.screen && !proj.screen.contains(e.target as Node | null)) {
+            if (proj.handleWindowKey(e, true)) return;
+          }
+          return;
         }
-        return;
       }
       // Fora da projeção: bloqueia atalhos do WebView (F5, Ctrl+R/P/F/G/J/U) e processa atalhos de abas
       if (e.key === "F5" || ((e.ctrlKey || e.metaKey) && ["r", "p", "f", "g", "j", "u"].includes(e.key.toLowerCase()))) {
@@ -177,14 +238,26 @@ function Main() {
       }
       syncGrab();
     };
-    // Sincroniza o gancho nativo de atalhos do Windows (WH_KEYBOARD_LL) com o estado real da projeção:
-    // ativo sempre que uma sessão remota estiver em foco (mesmo se o mouse sair momentaneamente do canvas),
-    // garantindo que Alt+Tab, Win+*, Alt+F4 e Ctrl+Shift+Esc vão sempre para o PC remoto.
-    // Ao clicar em outra janela local, barra de tarefas ou pressionar Ctrl+Alt+Home, volta ao Windows local.
+    // Sincroniza o gancho nativo WH_KEYBOARD_LL com as áreas remotas visíveis. O Rust decide tecla a tecla, de forma
+    // síncrona, se o cursor está dentro de uma delas (GetCursorPos + WindowFromPoint + ScreenToClient): só então
+    // Alt+Tab, Win+*, Alt+F4, Ctrl+*, F1–F24 vão para o PC remoto. Fora delas tudo funciona no Windows local.
     let lastGrab = false;
-    const syncGrab = () => {
-      if (!api.setKeyboardGrab) return;
+    let lastGrabKey = "";
+    let grabFrame: ReturnType<typeof setTimeout> | 0 = 0;
+    const syncGrabNow = () => {
+      grabFrame = 0;
       const st = store.get();
+      if (api.setKeyboardGrabState) {
+        const viewports = st.captureSystemKeys && !st.grabPaused ? collectRemoteViewports() : [];
+        const want = viewports.length > 0;
+        const key = want ? JSON.stringify(viewports) : "off";
+        if (key === lastGrabKey) return;
+        lastGrabKey = key;
+        lastGrab = want;
+        void api.setKeyboardGrabState(want, viewports).catch(() => {});
+        return;
+      }
+      if (!api.setKeyboardGrab) return;
       const target = nativeHookTargetSession();
       const editable = isEditableTarget(document.activeElement);
       const want = Boolean(
@@ -197,6 +270,10 @@ function Main() {
       if (want === lastGrab) return;
       lastGrab = want;
       void api.setKeyboardGrab(want).catch(() => {});
+    };
+    const syncGrab = () => {
+      // setTimeout (não requestAnimationFrame): com a janela principal minimizada o rAF para, e os popouts precisam continuar
+      if (!grabFrame) grabFrame = setTimeout(syncGrabNow, 16);
     };
     const sessionUnsubs = new Map<string, () => void>();
     const trackSessions = () => {
@@ -222,14 +299,73 @@ function Main() {
     trackSessions();
     const mutObs = new MutationObserver(syncGrab);
     mutObs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "class"] });
+    const resObs = new ResizeObserver(syncGrab);
+    resObs.observe(document.body);
+    // Popouts: observa DOM/tamanho de cada janela aberta (menus, barra revelada, redimensionamento)
+    const popoutObs = new Map<string, () => void>();
+    const trackPopouts = () => {
+      const live = new Set<string>();
+      for (const s of store.get().sessions) {
+        if (!isDesktop(s)) continue;
+        for (const { popout } of s.popoutWindows) {
+          if (popout.closed || !popout.ready) continue;
+          live.add(popout.label);
+          if (popoutObs.has(popout.label)) continue;
+          try {
+            const W = popout.win as unknown as typeof globalThis;
+            const mo = new W.MutationObserver(syncGrab);
+            mo.observe(popout.doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "class"] });
+            const ro = new W.ResizeObserver(syncGrab);
+            ro.observe(popout.host);
+            popout.win.addEventListener("resize", syncGrab);
+            popout.doc.addEventListener("focusin", syncGrab);
+            popout.doc.addEventListener("focusout", syncGrab);
+            popoutObs.set(popout.label, () => {
+              mo.disconnect();
+              ro.disconnect();
+              try {
+                popout.win.removeEventListener("resize", syncGrab);
+                popout.doc.removeEventListener("focusin", syncGrab);
+                popout.doc.removeEventListener("focusout", syncGrab);
+              } catch {
+                // janela já fechada
+              }
+            });
+          } catch {
+            // ainda carregando
+          }
+        }
+      }
+      for (const [label, off] of popoutObs) {
+        if (!live.has(label)) {
+          off();
+          popoutObs.delete(label);
+        }
+      }
+    };
+    const unPopoutTrack = store.subscribe(trackPopouts);
+    const popoutTimer = setInterval(() => {
+      trackPopouts();
+      syncGrab();
+    }, 1000);
+    trackPopouts();
+    /** Sessão dona do evento: popout pelo label da janela; senão a projeção ativa da janela principal */
+    const sessionForWindow = (label?: string) => {
+      if (label && label !== "main") {
+        const owner = store.get().sessions.filter(isDesktop).find((s) => s.state === "live" && s.ownsPopout(label));
+        if (owner) return owner;
+      }
+      return nativeHookTargetSession();
+    };
     const unNativeKey = api.onNativeKey?.((ev) => {
-      const target = nativeHookTargetSession();
       switch (ev.kind) {
-        case "key":
-          target?.handleNativeKey(ev.code, ev.down, ev.mods);
+        case "key": {
+          const target = sessionForWindow(ev.windowLabel);
+          target?.handleNativeKey(ev.code, ev.down, ev.mods, ev.windowLabel && ev.windowLabel !== "main" ? ev.windowLabel : undefined);
           break;
+        }
         case "sas":
-          target?.sendCtrlAltDel();
+          sessionForWindow(ev.windowLabel)?.sendCtrlAltDel();
           break;
         case "escapeGrab":
           store.setGrabPaused(true);
@@ -239,7 +375,7 @@ function Main() {
           syncGrab();
           break;
         case "toggleGame":
-          target?.toggleGameMode();
+          sessionForWindow(ev.windowLabel)?.toggleGameMode();
           break;
         case "releaseAll":
           for (const s of store.get().sessions) {
@@ -253,6 +389,7 @@ function Main() {
     window.addEventListener("keyup", onKeyUp, true);
     window.addEventListener("focus", onWindowFocus);
     window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("resize", syncGrab);
     document.addEventListener("focusin", syncGrab);
     document.addEventListener("focusout", syncGrab);
     const noMenu = (e: MouseEvent) => {
@@ -286,7 +423,17 @@ function Main() {
       sessionUnsubs.clear();
       unNativeKey?.();
       mutObs.disconnect();
-      if (lastGrab) void api.setKeyboardGrab?.(false).catch(() => {});
+      resObs.disconnect();
+      unPopoutTrack();
+      clearInterval(popoutTimer);
+      for (const off of popoutObs.values()) off();
+      popoutObs.clear();
+      if (grabFrame) clearTimeout(grabFrame);
+      if (lastGrab) {
+        if (api.setKeyboardGrabState) void api.setKeyboardGrabState(false, []).catch(() => {});
+        else void api.setKeyboardGrab?.(false).catch(() => {});
+      }
+      window.removeEventListener("resize", syncGrab);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("focus", onWindowFocus);

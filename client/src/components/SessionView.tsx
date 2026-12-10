@@ -790,6 +790,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
 
       <div
         className={`stage ${dropping ? "dropping" : ""}`}
+        // Área remota: o gancho nativo de atalhos (kbd_hook.rs) só intercepta com o cursor aqui dentro
+        data-remote-viewport={s.id}
         // 拖到画面上的文件（文件夹也行）：放进对方的剪贴板，在对方那里粘贴（见 files.ts）。桌面版的窗口里拖放由 Tauri 接管
         onDragOver={(e) => {
           if (api.kind !== "web" || !live || !e.dataTransfer.types.includes("Files")) return;

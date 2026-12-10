@@ -1134,6 +1134,17 @@ fn set_keyboard_grab(app: AppHandle, enabled: bool) {
     kbd_hook::set_enabled(&app, enabled);
 }
 
+/// Atualiza o estado da captura nativa (`WH_KEYBOARD_LL`) e os retângulos exatos (em pixels físicos do cliente)
+/// das áreas de vídeo remoto ativas (janela principal e popouts) para isolamento estrito por cursor.
+#[tauri::command]
+fn set_keyboard_grab_state(
+    app: AppHandle,
+    enabled: bool,
+    viewports: Vec<kbd_hook::RemoteViewport>,
+) {
+    kbd_hook::set_grab_state(&app, enabled, viewports);
+}
+
 /// Gerencia dispositivos externos salvos (renomear, senha DPAPI, remover, limpar histórico).
 #[tauri::command]
 async fn external_manage_peer(
@@ -1294,6 +1305,7 @@ pub fn run() {
             external_manage_peer,
             external_regenerate_id,
             set_keyboard_grab,
+            set_keyboard_grab_state,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1405,8 +1417,11 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == CONSOLE && matches!(event, WindowEvent::Destroyed) {
-                on_console_destroyed(window.app_handle());
+            if matches!(event, WindowEvent::Destroyed) {
+                kbd_hook::remove_window(window.label());
+                if window.label() == CONSOLE {
+                    on_console_destroyed(window.app_handle());
+                }
             }
         })
         .build(tauri::generate_context!())

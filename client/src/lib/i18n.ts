@@ -1,35 +1,37 @@
-// 界面语言：简体中文 / 英文。
+// Interface language: only Portuguese (Brazil).
 //
-// 当前语言由 Rust 端决定（选过的记在 config.toml 的 language 里，没选过就跟随系统语言，不是中文就用英文；
-// 托盘菜单里也能切换），打开控制台时通过 window.__AIRHAND_LANG__ 注入，之后的切换通过 "lang-changed" 事件同步。
-// 切换时调用 api.setLanguage，由 Rust 端记进配置文件（网页版控制台没有配置文件，不保存）。词条在 src/locales/。
-import { useSyncExternalStore } from "react";
-import en from "../locales/en.ts";
-import pt from "../locales/pt.ts";
-import zh from "../locales/zh.ts";
+// The current language is decided by the Rust end (selected and recorded in config.toml's language field,
+// if not selected, it follows the system language; if not Portuguese, use English.
+// The language can also be changed from the tray menu, but will always default to Portuguese.
+// Open the console via window.__AIRHAND_LANG__ injection, subsequent switching via "lang-changed" event sync.
+// Switching calls api.setLanguage, recorded by the Rust end in the config file (web console has no config file, not saved).
+// Vocabulary is in src/locales/.
+// NOTE: Only pt-BR is supported; other languages automatically fall back to en.
 
-export type Lang = "zh" | "en" | "pt";
+import { useSyncExternalStore } from "react";
+import pt from "../locales/pt.ts";
+
+export type Lang = "pt";
 
 export type Params = Record<string, string | number | boolean>;
 /** 文案：字符串里的 {name} 会被参数替换；需要处理单复数等情况时写成函数 */
 export type Msg = string | ((p: Params) => string);
-/** 全部词条（以 locales/zh.ts 为准） */
-export type MsgKey = keyof typeof zh;
+/** Full vocabulary list (based on locales/pt.ts) */
+export type MsgKey = keyof typeof pt;
 
-const DICT: Record<Lang, Record<MsgKey, Msg>> = { zh, en, pt };
+const DICT: Record<Lang, Record<MsgKey, Msg>> = { pt };
 
-/** 与 Rust 端 i18n::Lang::from_tag 相同的规则：支持中文、葡萄牙语，其它一律英文 */
+/** Rust i18n::Lang::from_tag rule adapted: only Portuguese is supported, others fall back to English */
 export function langFromTag(tag: string | undefined | null): Lang {
   const s = tag?.trim() ?? "";
-  if (/^zh(?:[-_.@]|$)/i.test(s)) return "zh";
   if (/^pt(?:[-_.@]|$)/i.test(s)) return "pt";
   return "en";
 }
 
 function initialLang(): Lang {
   const injected = (globalThis as { __AIRHAND_LANG__?: unknown }).__AIRHAND_LANG__;
-  if (injected === "zh" || injected === "en" || injected === "pt") return injected;
-  // 没有注入（例如直接用浏览器打开开发服务器）：按 WebView 的系统语言
+  if (injected === "pt" || injected === "en") return injected;
+  // Sem injeção (ex: abrir o console diretamente no navegador): seguir a linguagem do sistema WebView
   return langFromTag(globalThis.navigator?.language);
 }
 
@@ -38,14 +40,14 @@ const listeners = new Set<() => void>();
 
 function applyDocument() {
   if (typeof document === "undefined") return;
-  document.documentElement.lang = lang === "zh" ? "zh-CN" : lang === "pt" ? "pt-BR" : "en";
+  document.documentElement.lang = "pt-BR";
   document.title = t("app.title");
 }
 applyDocument();
 
 export const getLang = () => lang;
 
-/** 只切换界面（通知 Rust 端请用 api.setLanguage） */
+/** Only switch interface (notify Rust end to use api.setLanguage) */
 export function setLang(next: Lang) {
   if (next === lang) return;
   lang = next;
@@ -59,14 +61,14 @@ function subscribe(fn: () => void) {
 }
 
 export function t(key: MsgKey, params?: Params): string {
-  // 词条缺失（例如 Rust 端新增了问题类型而前端还没补）时显示 key，而不是出错
+  // Missing entry (e.g., Rust end added a new problem type but frontend hasn't caught up) shows key instead of erroring
   const m = DICT[lang][key] ?? key;
   if (typeof m === "function") return m(params ?? {});
   if (!params) return m;
   return m.replace(/\{(\w+)\}/g, (all, k: string) => (k in params ? String(params[k]) : all));
 }
 
-/** 组件里使用：语言切换时重新渲染 */
+/** Component usage: re-renders when language changes */
 export function useT(): typeof t {
   useSyncExternalStore(subscribe, getLang);
   return t;
