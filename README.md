@@ -189,7 +189,7 @@ cd client && npm test && npm run build
 
 Esta branch mantém o fork [`FelipeMzero/airhand`](https://github.com/FelipeMzero/airhand) com foco em **Windows x64 corporativo**, instaladores **PT-BR (MSI/NSIS)**, **OTA automático** e integração **HRMJ / ISMS**. Todo push na branch dispara o workflow [`.github/workflows/windows-msi.yml`](.github/workflows/windows-msi.yml), que calcula a próxima versão patch, testa, gera os bundles e publica a release com tag e `SHA256SUMS.txt`.
 
-### Privacidade / LGPD e aviso de conexão (implementado nesta atualização)
+### Privacidade / LGPD e aviso de conexão (v0.4.12)
 
 - **Política de Privacidade e LGPD** dentro de **Configurações → Sobre**, com texto completo em PT-BR: finalidade, dados e informações acessadas, base legal (LGPD — Lei nº 13.709/2018), segurança e auditoria, compartilhamento, retenção/eliminação, direitos do titular, responsabilidades do usuário e contato do DPO, sob as diretrizes da **ISMS** do HRMJ.
 - **Aviso de conexão remota iminente** na máquina controlada: overlay em tela cheia com nome do controlador, código de segurança, contagem regressiva de **5 segundos** e aviso de privacidade/ISMS. A sessão **só começa depois da contagem**, tanto para **controle de tela** quanto para **terminal remoto**. A janela do iRemote é trazida para frente automaticamente.
@@ -211,11 +211,28 @@ Esta branch mantém o fork [`FelipeMzero/airhand`](https://github.com/FelipeMzer
 | **Download do usbip-win2** | `client/scripts/fetch-usbip-win2.mjs` agora tenta **6 vezes** com backoff exponencial (5s, 10s, 20s, 40s, 80s) para tolerar 503 transitório do GitHub Releases; anotação TypeScript inválida removida do arquivo `.mjs`. |
 | **Workflow de build** | `prepare-release` calcula a versão patch, `build-iremote` roda `npm ci`, testes do client, testes Rust (proto/link), bundle do RustDesk, `npx tauri build --bundles msi,nsis` e testes `--release` do `kbd_hook`/`external`; `publish-release` publica os assets e o `SHA256SUMS.txt`. |
 
+### Release v0.4.12 (10/12/2026) — Privacidade/LGPD + aviso de 5s
+
+- **Workflow run:** [48604957481](https://github.com/FelipeMzero/airhand/actions/runs/48604957481) — conclusão **success** (~16 min).
+- **Commit:** `57c4216` (`Add LGPD privacy policy and 5s incoming connection warning`).
+- **Release:** [v0.4.12](https://github.com/FelipeMzero/airhand/releases/tag/v0.4.12) — `iRemote v0.4.12 (Windows — HRMJ / ISMS)`, publicada como **Latest**, sem draft/prerelease.
+
+| Asset | Tamanho |
+|---|---|
+| `iRemote_0.4.12_x64-setup.exe` (NSIS/OTA) | 54.480.516 bytes |
+| `iRemote_0.4.12_x64_pt-BR.msi` (GPO) | 43.058.414 bytes |
+| `SHA256SUMS.txt` | 190 bytes |
+
+```text
+b618ee7f972c4e862721fb75a488a44cbb54e85e99f760a8fd372b708d4577df  iRemote_0.4.12_x64-setup.exe
+05a153470ea5e89c7686c88345ffb0fe6661fad413c37612a525e30ee1a2211b  iRemote_0.4.12_x64_pt-BR.msi
+```
+
 ### Release v0.4.11 (10/12/2026)
 
 - **Workflow run:** [48590490972](https://github.com/FelipeMzero/airhand/actions/runs/48590490972) — conclusão **success** (~28 min).
 - **Commit:** `4667a4c` (`Refine kbd_hook release logic and add regression test`).
-- **Release:** [v0.4.11](https://github.com/FelipeMzero/airhand/releases/tag/v0.4.11) — publicada como **Latest**, sem draft/prerelease.
+- **Release:** [v0.4.11](https://github.com/FelipeMzero/airhand/releases/tag/v0.4.11) — publicada como **Latest** na época, sem draft/prerelease.
 
 | Asset | Tamanho |
 |---|---|
@@ -228,7 +245,7 @@ a556b6759f10cecfb0a81f8b96168bf3622c112a7fa69036451f1b0822fdd8f7  iRemote_0.4.11
 50674487d37ee79f88ac2d49834f31dff848ff21b6e59bd64d2cd07665dab108  iRemote_0.4.11_x64_pt-BR.msi
 ```
 
-O único aviso do CI é a deprecação do Node 20 nas actions (`checkout@v4`, `upload-artifact@v4`), que é apenas um annotation e não afeta a build.
+O único aviso do CI é a deprecação do Node 20 nas actions (`checkout@v4`, `upload-artifact@v4`, `setup-node@v4`, `download-artifact@v4`), que é apenas um annotation e não afeta a build.
 
 ### Validação
 
