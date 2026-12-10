@@ -179,6 +179,8 @@ jobs:
       - name: Run Rust protocol & LAN unit tests
         shell: bash
         run: |
+          cargo clean -p airhand-proto
+          cargo clean -p airhand-link
           cargo test -p airhand-proto
           cargo test -p airhand-link --features console --lib secure
           cargo test -p airhand-link --features console --lib lan
@@ -254,7 +256,11 @@ jobs:
       - name: Build Hybrid Windows MSI and NSIS installers (OTA enabled for ${{ github.repository }})
         working-directory: client
         shell: bash
-        run: npx tauri build --bundles msi,nsis --config src-tauri/tauri.hybrid.json
+        run: |
+          # Clean previous build artifacts
+          rm -rf target/release/bundle
+          # Build with Tauri
+          npx tauri build --bundles msi,nsis --config src-tauri/tauri.hybrid.json
 
       - name: Run Windows desktop keyboard hook & external ID unit tests
         shell: bash
