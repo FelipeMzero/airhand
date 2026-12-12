@@ -286,7 +286,10 @@ try {
             continue
         }
 
-        $bundleRoot = Join-Path $ClientDir "src-tauri\target\release\bundle"
+        # Quando build com --target (ex.: i686-pc-windows-msvc para x86), o output vai
+# para target\<triple>\release\bundle, e não para target\release\bundle.
+$cargoTriple = $env:CARGO_BUILD_TARGET -replace '^(.+)-pc-windows-.+', '$1'
+$bundleRoot = Join-Path $ClientDir "src-tauri\target\$cargoTriple\release\bundle"
         $archArtifacts = @()
         $archArtifacts += Get-ChildItem -Path (Join-Path $bundleRoot "nsis") -Filter "*-setup.exe" -ErrorAction SilentlyContinue
         $archArtifacts += Get-ChildItem -Path (Join-Path $bundleRoot "msi") -Filter "*.msi" -ErrorAction SilentlyContinue

@@ -1,13 +1,13 @@
 # Instalador Windows do iRemote (Português - Brasil)
 
-Esta edição do instalador foi otimizada **exclusivamente para Windows (x64)** com todas as telas, configurações e o aplicativo **iRemote** em **Português (Brasil)**, apontando por padrão para o servidor de retransmissão **`10.172.2.181:4433`** (QUIC / UDP).
+Este guia cobre a compilação e implantação do instalador do iRemote para **Windows x64 e x86** em Português (Brasil), apontando por padrão para o servidor de retransmissão **`10.172.2.181:4433`** (QUIC / UDP). A versão x64 inclui o motor P2P RustDesk embutido; a versão x86 é modo local/AD/LAN sem motor P2P embutido.
 
 ## Principais melhorias incluídas
 
 - **Idioma Português (Brasil) completo**:
   - Telas do instalador e desinstalador NSIS em PT-BR (`PortugueseBR`).
   - Aplicativo desktop, menu da bandeja do sistema, descrição do Serviço do Windows e comentários do arquivo `config.toml` em Português (Brasil).
-  - Troca de idioma disponível em **Configurações → Geral → Idioma** (`Português`, `English`, `简体中文`).
+  - Idioma fixo: **Português (Brasil)**. A interface segue o idioma do sistema (somente pt-BR); outras tags automaticamente fazem fallback para pt.
 - **Servidor pré-configurado**:
   - Compilado com padrão **`10.172.2.181:4433`** e impressão digital TLS SHA-256 fixada (`98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2`) em `client/src-tauri/src/config.rs` e no script de build.
   - Pode ser alterado depois em **Configurações → Servidor** ou passado por parâmetro na instalação.
@@ -102,11 +102,11 @@ client\src-tauri\target\release\bundle\msi\iRemote_<versão>_x86_pt-BR.msi
 Instalação silenciosa padrão corporativa (todos os usuários, servidor `10.172.2.181:4433`, firewall automático, com monitor virtual e sem `usbip-win2`):
 
 ```powershell
-.\iRemote_0.4.2_x64-setup.exe /S /AllUsers /VDD /NOUSBIP
+.\iRemote_0.4.13_x64-setup.exe /S /AllUsers /VDD /NOUSBIP
 ```
 
 Instalação silenciosa apontando para outro endereço ou fixando certificado:
 
 ```powershell
-.\iRemote_0.4.2_x64-setup.exe /S /AllUsers /SERVER=10.172.2.181:4433 /SERVER_FP=<sha256> /NOVDD /NOUSBIP
+.\iRemote_0.4.13_x64-setup.exe /S /AllUsers /SERVER=10.172.2.181:4433 /SERVER_FP=<sha256> /NOVDD /NOUSBIP
 ```

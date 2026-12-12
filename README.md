@@ -6,9 +6,9 @@ O **iRemote** é uma solução de acesso remoto de alto desempenho baseada em **
 
 ## Principais Recursos
 
-- **Duas Versões Windows Integradas (Local/AD + Externo via RustDesk)**:
-  - **iRemote Local (Corporativo / AD / LAN)**: pré-configurado para o servidor interno `10.172.2.181:4433` + Active Directory + descoberta/conexão LAN local sem servidor (`UDP 4434 / 4435`) + identidade institucional **HRMJ / Instituto Mais Saúde**.
-  - **iRemote Externo (baseado no RustDesk)**: instalador Windows dedicado para suporte remoto **externo sem precisar de servidor próprio** (rede pública/P2P), acessível pelo botão **Acesso Externo** diretamente no topo do iRemote Local (com download e verificação SHA-256 em 1 clique).
+- **Duas Versões Windows (x64 + x86)**:
+  - **iRemote Local (Corporativo / AD / LAN)**: disponível para x64 e x86. x64 inclui motor P2P embutido (RustDesk) para acesso externo sem servidor próprio. x86 mododo local/AD/LAN apenas (sem motor P2P — RustDesk só publica x64/aarch64, sem 32-bit).
+  - **iRemote Externo (baseado no RustDesk)**: disponível apenas para **Windows x64**. instalador Windows dedicado para suporte remoto **externo sem precisar de servidor próprio** (rede pública/P2P), acessível pelo botão **Acesso Externo** diretamente no topo do iRemote Local (com download e verificação SHA-256 em 1 clique). Note: iRemote x86 não inclui esse recurso.
 - **Três Modos de Autorização de Conexão**:
   - **Senha de Acesso Não Supervisionado**: senha global do servidor, credencial do Active Directory (`usuario:senha`) ou **senha local opcional** (para conexões LAN diretas sem servidor);
   - **Aceite Interativo pelo Usuário Remoto**: popup em destaque na tela da máquina alvo com **Aceitar uma vez**, **Aceitar e lembrar** ou **Recusar** (com contagem regressiva de 45s e código de segurança);
@@ -48,13 +48,15 @@ Baixe sempre a versão mais recente na aba [Releases (`Latest`)](https://github.
 
 - **x64 — Instalador completo / OTA (NSIS `.exe`):** `iRemote_<versão>_x64-setup.exe`
 - **x64 — Instalador corporativo / GPO (MSI `.msi`):** `iRemote_<versão>_x64_pt-BR.msi`
-- **x86 — Instalador completo / OTA (NSIS `.exe`):** `iRemote_<versão>_x86-setup.exe`
-- **x86 — Instalador corporativo / GPO (MSI `.msi`):** `iRemote_<versão>_x86_pt-BR.msi`
+- **x86 — Instalador completo / OTA (NSIS `.exe`):** `iRemote_<versão>_x86-setup.exe` (modo local/AD/LAN, sem motor P2P embutido)
+- **x86 — Instalador corporativo / GPO (MSI `.msi`):** `iRemote_<versão>_x86_pt-BR.msi` (modo local/AD/LAN, sem motor P2P embutido)
 
-### iRemote Externo (baseado no RustDesk)
+*iRemote x86 não inclui o motor RustDesk P2P embutido (somente x64 e aarch64 são publicados).*
+
+### iRemote Externo (baseado no RustDesk — somente x64)
 
 - **x64 — Instalador sem servidor (NSIS `.exe`):** `iRemote-Externo_<versão>_x64-setup.exe`
-- **x86 — Instalador sem servidor (NSIS `.exe`):** `iRemote-Externo_<versão>_x86-setup.exe`
+*x86: não disponível (motor RustDesk 32-bit não publicado).*
 
 Consulte [docs/instalador-windows.md](docs/instalador-windows.md) para parâmetros de implantação silenciosa (`/S /AllUsers /SERVER=... /VDD /NOUSBIP`) e para a nova opção `-Architectures` do script de build (`x64`, `x86` ou `x64,x86`).
 
@@ -69,7 +71,7 @@ Consulte [docs/instalador-windows.md](docs/instalador-windows.md) para parâmetr
 No diretório do servidor (ex.: `/opt/airhand`), configure o arquivo `.env`:
 
 ```env
-AIRHAND_VERSION=0.4.2
+AIRHAND_VERSION=0.4.13
 
 # Senha global de acesso não supervisionado e busca de estações
 AIRHAND_UNATTENDED_PASSWORD=SuaSenhaForteAqui

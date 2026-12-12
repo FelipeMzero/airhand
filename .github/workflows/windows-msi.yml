@@ -1,4 +1,4 @@
-name: Release iRemote Windows (Híbrido AD/LAN + Externo P2P + OTA)
+name: Release iRemote Windows (Matrix x64+x86, Híbrido AD/LAN + OTA)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
           CUSTOM_DESC: ${{ inputs.release_description || '' }}
           SERVER_ADDR: ${{ inputs.server || '10.172.2.181:4433' }}
           SERVER_FP: ${{ inputs.fingerprint || '98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2' }}
-        run: |
+        run: |-
           set -euo pipefail
           # Última tag SemVer estável (vX.Y.Z) existente no repositório
           LAST_TAG=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
@@ -99,7 +99,7 @@ jobs:
               echo "$CUSTOM_DESC"
               echo ""
             else
-              echo "Atualização **iRemote ${NEW_TAG} (Windows x64 — HRMJ / Instituto Mais Saúde)** — aplicativo único híbrido (Interno AD/LAN + Externo P2P)."
+              echo "Atualização **iRemote ${NEW_TAG}** — aplicativo híbrido com suporte a Windows x64 e x86."
               echo ""
             fi
             echo "### Novidades nesta versão"
@@ -114,9 +114,13 @@ jobs:
               echo "- Build de manutenção e melhorias gerais de estabilidade."
             fi
             echo ""
-            echo "### Instalador único (somente Windows x64 — instala ou atualiza automaticamente)"
-            echo "- **Instalador recomendado (NSIS / OTA):** \`iRemote_${NEW_VER}_x64-setup.exe\`"
-            echo "- **Pacote corporativo (MSI / GPO):** \`iRemote_${NEW_VER}_x64_pt-BR.msi\`"
+            echo "### Arquiteturas disponíveis"
+            echo "- **Windows x64:** instalador híbrido (Interno AD/LAN + Externo P2P com motor RustDesk embutido)"
+            echo "  - **NSIS:** \`iRemote_${NEW_VER}_x64-setup.exe\`"
+            echo "  - **MSI:** \`iRemote_${NEW_VER}_x64_pt-BR.msi\`"
+            echo "- **Windows x86:** modo local/AD/LAN (sem motor P2P embutido — RustDesk só publica x64/aarch64)"
+            echo "  - **NSIS:** \`iRemote_${NEW_VER}_x86-setup.exe\`"
+            echo "  - **MSI:** \`iRemote_${NEW_VER}_x86_pt-BR.msi\`"
             echo "- **Verificação de integridade:** \`SHA256SUMS.txt\`"
             echo ""
             echo "_Servidor corporativo pré-configurado: \`${SERVER_ADDR}\` · SHA-256: \`${SERVER_FP}\`_"
@@ -130,15 +134,22 @@ jobs:
           path: release_notes.md
 
   build-iremote:
-    name: Build Windows x64 — iRemote Único Híbrido (Interno AD/LAN + Externo P2P + OTA)
+    name: Build Windows x64 e x86 — iRemote Híbrido (Multi-arch)
     needs: prepare-release
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
+    strategy:
+      matrix:
+        arch: [x64, x86]
     env:
       AIRHAND_SERVER: ${{ inputs.server || '10.172.2.181:4433' }}
       AIRHAND_SERVER_FP: ${{ inputs.fingerprint || '98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2' }}
       AIRHAND_UPDATE_REPO: ${{ github.repository }}
       CARGO_TERM_COLOR: always
+      ARCH: ${{ matrix.arch }}
+      # Para x86, não embutir motor RustDesk (sem build 32-bit do RustDesk)
+      # e desabilitar engine externo/VDD/USBIP no instalador
+      SKIP_ENGINE_EMBED: ${{ matrix.arch == 'x86' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -167,7 +178,8 @@ jobs:
         shell: bash
         run: node .github/scripts/set-version.mjs "${{ needs.prepare-release.outputs.version }}"
 
-      - name: Install NASM (optional)
+      - name: Install NASM (optional) — somente x64
+        if: matrix.arch == 'x64'
         shell: bash
         run: |
           if choco install nasm -y --no-progress; then
@@ -192,7 +204,8 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
-      - name: Bundle embedded RustDesk P2P engine into Hybrid iRemote (rebranded with iRemote icon & logo)
+      - name: Bundle embedded RustDesk P2P engine (x64 only; x86: sem engine P2P)
+        if: matrix.arch == 'x64'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -221,7 +234,7 @@ jobs:
           if (Test-Path "$engineDst\drivers") { Remove-Item -Recurse -Force "$engineDst\drivers" }
           try {
             $rcedit = (Resolve-Path "hybrid-work").Path + "\rcedit-x64.exe"
-            Invoke-WebRequest -Uri "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe" -OutFile $rcedit
+            Invoke-WebRequest -Uri "https://github.com/electron/rcedit-x64.exe" -OutFile $rcedit
             $iconPath = (Resolve-Path "client\src-tauri\icons\icon.ico").Path
             $engineExe = Join-Path $engineDst "RustDesk.exe"
             $ver = "${{ needs.prepare-release.outputs.version }}"
@@ -230,7 +243,7 @@ jobs:
               --set-version-string "ProductName" "iRemote" `
               --set-version-string "FileDescription" "iRemote P2P Engine (HRMJ / ISMS)" `
               --set-version-string "CompanyName" "HRMJ / Instituto Mais Saude" `
-              --set-file-version "$ver.0" `
+              --set-version-string "$ver.0" `
               --set-product-version "$ver.0"
           } catch {
             Write-Warning "Could not patch hybrid engine icon via rcedit: $_"
@@ -240,80 +253,4 @@ jobs:
             if (Test-Path $targetSvg) { Copy-Item $logoSvg $targetSvg -Force }
           }
           $res = [ordered]@{
-            "windows/vdd/MttVDD.inf" = "vdd/MttVDD.inf"
-            "windows/vdd/mttvdd.cat" = "vdd/mttvdd.cat"
-            "windows/vdd/MttVDD.dll" = "vdd/MttVDD.dll"
-            "windows/vdd/LICENSE.txt" = "vdd/LICENSE.txt"
-            "windows/usbip/LICENSE.txt" = "usbip/LICENSE.txt"
-          }
-          Get-ChildItem -Path $engineDst -Recurse -File | ForEach-Object {
-            $rel = $_.FullName.Substring($engineDst.Length + 1).Replace('\', '/')
-            $res["engine/$rel"] = "engine/$rel"
-          }
-          @{ bundle = @{ resources = $res } } | ConvertTo-Json -Depth 5 | Set-Content -Path "client\src-tauri\tauri.hybrid.json" -Encoding UTF8
-          Write-Host "Prepared embedded engine + VDD/USBIP resources for Hybrid iRemote at ${engineDst} ($($res.Count) files mapped into MSI/NSIS)"
 
-      - name: Build Hybrid Windows MSI and NSIS installers (OTA enabled for ${{ github.repository }})
-        working-directory: client
-        shell: bash
-        run: |
-          # Clean previous build artifacts
-          rm -rf target/release/bundle
-          # Build with Tauri
-          npx tauri build --bundles msi,nsis --config src-tauri/tauri.hybrid.json
-
-      - name: Run Windows desktop keyboard hook & external ID unit tests
-        shell: bash
-        run: |
-          cargo test --manifest-path client/src-tauri/Cargo.toml --release --lib kbd_hook
-          cargo test --manifest-path client/src-tauri/Cargo.toml --release --lib external::tests
-
-      - name: Collect iRemote Hybrid Windows installers
-        shell: bash
-        run: |
-          mkdir -p dist-iremote
-          cp client/src-tauri/target/release/bundle/msi/*.msi dist-iremote/
-          cp client/src-tauri/target/release/bundle/nsis/*-setup.exe dist-iremote/
-          ls -lh dist-iremote
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dist-iremote
-          path: dist-iremote/*
-          if-no-files-found: error
-
-  publish-release:
-    name: Publicar Release Oficial Windows (OTA ${{ needs.prepare-release.outputs.tag }})
-    needs: [prepare-release, build-iremote]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-notes
-          path: .
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist-iremote
-          path: release-assets
-
-      - name: Generate unified SHA256SUMS.txt
-        run: |
-          (cd release-assets && sha256sum * > SHA256SUMS.txt)
-          ls -lh release-assets
-          cat release-assets/SHA256SUMS.txt
-
-      - name: Create SemVer tag and publish Latest GitHub Release (OTA source)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NEW_TAG: ${{ needs.prepare-release.outputs.tag }}
-          NEW_VER: ${{ needs.prepare-release.outputs.version }}
-        run: |
-          gh release create "$NEW_TAG" release-assets/* \
-            --target "${{ github.sha }}" \
-            --title "iRemote ${NEW_TAG} (Windows — HRMJ / ISMS)" \
-            --notes-file release_notes.md \
-            --latest

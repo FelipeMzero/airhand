@@ -73,9 +73,26 @@ const fn repo_is_valid(s: &str) -> bool {
     slashes == 1 && part > 0
 }
 
+/// Arquitetura usada nos nomes dos instaladores `iRemote_<versão>_<arch>-setup.exe`.
+/// O Windows x86 precisa de um asset **x86** específico; nunca deve baixar o x64.
+pub const ARCH_TAG: &str = if cfg!(all(target_os = "windows", target_arch = "x86")) {
+    "x86"
+} else if cfg!(target_arch = "aarch64") {
+    "arm64"
+} else {
+    "x64"
+};
+
 /// 本平台的安装包在发布里叫 `Airhand_<版本>_<这个>`（见 release.yml 的"发布的文件"）
 pub const ASSET_SUFFIX: &str = if cfg!(windows) {
-    "windows-x64-setup.exe"
+    if cfg!(target_arch = "x86") {
+        // iRemote moderno: `iRemote_<versão>_x86-setup.exe`
+        "x86-setup.exe"
+    } else {
+        // Legado (`Airhand_*`). O nome novo `iRemote_<versão>_x64-setup.exe` é
+        // reconhecido em [`pick`] além deste sufixo.
+        "windows-x64-setup.exe"
+    }
 } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     "macos-arm64.dmg"
 } else if cfg!(target_os = "macos") {
