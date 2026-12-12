@@ -204,7 +204,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
-      - name: Bundle embedded RustDesk P2P engine (x64 only; x86: sem engine P2P)
+      - name: "Bundle embedded RustDesk P2P engine (x64 only; x86: sem engine P2P)"
         if: matrix.arch == 'x64'
         shell: pwsh
         env:
