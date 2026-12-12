@@ -169,10 +169,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            .
-            client/src-tauri
+
+      - name: Add Rust targets
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          rustup target add i686-pc-windows-msvc
 
       - name: Apply new patch version (${{ needs.prepare-release.outputs.version }})
         shell: bash
