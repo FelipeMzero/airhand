@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - windows-msi-ptbr
+      - windows-xp-support
   workflow_dispatch:
     inputs:
       bump:
@@ -121,6 +122,8 @@ jobs:
             echo "- **Windows x86:** modo local/AD/LAN (sem motor P2P embutido — RustDesk só publica x64/aarch64)"
             echo "  - **NSIS:** \`iRemote_${NEW_VER}_x86-setup.exe\`"
             echo "  - **MSI:** \`iRemote_${NEW_VER}_x86_pt-BR.msi\`"
+            echo "- **Windows XP SP3 (x86 Legado):** agente portátil nativo Win32 + GDI + OpenH264 + QUIC (YY-Thunks)"
+            echo "  - **Portátil (.exe):** \`iRemote_${NEW_VER}_windows-xp-x86.exe\`"
             echo "- **Verificação de integridade:** \`SHA256SUMS.txt\`"
             echo ""
             echo "_Servidor corporativo pré-configurado: \`${SERVER_ADDR}\` · SHA-256: \`${SERVER_FP}\`_"
@@ -312,9 +315,81 @@ jobs:
           path: dist-iremote/*
           if-no-files-found: error
 
+  build-iremote-xp:
+    name: Build Windows XP SP3 (x86 Legado) — iRemote XP
+    needs: prepare-release
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      AIRHAND_SERVER: ${{ inputs.server || '10.172.2.181:4433' }}
+      AIRHAND_SERVER_FP: ${{ inputs.fingerprint || '98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2' }}
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: i686-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: xp-client
+
+      - name: Apply new patch version (${{ needs.prepare-release.outputs.version }})
+        shell: bash
+        run: node .github/scripts/set-version.mjs "${{ needs.prepare-release.outputs.version }}"
+
+      - name: Install NASM
+        shell: bash
+        run: |
+          if choco install nasm -y --no-progress; then
+            echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          fi
+
+      - name: Download YY-Thunks (WinXP x86)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path xp-client\yy-thunks | Out-Null
+          $zipPath = "xp-client\yy-thunks\YY-Thunks-Objs.zip"
+          Invoke-WebRequest -Uri "https://github.com/Chuyu-Team/YY-Thunks/releases/download/v1.2.3/YY-Thunks-Objs.zip" -OutFile $zipPath
+          Expand-Archive -Path $zipPath -DestinationPath "xp-client\yy-thunks\extract" -Force
+          $obj = Get-ChildItem -Path "xp-client\yy-thunks\extract" -Recurse -Filter "YY_Thunks_for_WinXP.obj" | Where-Object { $_.FullName -match 'x86' } | Select-Object -First 1
+          if (-not $obj) { throw "YY_Thunks_for_WinXP.obj (x86) not found" }
+          Copy-Item $obj.FullName "xp-client\yy-thunks\YY_Thunks_for_WinXP.obj" -Force
+          $abs = (Resolve-Path "xp-client\yy-thunks\YY_Thunks_for_WinXP.obj").Path
+          "YY_THUNKS_OBJ=$abs" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build iRemote XP (i686-pc-windows-msvc, Subsystem 5.01)
+        shell: bash
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          cargo build --manifest-path xp-client/Cargo.toml --release --target i686-pc-windows-msvc
+
+      - name: Collect iRemote XP executable
+        shell: bash
+        env:
+          NEW_VER: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          mkdir -p dist-iremote-xp
+          cp xp-client/target/i686-pc-windows-msvc/release/iremote-xp.exe "dist-iremote-xp/iRemote_${NEW_VER}_windows-xp-x86.exe"
+          ls -lh dist-iremote-xp
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-iremote-xp
+          path: dist-iremote-xp/*
+          if-no-files-found: error
+
   publish-release:
     name: Publicar Release Oficial Windows (OTA ${{ needs.prepare-release.outputs.tag }})
-    needs: [prepare-release, build-iremote]
+    needs: [prepare-release, build-iremote, build-iremote-xp]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

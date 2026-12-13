@@ -1,0 +1,38 @@
+[package]
+name = "iremote-xp"
+description = "iRemote Windows XP (SP3 x86) legacy host agent — Win32 GDI + OpenH264 + QUIC"
+version = "0.4.2"
+edition = "2024"
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+airhand-proto = { path = "../crates/airhand-proto" }
+airhand-link = { path = "../crates/airhand-link", default-features = false, features = ["client"] }
+anyhow = "1"
+bytes = "1"
+openh264 = "0.9"
+rand = "0.9"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+yuvutils-rs = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
