@@ -429,14 +429,15 @@ mod windows {
             });
         }
         info!(elevate, "the installer is running");
-        if info.hProcess.is_invalid() {
+        let process = info.hProcess;
+        if process.is_invalid() {
             return Ok(Done::InstallerExited);
         }
         let mut code = 0u32;
         unsafe {
-            WaitForSingleObject(info.hProcess, INFINITE);
-            let _ = GetExitCodeProcess(info.hProcess, &mut code);
-            let _ = CloseHandle(info.hProcess);
+            WaitForSingleObject(process, INFINITE);
+            let _ = GetExitCodeProcess(process, &mut code);
+            let _ = CloseHandle(process);
         }
         match code {
             0 => Ok(Done::InstallerExited),
