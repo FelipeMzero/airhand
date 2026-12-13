@@ -30,7 +30,7 @@ pub type Controller = [u8; 32];
 pub const KEEP: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// 插不上的手柄过这么久再试
-#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(any(all(windows, not(target_arch = "x86")), target_os = "linux")), allow(dead_code))]
 const RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// 这台电脑现在能不能接手柄。还没看过时（[`probe`]）是不支持
@@ -47,7 +47,7 @@ pub fn status() -> Status {
     STATUS.borrow().clone()
 }
 
-#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(any(all(windows, not(target_arch = "x86")), target_os = "linux")), allow(dead_code))]
 fn set_status(s: Status) {
     STATUS.send_if_modified(|now| {
         let changed = *now != s;
@@ -71,7 +71,7 @@ pub fn missing(s: &Status) -> bool {
 
 /// 一个会话里控制端的手柄。丢掉时（会话结束）离开：见模块说明
 pub struct Gamepads {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(all(windows, not(target_arch = "x86")), target_os = "linux"))]
     inner: imp::Session,
 }
 
@@ -80,7 +80,7 @@ impl Gamepads {
     #[allow(unused_variables)]
     pub fn new(controller: Controller, session_id: u64, out: airhand_link::host::Outbox) -> Self {
         Self {
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(all(windows, not(target_arch = "x86")), target_os = "linux"))]
             inner: imp::Session::new(controller, session_id, out),
         }
     }
@@ -88,14 +88,14 @@ impl Gamepads {
     /// 控制端确认了握手：从现在起这个控制端的手柄震动发给这个会话。确认之前（可能是重放的握手消息）不接手，
     /// 第一次收到手柄的输入时也算
     pub fn confirmed(&mut self) {
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(all(windows, not(target_arch = "x86")), target_os = "linux"))]
         self.inner.join();
     }
 
     /// 一批输入里和手柄有关的：手柄的状态、拔掉了，以及"释放所有按键"（手柄都放回原位）。别的不管
     #[allow(unused_variables)]
     pub fn handle(&mut self, events: &[InputEvent]) {
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(all(windows, not(target_arch = "x86")), target_os = "linux"))]
         self.inner.handle(events);
     }
 }
@@ -104,7 +104,7 @@ impl Gamepads {
 /// 手柄，不等它重连（会话断掉的，丢掉 [`Gamepads`] 时已经开始等了）
 #[allow(unused_variables)]
 pub fn ended(session_id: u64, normal: bool) {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(all(windows, not(target_arch = "x86")), target_os = "linux"))]
     if normal {
         imp::ended(session_id);
     }
@@ -120,7 +120,7 @@ pub fn involves_gamepads(events: &[InputEvent]) -> bool {
     })
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(all(windows, not(target_arch = "x86")), target_os = "linux")))]
 mod imp {
     use super::Status;
     use airhand_proto::session::GamepadSupport;
@@ -131,7 +131,7 @@ mod imp {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(all(windows, not(target_arch = "x86")), target_os = "linux"))]
 mod imp {
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU64, Ordering};

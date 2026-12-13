@@ -739,6 +739,7 @@ async fn e2e_multi_display() {
 
 /// 控制端的麦克风，从协议级的控制端一直到系统录音设备。每 20 ms 发一包 1 kHz 的声音，
 /// 故意丢一部分数据报，再通过独立的录音客户端检查频率和连续性。先启动中转服务器。
+#[cfg(any(not(windows), all(windows, not(target_arch = "x86"))))]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires a relay and the system audio server; on Windows plugs a USB microphone through usbip-win2"]
 async fn e2e_mic() {

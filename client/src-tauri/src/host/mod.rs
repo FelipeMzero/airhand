@@ -6,7 +6,7 @@ pub(crate) mod clock;
 mod cursor;
 #[cfg(windows)]
 pub(crate) mod desktop;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(all(windows, not(target_arch = "x86")), target_os = "linux"))]
 pub(crate) mod dock;
 pub mod encoder;
 pub(crate) mod ending;

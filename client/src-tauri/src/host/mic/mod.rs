@@ -20,9 +20,9 @@ pub(crate) mod unix_recorder;
 #[cfg(target_os = "macos")]
 pub(crate) use native::cleanup as cleanup_stale;
 
-#[cfg(windows)]
+#[cfg(all(windows, not(target_arch = "x86")))]
 mod usb;
-#[cfg(windows)]
+#[cfg(all(windows, not(target_arch = "x86")))]
 pub(crate) mod wasapi;
 
 use std::collections::VecDeque;
@@ -112,7 +112,7 @@ static WORKERS: Mutex<Workers> = Mutex::new(Workers {
 });
 
 pub(super) fn supported() -> bool {
-    #[cfg(windows)]
+    #[cfg(all(windows, not(target_arch = "x86")))]
     {
         true
     }
@@ -120,7 +120,7 @@ pub(super) fn supported() -> bool {
     {
         native::supported()
     }
-    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(all(windows, not(target_arch = "x86")), target_os = "macos", target_os = "linux")))]
     false
 }
 
@@ -153,7 +153,7 @@ pub async fn probe(session_id: u64) -> Status {
     if OWNER.borrow().is_some_and(|o| o != session_id) {
         return (MicState::Busy, None);
     }
-    #[cfg(windows)]
+    #[cfg(all(windows, not(target_arch = "x86")))]
     {
         tokio::task::spawn_blocking(usb::probe)
             .await
@@ -165,7 +165,7 @@ pub async fn probe(session_id: u64) -> Status {
             .await
             .unwrap_or_else(|e| (MicState::Failed, Some(e.to_string())))
     }
-    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(all(windows, not(target_arch = "x86")), target_os = "macos", target_os = "linux")))]
     (MicState::Unsupported, None)
 }
 
@@ -177,16 +177,16 @@ pub fn open(session_id: u64, input: &Arc<MicInput>) -> Result<MicLease, MicState
         input,
         (MicState::Preparing, None),
         |rx, stop, status| {
-            #[cfg(windows)]
+            #[cfg(all(windows, not(target_arch = "x86")))]
             render(rx, stop, status, usb::open);
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             render(rx, stop, status, || native::open().map(Ok));
-            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+            #[cfg(not(any(all(windows, not(target_arch = "x86")), target_os = "macos", target_os = "linux")))]
             let _ = (rx, stop, status);
         },
     )?;
     // Windows 的虚拟麦克风插上之后留到这个会话结束（见 [`ended`]）
-    #[cfg(windows)]
+    #[cfg(all(windows, not(target_arch = "x86")))]
     usb::hold(session_id);
     Ok(lease)
 }
@@ -195,7 +195,7 @@ pub fn open(session_id: u64, input: &Arc<MicInput>) -> Result<MicLease, MicState
 /// 丢掉这个（会话结束，任务被中止了也算）时开始等它重连，正常结束的接着由 [`ended`] 马上拔掉（见 [`usb`]）。
 /// 别的平台丢掉 [`MicLease`] 时就已经收起来了
 pub struct MicSession {
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(all(windows, not(target_arch = "x86"))), allow(dead_code))]
     session_id: u64,
 }
 
@@ -207,7 +207,7 @@ impl MicSession {
 
 impl Drop for MicSession {
     fn drop(&mut self) {
-        #[cfg(windows)]
+        #[cfg(all(windows, not(target_arch = "x86")))]
         usb::release(self.session_id);
     }
 }
@@ -216,7 +216,7 @@ impl Drop for MicSession {
 /// Windows：它是最后一个打开过麦克风的会话的话，不等它重连，马上拔掉虚拟麦克风。不阻塞
 #[allow(unused_variables)]
 pub fn ended(session_id: u64, normal: bool) {
-    #[cfg(windows)]
+    #[cfg(all(windows, not(target_arch = "x86")))]
     if normal {
         usb::ended(session_id);
     }

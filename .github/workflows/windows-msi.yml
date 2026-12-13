@@ -181,8 +181,7 @@ jobs:
         shell: bash
         run: node .github/scripts/set-version.mjs "${{ needs.prepare-release.outputs.version }}"
 
-      - name: Install NASM (optional) — somente x64
-        if: matrix.arch == 'x64'
+      - name: Install NASM (required by aws-lc-sys / OpenH264)
         shell: bash
         run: |
           if choco install nasm -y --no-progress; then
