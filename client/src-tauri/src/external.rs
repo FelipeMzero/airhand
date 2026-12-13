@@ -1331,6 +1331,29 @@ fn rebrand_session_window(pid: u32, peer_label: String) {
 
 /// Conecta a uma máquina remota pelo motor externo usando o mesmo método de conexão do iRemote
 /// (ID/IP + Senha de acesso remoto / Pedir aceite / Código temporário 6 dígitos + cofre DPAPI).
+fn is_self_external_target(engine: &Path, clean_id: &str) -> bool {
+    let lower = clean_id.trim().to_ascii_lowercase();
+    if lower == "localhost"
+        || lower == "127.0.0.1"
+        || lower == "::1"
+        || lower.starts_with("127.")
+    {
+        return true;
+    }
+    if let Ok(host) = std::env::var("COMPUTERNAME") {
+        let h = host.trim().to_ascii_lowercase();
+        if !h.is_empty() && (lower == h || lower.starts_with(&format!("{h}."))) {
+            return true;
+        }
+    }
+    if let Ok(Some(own_id)) = query_device_id(engine) {
+        if sanitize_peer_id(&own_id) == clean_id {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn connect_peer(req: ExternalConnectRequest) -> Result<ExternalEngineState, String> {
     let Some(engine) = find_engine_exe() else {
         return Err("Motor externo não encontrado nesta instalação.".into());
@@ -1338,6 +1361,9 @@ pub fn connect_peer(req: ExternalConnectRequest) -> Result<ExternalEngineState, 
     let clean_id = sanitize_peer_id(&req.peer_id);
     if clean_id.is_empty() {
         return Err("Informe um ID externo ou endereço IP válido.".into());
+    }
+    if is_self_external_target(&engine, &clean_id) {
+        return Err("Você não pode buscar ou conectar na própria estação.".into());
     }
 
     // Aplica o preset de qualidade escolhido na UI do iRemote antes de abrir a sessão.

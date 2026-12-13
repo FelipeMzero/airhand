@@ -27,6 +27,7 @@ import { problemText, sessionStateText } from "../lib/messages";
 import { CODEC_LABEL, PRESETS, matchPreset, presetDesc, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { isDesktop, store, useSession, useStore, type Draft } from "../lib/store";
+import { SELF_CONNECT_ERROR, isSelfHostEntry, isSelfInternalQuery } from "../lib/selfTarget";
 import { ExternalHomeView } from "./ExternalHomeView";
 import {
   IconCheck,
@@ -369,6 +370,7 @@ function Controllers({ host }: { host: HostState }) {
 function ConnectCard() {
   const t = useT();
   const app = useStore((s) => s.app);
+  const host = useStore((s) => s.host);
   const draft = useStore((s) => s.draft);
   const homeFocus = useStore((s) => s.homeFocus);
   const server = useStore((s) => s.server);
@@ -474,6 +476,10 @@ function ConnectCard() {
   const connectByHost = async (asTerminal: boolean) => {
     const q = hostTarget.trim();
     if (!q || isBusy) return;
+    if (isSelfInternalQuery(q, host?.code, app?.hostname)) {
+      setHostError(SELF_CONNECT_ERROR);
+      return;
+    }
     store.addSearchHistory(q);
     // Se o usuário digitou exatamente um código de 6 dígitos na aba IP/Hostname, conecta direto pelo código
     const bareCode = q.replace(/\s+/g, "");
@@ -497,7 +503,12 @@ function ConnectCard() {
         api.searchLan(q).catch(() => []),
         canQueryServer ? api.searchHosts(q, pw).catch(() => []) : Promise.resolve([]),
       ]);
-      const list = mergeDirectoryWithLan(serverList, lanList);
+      const rawList = mergeDirectoryWithLan(serverList, lanList);
+      const list = rawList.filter((e) => !isSelfHostEntry(e, host?.code, app?.hostname));
+      if (rawList.length > 0 && list.length === 0) {
+        setHostError(SELF_CONNECT_ERROR);
+        return;
+      }
       if (list.length === 0) {
         // Mesmo se a descoberta UDP estiver bloqueada entre VLANs, tenta conexão direta LAN por IP/hostname!
         setPendingDirectAddr(q);
@@ -545,6 +556,11 @@ function ConnectCard() {
     }
     const mode = overrideAuth ?? authMode;
     const targetCode = connectMode === "host" ? hostTarget.trim() : code;
+    if (isSelfInternalQuery(targetCode, host?.code, app?.hostname)) {
+      setHostError(SELF_CONNECT_ERROR);
+      return;
+    }
+    setHostError(null);
     const directAddr = connectMode === "host" ? (pendingDirectAddr ?? hostTarget.trim()) : null;
     const usePassword = showPairing && mode === "password";
     const useConsent = showPairing && mode === "consent";
@@ -566,6 +582,11 @@ function ConnectCard() {
     }
     const mode = overrideAuth ?? authMode;
     const targetCode = connectMode === "host" ? hostTarget.trim() : code;
+    if (isSelfInternalQuery(targetCode, host?.code, app?.hostname)) {
+      setHostError(SELF_CONNECT_ERROR);
+      return;
+    }
+    setHostError(null);
     const directAddr = connectMode === "host" ? (pendingDirectAddr ?? hostTarget.trim()) : null;
     const usePassword = showPairing && mode === "password";
     const useConsent = showPairing && mode === "consent";
@@ -1015,6 +1036,7 @@ function isRdsEntry(entry: HostDirectoryEntry): boolean {
 function HostDirectory() {
   const t = useT();
   const app = useStore((s) => s.app);
+  const host = useStore((s) => s.host);
   const server = useStore((s) => s.server);
   const sessions = useStore((s) => s.sessions);
   const favorites = useStore((s) => s.favorites);
@@ -1051,7 +1073,9 @@ function HostDirectory() {
           api.searchHosts(q, pw.trim() ? pw : null),
           api.searchLan(q).catch(() => []),
         ]);
-        const merged = mergeDirectoryWithLan(serverList, lanList);
+        const merged = mergeDirectoryWithLan(serverList, lanList).filter(
+          (e) => !isSelfHostEntry(e, host?.code, app?.hostname),
+        );
         setResults(merged);
         if (!q.trim()) store.setCachedDirectory(merged);
       } catch (e) {
@@ -1104,6 +1128,7 @@ function HostDirectory() {
   const codec = bestCodec(decoders);
 
   const connectEntry = (entry: HostDirectoryEntry) => {
+    if (isSelfHostEntry(entry, host?.code, app?.hostname)) return;
     const useDirect = !!entry.lanAddr && (!online || !entry.code);
     const codeStr = entry.code ? String(entry.code).padStart(6, "0") : entry.lanAddr || entry.name;
     void openSession(codeStr, presetSettings(preset, codec), {
@@ -1113,6 +1138,7 @@ function HostDirectory() {
   };
 
   const terminalEntry = (entry: HostDirectoryEntry) => {
+    if (isSelfHostEntry(entry, host?.code, app?.hostname)) return;
     const useDirect = !!entry.lanAddr && (!online || !entry.code);
     const codeStr = entry.code ? String(entry.code).padStart(6, "0") : entry.lanAddr || entry.name;
     void openTerminal(codeStr, {
@@ -1122,7 +1148,9 @@ function HostDirectory() {
   };
 
   // Filtra instantaneamente os resultados carregados enquanto digita (e ordena favoritos no topo)
-  const localMatched = (results ?? []).filter((e) => matchesDirectoryQuery(e, query));
+  const localMatched = (results ?? [])
+    .filter((e) => !isSelfHostEntry(e, host?.code, app?.hostname))
+    .filter((e) => matchesDirectoryQuery(e, query));
   const rdsCount = localMatched.filter(isRdsEntry).length;
   const activeCount = localMatched.filter((e) => e.sessions > 0).length;
   const favCount = localMatched.filter((e) => favSet.has(String(e.code).padStart(6, "0"))).length;

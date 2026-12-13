@@ -7,6 +7,7 @@ import { relativeTime } from "../lib/devices";
 import { getLang, useT } from "../lib/i18n";
 import { PRESETS, presetDesc, presetName } from "../lib/presets";
 import { store, useStore } from "../lib/store";
+import { SELF_CONNECT_ERROR, isSelfExternalTarget } from "../lib/selfTarget";
 import {
   IconCheck,
   IconClose,
@@ -389,6 +390,7 @@ function ExternalThisDevice({
 
 function ExternalConnectCard({ engine }: { engine: ExternalEngineState | null }) {
   const t = useT();
+  const app = useStore((s) => s.app);
   const preset = useStore((s) => s.draft.preset);
   const homeFocus = useStore((s) => s.homeFocus);
   const defaultPassword = useStore((s) => s.unattendedPassword);
@@ -451,6 +453,11 @@ function ExternalConnectCard({ engine }: { engine: ExternalEngineState | null })
 
   const connect = async (mode: "desktop" | "file-transfer") => {
     if (!canConnect || !api.externalConnectPeer) return;
+    if (isSelfExternalTarget(targetRaw, engine?.deviceId, app?.hostname)) {
+      setError(SELF_CONNECT_ERROR);
+      setFeedback(null);
+      return;
+    }
     setBusy(true);
     setError(null);
     setFeedback(null);
@@ -794,8 +801,10 @@ function ExternalSavedPeers({ engine }: { engine: ExternalEngineState | null }) 
     .filter((p) => !q || p.id.toLowerCase().includes(q) || (p.alias ?? "").toLowerCase().includes(q))
     .sort((a, b) => Number(favSet.has(b.id)) - Number(favSet.has(a.id)));
 
+  const app = useStore((s) => s.app);
   const reconnect = async (peer: ExternalPeerView, mode: "desktop" | "file-transfer") => {
     if (!api.externalConnectPeer) return;
+    if (isSelfExternalTarget(peer.id, engine?.deviceId, app?.hostname)) return;
     setBusyId(peer.id);
     try {
       const next = await api.externalConnectPeer({
