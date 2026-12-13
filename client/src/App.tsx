@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ConsentDialog } from "./components/ConsentDialog";
 import { GridView } from "./components/GridView";
@@ -21,12 +21,57 @@ markPlatform();
 /** 远程终端的标签页（和 xterm.js 一起用到时才加载，见 lib/actions.ts 的 openTerminal） */
 const TerminalView = lazy(() => import("./components/TerminalView").then((m) => ({ default: m.TerminalView })));
 
+class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error("UI error boundary caught:", error);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="app" style={{ padding: 32, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, textAlign: "center" }}>
+          <h2>Ocorreu um erro inesperado na interface</h2>
+          <p style={{ opacity: 0.75, maxWidth: 460 }}>{this.state.error.message}</p>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              className="primary-btn"
+              onClick={() => {
+                store.setConfirm(null);
+                store.goHome();
+                this.setState({ error: null });
+              }}
+            >
+              Voltar ao início
+            </button>
+            <button className="ghost-btn" onClick={() => window.location.reload()}>
+              Recarregar
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App() {
   // 语言切换时整个界面重新渲染
   useLang();
   // 网页版：不是安全页面（HTTPS / localhost）或浏览器太旧，没有视频解码可用
   const unsupported = webUnsupported();
-  return unsupported ? <WebUnsupported reason={unsupported} /> : <Main />;
+  return unsupported ? (
+    <WebUnsupported reason={unsupported} />
+  ) : (
+    <AppErrorBoundary>
+      <Main />
+    </AppErrorBoundary>
+  );
 }
 
 function isEditableTarget(el: EventTarget | null): boolean {

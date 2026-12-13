@@ -44,11 +44,17 @@ export function ConfirmDialog() {
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (c && !d.open) {
-      setIncludePassword(false);
-      setIncludePaired(false);
-      d.showModal();
-    } else if (!c && d.open) d.close();
+    try {
+      if (c && !d.open) {
+        setIncludePassword(false);
+        setIncludePaired(false);
+        d.showModal();
+      } else if (!c && d.open) {
+        d.close();
+      }
+    } catch {
+      // ignora estado inválido do <dialog> nativo
+    }
   }, [c]);
 
   const n = c && "sessions" in c ? c.sessions : c && "n" in c ? c.n : 0;

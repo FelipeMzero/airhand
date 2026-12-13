@@ -223,7 +223,7 @@ function CopyButton({ text }: { text: string }) {
 function GeneralPage() {
   const t = useT();
   const app = useStore((s) => s.app);
-  const externalPeersCount = useStore((s) => s.externalEngine?.savedPeers.length ?? 0);
+  const externalPeersCount = useStore((s) => s.externalEngine?.savedPeers?.length ?? 0);
   const devicesCount = useStore((s) => s.devices.length) + externalPeersCount;
   const favCount = useStore((s) => s.favorites.length);
   const searchCount = useStore((s) => s.searchHistory.length);
