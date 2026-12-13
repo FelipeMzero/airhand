@@ -15,8 +15,15 @@
 // **NEW**: Only download for x64. On x86 (32-bit), the RustDesk engine is not available,
 // and the usbip-win2 driver is x64-only. Skipping here prevents defining AIRHAND_USBIP_VERSION
 // in hooks.nsh, so the NSIS installer won't offer USBIP on x86 builds.
-if (process.arch !== "x64") {
-  console.log(`usbip-win2: skipping download — architecture ${process.arch} does not support the x64 usbip-win2 driver.`);
+const targetArch = process.env.ARCH ?? "";
+const cargoTarget = process.env.CARGO_BUILD_TARGET ?? "";
+const isX86Target =
+  process.arch !== "x64" ||
+  targetArch === "x86" ||
+  process.env.SKIP_ENGINE_EMBED === "true" ||
+  cargoTarget.startsWith("i686");
+if (isX86Target) {
+  console.log(`usbip-win2: skipping download — target architecture (${targetArch || cargoTarget || process.arch}) does not support the x64 usbip-win2 driver.`);
   process.exit(0);
 }
 

@@ -313,7 +313,7 @@ pub fn pick(
             if (channel == Channel::Stable && pre) || v <= *current {
                 return None;
             }
-            let iremote_nsis = format!("iRemote_{v}_x64-setup.exe");
+            let iremote_nsis = format!("iRemote_{v}_{ARCH_TAG}-setup.exe");
             let iremote_name = format!("iRemote_{v}_{suffix}");
             let legacy_name = format!("Airhand_{v}_{suffix}");
             let a = r.assets.iter().find(|a| {
