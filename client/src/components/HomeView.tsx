@@ -27,7 +27,7 @@ import { problemText, sessionStateText } from "../lib/messages";
 import { CODEC_LABEL, PRESETS, matchPreset, presetDesc, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { isDesktop, store, useSession, useStore, type Draft } from "../lib/store";
-import { SELF_CONNECT_ERROR, isSelfHostEntry, isSelfInternalQuery } from "../lib/selfTarget";
+import { SELF_CONNECT_ERROR, isSelfHostEntry, isSelfInternalQuery, isSelfSavedDevice } from "../lib/selfTarget";
 import { ExternalHomeView } from "./ExternalHomeView";
 import {
   IconCheck,
@@ -476,7 +476,7 @@ function ConnectCard() {
   const connectByHost = async (asTerminal: boolean) => {
     const q = hostTarget.trim();
     if (!q || isBusy) return;
-    if (isSelfInternalQuery(q, host?.code, app?.hostname)) {
+    if (isSelfInternalQuery(q, host?.code, app?.hostname, app?.localIps)) {
       setHostError(SELF_CONNECT_ERROR);
       return;
     }
@@ -504,7 +504,7 @@ function ConnectCard() {
         canQueryServer ? api.searchHosts(q, pw).catch(() => []) : Promise.resolve([]),
       ]);
       const rawList = mergeDirectoryWithLan(serverList, lanList);
-      const list = rawList.filter((e) => !isSelfHostEntry(e, host?.code, app?.hostname));
+      const list = rawList.filter((e) => !isSelfHostEntry(e, host?.code, app?.hostname, app?.localIps));
       if (rawList.length > 0 && list.length === 0) {
         setHostError(SELF_CONNECT_ERROR);
         return;
@@ -556,7 +556,7 @@ function ConnectCard() {
     }
     const mode = overrideAuth ?? authMode;
     const targetCode = connectMode === "host" ? hostTarget.trim() : code;
-    if (isSelfInternalQuery(targetCode, host?.code, app?.hostname)) {
+    if (isSelfInternalQuery(targetCode, host?.code, app?.hostname, app?.localIps)) {
       setHostError(SELF_CONNECT_ERROR);
       return;
     }
@@ -582,7 +582,7 @@ function ConnectCard() {
     }
     const mode = overrideAuth ?? authMode;
     const targetCode = connectMode === "host" ? hostTarget.trim() : code;
-    if (isSelfInternalQuery(targetCode, host?.code, app?.hostname)) {
+    if (isSelfInternalQuery(targetCode, host?.code, app?.hostname, app?.localIps)) {
       setHostError(SELF_CONNECT_ERROR);
       return;
     }
@@ -728,11 +728,13 @@ function ConnectCard() {
               if (e.key === "Enter") enter();
             }}
           />
-          {searchHistory.length > 0 && (
+          {searchHistory.filter((item) => !isSelfInternalQuery(item, host?.code, app?.hostname, app?.localIps)).length > 0 && (
             <datalist id="iremote-search-history">
-              {searchHistory.map((item) => (
-                <option key={item} value={item} />
-              ))}
+              {searchHistory
+                .filter((item) => !isSelfInternalQuery(item, host?.code, app?.hostname, app?.localIps))
+                .map((item) => (
+                  <option key={item} value={item} />
+                ))}
             </datalist>
           )}
           <div className="field-hint">{t("connect.hostHint")}</div>
@@ -1074,7 +1076,7 @@ function HostDirectory() {
           api.searchLan(q).catch(() => []),
         ]);
         const merged = mergeDirectoryWithLan(serverList, lanList).filter(
-          (e) => !isSelfHostEntry(e, host?.code, app?.hostname),
+          (e) => !isSelfHostEntry(e, host?.code, app?.hostname, app?.localIps),
         );
         setResults(merged);
         if (!q.trim()) store.setCachedDirectory(merged);
@@ -1128,7 +1130,7 @@ function HostDirectory() {
   const codec = bestCodec(decoders);
 
   const connectEntry = (entry: HostDirectoryEntry) => {
-    if (isSelfHostEntry(entry, host?.code, app?.hostname)) return;
+    if (isSelfHostEntry(entry, host?.code, app?.hostname, app?.localIps)) return;
     const useDirect = !!entry.lanAddr && (!online || !entry.code);
     const codeStr = entry.code ? String(entry.code).padStart(6, "0") : entry.lanAddr || entry.name;
     void openSession(codeStr, presetSettings(preset, codec), {
@@ -1138,7 +1140,7 @@ function HostDirectory() {
   };
 
   const terminalEntry = (entry: HostDirectoryEntry) => {
-    if (isSelfHostEntry(entry, host?.code, app?.hostname)) return;
+    if (isSelfHostEntry(entry, host?.code, app?.hostname, app?.localIps)) return;
     const useDirect = !!entry.lanAddr && (!online || !entry.code);
     const codeStr = entry.code ? String(entry.code).padStart(6, "0") : entry.lanAddr || entry.name;
     void openTerminal(codeStr, {
@@ -1149,7 +1151,7 @@ function HostDirectory() {
 
   // Filtra instantaneamente os resultados carregados enquanto digita (e ordena favoritos no topo)
   const localMatched = (results ?? [])
-    .filter((e) => !isSelfHostEntry(e, host?.code, app?.hostname))
+    .filter((e) => !isSelfHostEntry(e, host?.code, app?.hostname, app?.localIps))
     .filter((e) => matchesDirectoryQuery(e, query));
   const rdsCount = localMatched.filter(isRdsEntry).length;
   const activeCount = localMatched.filter((e) => e.sessions > 0).length;
@@ -1455,6 +1457,8 @@ const SEARCH_FROM = 7;
 /** 我的设备：连接过的电脑，最近连过的在前面。点一下就连；可以重命名、移除（能撤销） */
 function MyDevices() {
   const t = useT();
+  const app = useStore((s) => s.app);
+  const host = useStore((s) => s.host);
   const devices = useStore((s) => s.devices);
   const favorites = useStore((s) => s.favorites);
   const saved = useStore((s) => s.devicesSaved);
@@ -1474,7 +1478,8 @@ function MyDevices() {
     return () => clearTimeout(timer);
   }, [removed]);
 
-  if (devices.length === 0 && !removed) {
+  const visibleDevices = devices.filter((d) => !isSelfSavedDevice(d, host?.code, app?.hostname, app?.localIps));
+  if (visibleDevices.length === 0 && !removed) {
     // 第一次用：告诉用户连过的电脑会出现在这里
     return saved ? (
       <section className="devices">
@@ -1488,21 +1493,24 @@ function MyDevices() {
   // 桌面会话开着的显示"已打开"、点一下切过去；终端可以开好几个，不算
   const favSet = new Set(favorites);
   const open = new Map(sessions.filter(isDesktop).map((s) => [s.code, s]));
-  const shown = devices
+  const shown = visibleDevices
     .filter((d) => matchDevice(d, query))
     .sort((a, b) => Number(favSet.has(b.code)) - Number(favSet.has(a.code)));
   const disabled = busy || !online;
   /** 用上次的画质连（没记下画质的用主页上选的） */
-  const openDevice = (d: SavedDevice) => void openSession(d.code, d.quality ?? presetSettings(preset, bestCodec(decoders)));
+  const openDevice = (d: SavedDevice) => {
+    if (isSelfSavedDevice(d, host?.code, app?.hostname, app?.localIps)) return;
+    void openSession(d.code, d.quality ?? presetSettings(preset, bestCodec(decoders)));
+  };
 
   return (
     <section className="devices" aria-labelledby="devices-title">
       <div className="section-head">
         <h2 id="devices-title" className="section-title">
           {t("devices.title")}
-          <span className="count">{devices.length}</span>
+          <span className="count">{visibleDevices.length}</span>
         </h2>
-        {devices.length >= SEARCH_FROM ? (
+        {visibleDevices.length >= SEARCH_FROM ? (
           <label className="search">
             <IconSearch size={14} />
             <input

@@ -1331,20 +1331,50 @@ fn rebrand_session_window(pid: u32, peer_label: String) {
 
 /// Conecta a uma máquina remota pelo motor externo usando o mesmo método de conexão do iRemote
 /// (ID/IP + Senha de acesso remoto / Pedir aceite / Código temporário 6 dígitos + cofre DPAPI).
+fn strip_host_port(target: &str) -> &str {
+    let trimmed = target.trim();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            return &rest[..end];
+        }
+    }
+    if trimmed.matches(':').count() == 1 {
+        if let Some((host, port)) = trimmed.rsplit_once(':') {
+            if port.chars().all(|c| c.is_ascii_digit()) {
+                return host;
+            }
+        }
+    }
+    trimmed
+}
+
 fn is_self_external_target(engine: &Path, clean_id: &str) -> bool {
-    let lower = clean_id.trim().to_ascii_lowercase();
-    if lower == "localhost"
-        || lower == "127.0.0.1"
-        || lower == "::1"
-        || lower.starts_with("127.")
+    let host_part = strip_host_port(clean_id).to_ascii_lowercase();
+    if host_part == "localhost"
+        || host_part == "127.0.0.1"
+        || host_part == "::1"
+        || host_part == "0.0.0.0"
+        || host_part.starts_with("127.")
+    {
+        return true;
+    }
+    let own_host = crate::sysinfo::host_identity().0.trim().to_ascii_lowercase();
+    if !own_host.is_empty()
+        && (host_part == own_host || host_part.starts_with(&format!("{own_host}.")))
     {
         return true;
     }
     if let Ok(host) = std::env::var("COMPUTERNAME") {
         let h = host.trim().to_ascii_lowercase();
-        if !h.is_empty() && (lower == h || lower.starts_with(&format!("{h}."))) {
+        if !h.is_empty() && (host_part == h || host_part.starts_with(&format!("{h}."))) {
             return true;
         }
+    }
+    if airhand_link::direct::local_ips()
+        .iter()
+        .any(|ip| ip.trim().eq_ignore_ascii_case(&host_part))
+    {
+        return true;
     }
     if let Ok(Some(own_id)) = query_device_id(engine) {
         if sanitize_peer_id(&own_id) == clean_id {

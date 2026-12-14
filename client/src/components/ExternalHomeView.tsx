@@ -7,7 +7,7 @@ import { relativeTime } from "../lib/devices";
 import { getLang, useT } from "../lib/i18n";
 import { PRESETS, presetDesc, presetName } from "../lib/presets";
 import { store, useStore } from "../lib/store";
-import { SELF_CONNECT_ERROR, isSelfExternalTarget } from "../lib/selfTarget";
+import { SELF_CONNECT_ERROR, isSelfExternalPeer, isSelfExternalTarget } from "../lib/selfTarget";
 import {
   IconCheck,
   IconClose,
@@ -453,7 +453,7 @@ function ExternalConnectCard({ engine }: { engine: ExternalEngineState | null })
 
   const connect = async (mode: "desktop" | "file-transfer") => {
     if (!canConnect || !api.externalConnectPeer) return;
-    if (isSelfExternalTarget(targetRaw, engine?.deviceId, app?.hostname)) {
+    if (isSelfExternalTarget(targetRaw, engine?.deviceId, app?.hostname, app?.localIps)) {
       setError(SELF_CONNECT_ERROR);
       setFeedback(null);
       return;
@@ -616,11 +616,13 @@ function ExternalConnectCard({ engine }: { engine: ExternalEngineState | null })
               if (e.key === "Enter") void connect("desktop");
             }}
           />
-          {searchHistory.length > 0 && (
+          {searchHistory.filter((item) => !isSelfExternalTarget(item, engine?.deviceId, app?.hostname, app?.localIps)).length > 0 && (
             <datalist id="iremote-ext-history">
-              {searchHistory.map((item) => (
-                <option key={item} value={item} />
-              ))}
+              {searchHistory
+                .filter((item) => !isSelfExternalTarget(item, engine?.deviceId, app?.hostname, app?.localIps))
+                .map((item) => (
+                  <option key={item} value={item} />
+                ))}
             </datalist>
           )}
           <div className="field-hint">{t("extEngine.remoteIdHint")}</div>
@@ -795,16 +797,17 @@ function ExternalSavedPeers({ engine }: { engine: ExternalEngineState | null }) 
     );
   }
 
+  const app = useStore((s) => s.app);
   const favSet = new Set(favorites);
   const q = query.trim().toLowerCase();
   const shown = peers
+    .filter((p) => !isSelfExternalPeer(p, engine?.deviceId, app?.hostname, app?.localIps))
     .filter((p) => !q || p.id.toLowerCase().includes(q) || (p.alias ?? "").toLowerCase().includes(q))
     .sort((a, b) => Number(favSet.has(b.id)) - Number(favSet.has(a.id)));
 
-  const app = useStore((s) => s.app);
   const reconnect = async (peer: ExternalPeerView, mode: "desktop" | "file-transfer") => {
     if (!api.externalConnectPeer) return;
-    if (isSelfExternalTarget(peer.id, engine?.deviceId, app?.hostname)) return;
+    if (isSelfExternalPeer(peer, engine?.deviceId, app?.hostname, app?.localIps)) return;
     setBusyId(peer.id);
     try {
       const next = await api.externalConnectPeer({

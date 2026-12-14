@@ -37,17 +37,43 @@ function matchesHostname(host: string, ownHostname?: string | null): boolean {
   return lower === own || lower.startsWith(`${own}.`);
 }
 
+function matchesLocalIp(host: string, ownLocalIps?: readonly string[] | null): boolean {
+  if (!ownLocalIps || ownLocalIps.length === 0) return false;
+  const lower = host.toLowerCase();
+  return ownLocalIps.some((ip) => ip.trim().toLowerCase() === lower);
+}
+
+function isSelfHostOrIp(
+  host: string,
+  ownHostname?: string | null,
+  ownLocalIps?: readonly string[] | null,
+): boolean {
+  return (
+    isLoopbackHost(host) ||
+    matchesHostname(host, ownHostname) ||
+    matchesLocalIp(host, ownLocalIps)
+  );
+}
+
 export function isSelfHostEntry(
-  entry: Pick<HostDirectoryEntry, "code" | "name">,
+  entry: Pick<HostDirectoryEntry, "code" | "name"> & {
+    localIps?: readonly string[];
+    peerIp?: string;
+    lanAddr?: string | null;
+  },
   ownCode?: string | null,
   ownHostname?: string | null,
+  ownLocalIps?: readonly string[] | null,
 ): boolean {
   const cleanOwnCode = ownCode?.trim();
   if (cleanOwnCode && entry.code > 0) {
     if (String(entry.code).padStart(6, "0") === cleanOwnCode) return true;
   }
   const entryHost = entry.name.trim();
-  if (entryHost && matchesHostname(entryHost, ownHostname)) return true;
+  if (entryHost && isSelfHostOrIp(entryHost, ownHostname, ownLocalIps)) return true;
+  if (entry.peerIp && isSelfHostOrIp(stripPort(entry.peerIp), ownHostname, ownLocalIps)) return true;
+  if (entry.lanAddr && isSelfHostOrIp(stripPort(entry.lanAddr), ownHostname, ownLocalIps)) return true;
+  if (entry.localIps?.some((ip) => isSelfHostOrIp(stripPort(ip), ownHostname, ownLocalIps))) return true;
   return false;
 }
 
@@ -55,6 +81,7 @@ export function isSelfInternalQuery(
   query: string,
   ownCode?: string | null,
   ownHostname?: string | null,
+  ownLocalIps?: readonly string[] | null,
 ): boolean {
   const trimmed = query.trim();
   if (!trimmed) return false;
@@ -64,13 +91,25 @@ export function isSelfInternalQuery(
 
   const host = stripPort(trimmed);
   if (!host) return false;
-  return isLoopbackHost(host) || matchesHostname(host, ownHostname);
+  return isSelfHostOrIp(host, ownHostname, ownLocalIps);
+}
+
+export function isSelfSavedDevice(
+  device: { code: string; name?: string | null },
+  ownCode?: string | null,
+  ownHostname?: string | null,
+  ownLocalIps?: readonly string[] | null,
+): boolean {
+  if (isSelfInternalQuery(device.code, ownCode, ownHostname, ownLocalIps)) return true;
+  if (device.name && isSelfInternalQuery(device.name, ownCode, ownHostname, ownLocalIps)) return true;
+  return false;
 }
 
 export function isSelfExternalTarget(
   target: string,
   ownDeviceId?: string | null,
   ownHostname?: string | null,
+  ownLocalIps?: readonly string[] | null,
 ): boolean {
   const trimmed = target.trim();
   if (!trimmed) return false;
@@ -81,5 +120,18 @@ export function isSelfExternalTarget(
   }
   const host = stripPort(trimmed);
   if (!host) return false;
-  return isLoopbackHost(host) || matchesHostname(host, ownHostname);
+  return isSelfHostOrIp(host, ownHostname, ownLocalIps);
+}
+
+export function isSelfExternalPeer(
+  peer: { id: string; alias?: string | null },
+  ownDeviceId?: string | null,
+  ownHostname?: string | null,
+  ownLocalIps?: readonly string[] | null,
+): boolean {
+  if (isSelfExternalTarget(peer.id, ownDeviceId, ownHostname, ownLocalIps)) return true;
+  if (peer.alias && isSelfExternalTarget(peer.alias, ownDeviceId, ownHostname, ownLocalIps)) {
+    return true;
+  }
+  return false;
 }

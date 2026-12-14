@@ -3,6 +3,7 @@ import { api, toProblem, type HostAction, type QualitySettings, type SavedDevice
 import * as devices from "./devices";
 import { OS } from "./platform";
 import { RemoteSession } from "./session";
+import { SELF_CONNECT_ERROR, isSelfInternalQuery } from "./selfTarget";
 import { emptyDraft, isDesktop, store, type Session } from "./store";
 import type { TerminalSession } from "./terminal";
 
@@ -28,6 +29,14 @@ export interface OpenOptions {
  */
 export async function openSession(code: string, settings: QualitySettings, opts: OpenOptions = {}): Promise<void> {
   const st = store.get();
+  if (
+    isSelfInternalQuery(code, st.host?.code, st.app?.hostname, st.app?.localIps) ||
+    (opts.directAddr && isSelfInternalQuery(opts.directAddr, st.host?.code, st.app?.hostname, st.app?.localIps))
+  ) {
+    if (st.view !== "home") store.setView("home");
+    store.patchDraft({ busy: false, error: { kind: "failed", detail: SELF_CONNECT_ERROR } });
+    return;
+  }
   const dup = st.sessions.filter(isDesktop).find((s) => s.code === code);
   if (dup) {
     store.setView(dup.id);
@@ -82,6 +91,14 @@ export async function openSession(code: string, settings: QualitySettings, opts:
  */
 export async function openTerminal(code: string, opts: OpenOptions = {}): Promise<void> {
   const st = store.get();
+  if (
+    isSelfInternalQuery(code, st.host?.code, st.app?.hostname, st.app?.localIps) ||
+    (opts.directAddr && isSelfInternalQuery(opts.directAddr, st.host?.code, st.app?.hostname, st.app?.localIps))
+  ) {
+    if (st.view !== "home") store.setView("home");
+    store.patchDraft({ busy: false, error: { kind: "failed", detail: SELF_CONNECT_ERROR } });
+    return;
+  }
   if (st.draft.busy) return;
   if (st.view !== "home") store.setView("home");
   const isSixDigits = /^\d{6}$/.test(code);

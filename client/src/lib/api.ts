@@ -150,6 +150,8 @@ export interface AppInfo {
   pinned: boolean;
   /** 被控端看到的本控制端名称（桌面版是计算机名） */
   hostname: string;
+  /** IPs locais desta estação (para bloquear auto-conexão por IP local) */
+  localIps?: string[];
   lang: Lang;
   /** 配置文件（也保存着"我的设备"）的路径；网页版没有 */
   configPath?: string | null;

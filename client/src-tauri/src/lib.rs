@@ -738,6 +738,7 @@ struct AppInfo {
     server: String,
     pinned: bool,
     hostname: String,
+    local_ips: Vec<String>,
     lang: Lang,
     /// 配置文件（也保存着我的设备）的路径，控制台的菜单里显示
     config_path: Option<String>,
@@ -750,6 +751,7 @@ fn app_info() -> AppInfo {
         server: config::link().server.clone(),
         pinned: config::pinned(),
         hostname: sysinfo::host_identity().0,
+        local_ips: airhand_link::direct::local_ips(),
         lang: i18n::current(),
         config_path: config::path().map(|p| p.display().to_string()),
     }
