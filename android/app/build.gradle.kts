@@ -30,8 +30,9 @@ fun setting(prop: String, env: String): String? =
         ?: System.getenv(env)?.takeIf { it.isNotBlank() }
 
 // 中转服务器地址和证书指纹的默认值编译进程序（和桌面版一样），装好之后可以在"设置"里改
-val defaultServer = setting("airhand.server", "AIRHAND_SERVER") ?: "127.0.0.1:4433"
-val defaultFingerprint = setting("airhand.serverFp", "AIRHAND_SERVER_FP") ?: ""
+val defaultServer = setting("airhand.server", "AIRHAND_SERVER") ?: "10.172.2.181:4433"
+val defaultFingerprint = setting("airhand.serverFp", "AIRHAND_SERVER_FP")
+    ?: "98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2"
 run {
     // 指纹写错了在构建时就报错（规则与 airhand_link::net::parse_fingerprint 相同）
     val hexDigits = "0123456789abcdef"
@@ -141,7 +142,7 @@ android {
 }
 
 base {
-    archivesName.set("Airhand-$appVersion")
+    archivesName.set("iRemote-$appVersion")
 }
 
 // ───────────── Rust 核心：用 cargo-ndk 编译 ../native，输出到 build/rustJniLibs/<abi>/ ─────────────

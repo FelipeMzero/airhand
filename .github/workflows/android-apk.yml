@@ -11,9 +11,9 @@ on:
         required: false
         default: "10.172.2.181:4433"
       fingerprint:
-        description: "Fingerprint SHA-256 do servidor (opcional)"
+        description: "Impressão digital SHA-256 do certificado TLS do servidor"
         required: false
-        default: ""
+        default: "98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2"
 
 permissions:
   contents: write
@@ -24,9 +24,27 @@ jobs:
     timeout-minutes: 60
     env:
       AIRHAND_SERVER: ${{ github.event.inputs.server || vars.AIRHAND_SERVER || '10.172.2.181:4433' }}
-      AIRHAND_SERVER_FP: ${{ github.event.inputs.fingerprint || vars.AIRHAND_SERVER_FP || '' }}
+      AIRHAND_SERVER_FP: ${{ github.event.inputs.fingerprint || vars.AIRHAND_SERVER_FP || '98882041809c7cb51de34902a81c2d67b039d122cec9163fe85c629bf0e617d2' }}
+      AIRHAND_UPDATE_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Determine version
+        id: ver
+        run: |
+          set -euo pipefail
+          LAST_TAG=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+          BASE_VER=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("client/src-tauri/tauri.conf.json","utf8")).version)')
+          VER="$BASE_VER"
+          if [ -n "$LAST_TAG" ]; then
+            TAG_VER="${LAST_TAG#v}"
+            VER=$(printf "%s\n%s\n" "$BASE_VER" "$TAG_VER" | sort -V | tail -n 1)
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VER}-android.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v6
         with:
@@ -53,6 +71,9 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
 
+      - name: Apply version (${{ steps.ver.outputs.version }})
+        run: node .github/scripts/set-version.mjs "${{ steps.ver.outputs.version }}"
+
       - name: xterm.js
         working-directory: client
         run: npm ci --no-audit --no-fund --omit=dev --ignore-scripts
@@ -77,10 +98,12 @@ jobs:
         run: ./gradlew assembleRelease -Pkotlin.compiler.execution.strategy=in-process
 
       - name: Collect APK
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/*.apk "dist/iRemote_android.apk"
-          (cd dist && sha256sum iRemote_android.apk > SHA256SUMS.txt)
+          cp android/app/build/outputs/apk/release/*.apk "dist/iRemote_${VERSION}_android.apk"
+          (cd dist && sha256sum "iRemote_${VERSION}_android.apk" > SHA256SUMS.txt)
           rm -f "$RUNNER_TEMP/release.jks"
           ls -lh dist
 
@@ -93,10 +116,11 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: android-build-${{ github.run_number }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           gh release create "$TAG" dist/* \
             --target "${{ github.sha }}" \
-            --title "iRemote Android APK (Build #${{ github.run_number }})" \
-            --notes "APK Android compilado a partir da branch \`android-apk\` (commit \`${{ github.sha }}\`)." \
+            --title "iRemote v${VERSION} (Android APK — HRMJ / ISMS)" \
+            --notes "APK Android **iRemote v${VERSION}** compilado da branch \`android-apk\`.\n\n- **Arquivo:** \`iRemote_${VERSION}_android.apk\`\n- **Servidor interno pré-configurado:** \`${AIRHAND_SERVER}\` · SHA-256: \`${AIRHAND_SERVER_FP}\`\n- **Verificação:** \`SHA256SUMS.txt\`" \
             --latest=false
