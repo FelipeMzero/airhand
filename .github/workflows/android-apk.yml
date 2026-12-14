@@ -15,6 +15,9 @@ on:
         required: false
         default: ""
 
+permissions:
+  contents: write
+
 jobs:
   android:
     runs-on: ubuntu-24.04
@@ -77,11 +80,23 @@ jobs:
         run: |
           mkdir -p dist
           cp android/app/build/outputs/apk/release/*.apk "dist/iRemote_android.apk"
+          (cd dist && sha256sum iRemote_android.apk > SHA256SUMS.txt)
           rm -f "$RUNNER_TEMP/release.jks"
-          ls -l dist
+          ls -lh dist
 
       - uses: actions/upload-artifact@v7
         with:
           name: android-apk
           path: dist/*
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: android-build-${{ github.run_number }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --target "${{ github.sha }}" \
+            --title "iRemote Android APK (Build #${{ github.run_number }})" \
+            --notes "APK Android compilado a partir da branch \`android-apk\` (commit \`${{ github.sha }}\`)." \
+            --latest=false
