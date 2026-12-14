@@ -59,6 +59,30 @@ export function layoutTiles(placed: Rect[], area: { w: number; h: number } | nul
 }
 
 /**
+ * Para telas muito grandes (ex.: monitores 4K/ultrawide) ou verticais (ex.: totens),
+ * evita encolher demais no modo "ajustar à janela": define um zoom delimitado (50%–100%)
+ * em modo "native" para manter leitura e permitir rolagem ao mover o mouse.
+ */
+export function autoScaleForLargeScreen(
+  fw: number,
+  fh: number,
+  vw: number,
+  vh: number,
+): { mode: "native"; zoom: number } | null {
+  if (fw <= 0 || fh <= 0 || vw <= 0 || vh <= 0) return null;
+  const fitScale = Math.min(vw / fw, vh / fh);
+  const isOversizedPortrait = fh > fw && fh > vh * 1.15;
+  if (!isOversizedPortrait && fitScale >= 0.72) return null;
+
+  if (isOversizedPortrait) {
+    const ideal = Math.min(1, Math.max(0.5, vw / fw));
+    const zoom = ideal >= 0.9 ? 1 : ideal >= 0.65 ? 0.75 : 0.5;
+    return { mode: "native", zoom };
+  }
+  return { mode: "native", zoom: 0.75 };
+}
+
+/**
  * 在 `rects`（屏幕坐标）里找点 (`x`, `y`) 落在哪一块上：在哪一块里面就是哪一块，落在缝里、外面时找最近的一块。
  * 返回第几块和在那一块里的归一化坐标（0..1）；没有一块时为 null
  */

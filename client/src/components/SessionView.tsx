@@ -63,7 +63,7 @@ export function CanvasHost({ s, interactive }: { s: RemoteSession; interactive: 
   }, [s, interactive]);
   const native = interactive && s.scaleMode === "native";
   // 自动滚动、边缘滚动时不显示滚动条（见 scroll-style.ts）
-  return <div ref={ref} className={`canvas-host ${native ? "native" : ""} ${native && s.zoom === 1 && scrollStyle !== "bar" ? "auto-scroll" : ""}`} />;
+  return <div ref={ref} className={`canvas-host ${native ? "native" : ""} ${native && scrollStyle !== "bar" ? "auto-scroll" : ""}`} />;
 }
 
 /** Menu completo de atalhos de teclado e captura de atalhos do Windows (reutilizado na barra principal e popouts). */
@@ -1022,8 +1022,6 @@ function MouseMenu({ s, onClose }: { s: RemoteSession; onClose: () => void }) {
 /** 显示方式：适应窗口 / 原始大小 / 本地放大，以及原始大小时的滚屏方式（见 scroll-style.ts） */
 function ScaleMenu({ s, onClose }: { s: RemoteSession; onClose: () => void }) {
   const scrollStyle = useStore((st) => st.scrollStyle);
-  // 放大时只用滚动条（自动滚动、边缘滚动只用在 1:1）：滚屏方式先不能选，原因写在 title 里
-  const zoomed = s.scaleMode === "native" && s.zoom !== 1;
   return (
     <Dropdown onClose={onClose} className="scale-menu">
       {SCALE_MODES.map((m) => (
@@ -1059,8 +1057,6 @@ function ScaleMenu({ s, onClose }: { s: RemoteSession; onClose: () => void }) {
         <button
           key={m}
           className={`dd-item ${scrollStyle === m ? "active" : ""}`}
-          disabled={zoomed}
-          title={zoomed ? t("scale.zoomScrollbar") : undefined}
           onClick={() => {
             store.setScrollStyle(m);
             onClose();

@@ -59,7 +59,7 @@ import { CODEC_LABEL } from "./presets";
 import { store } from "./store";
 import { fitSize, viewMaxShort } from "./fit";
 import { renderPlan, type Area, type EnhanceLevel } from "./enhance";
-import { hitTest, layoutTiles, placeDisplays, type Rect } from "./screens";
+import { autoScaleForLargeScreen, hitTest, layoutTiles, placeDisplays, type Rect } from "./screens";
 import { Popout } from "./popout";
 import { ViewScroll } from "./scroll-style";
 
@@ -68,7 +68,8 @@ export type SessionState = "connecting" | "live" | "reconnecting" | "waiting" | 
 export type ScaleMode = "fit" | "native";
 export const SCALE_MODES: ScaleMode[] = ["fit", "native"];
 /** 本地放大的倍率（原始大小的几倍，显示方式菜单里列的几档）：只放大控制端已收到的画面，不改变被控端的分辨率 */
-export const ZOOM_LEVELS = [1.5, 2, 2.5, 3, 3.5, 4] as const;
+export const ZOOM_LEVELS = [0.5, 0.75, 1.5, 2, 2.5, 3, 3.5, 4] as const;
+const MIN_ZOOM = ZOOM_LEVELS[0];
 const MAX_ZOOM = ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
 
 export interface Stats {
@@ -161,6 +162,7 @@ export class RemoteSession implements GamepadTarget {
   scaleMode: ScaleMode = "fit";
   /** 本地放大收到的画面；不改变被控端的编码分辨率 */
   zoom = 1;
+  private userSetScale = false;
   /** 双向同步剪贴板文本 */
   clipboardSync = true;
   /** 播放远程声音（用户开关；实际只在当前查看的会话上播放） */
@@ -292,7 +294,7 @@ export class RemoteSession implements GamepadTarget {
   private readonly input: RemoteInput;
   /** 原始大小显示时画面跟着指针移动（只在主窗口：弹出窗口总是按窗口大小显示） */
   private readonly scroller = new ViewScroll(
-    () => (this.nativeScale && this.zoom === 1 && !this.input.relative && !this.input.gamePaused ? store.get().scrollStyle : "bar"),
+    () => (this.nativeScale && !this.input.relative && !this.input.gamePaused ? store.get().scrollStyle : "bar"),
     (at) => this.input.repoint(at),
     api.warpPointer,
   );
@@ -1004,8 +1006,9 @@ export class RemoteSession implements GamepadTarget {
     this.hostEl = null;
   }
 
-  setScaleMode(m: ScaleMode, zoom = 1) {
-    const nextZoom = m === "native" && Number.isFinite(zoom) ? Math.max(1, Math.min(MAX_ZOOM, zoom)) : 1;
+  setScaleMode(m: ScaleMode, zoom = 1, auto = false) {
+    if (!auto) this.userSetScale = true;
+    const nextZoom = m === "native" && Number.isFinite(zoom) ? Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom)) : 1;
     if (this.scaleMode === m && this.zoom === nextZoom) return;
     const host = this.hostEl;
     const beforeHost = host?.getBoundingClientRect();
@@ -1067,12 +1070,23 @@ export class RemoteSession implements GamepadTarget {
     const dpr = devicePixelRatio || 1;
     const r = host.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) this.viewport = { w: Math.floor(r.width * dpr), h: Math.floor(r.height * dpr) };
+    const main = this.mainStreams;
+    if (!this.userSetScale && this.interactive && this.scaleMode === "fit" && main.length === 1 && this.viewport.w > 0 && this.viewport.h > 0) {
+      const { w: fw, h: fh } = this.frameSize(main[0]);
+      const auto = autoScaleForLargeScreen(fw, fh, this.viewport.w, this.viewport.h);
+      if (auto) {
+        this.userSetScale = true;
+        this.scaleMode = auto.mode;
+        this.zoom = auto.zoom;
+        host.classList.toggle("native", this.nativeScale);
+        this.emit();
+      }
+    }
     // 画面的显示区域（设备像素；原始大小和本地放大时不按窗口缩小）
     const area = this.nativeScale ? null : this.viewport;
     const zoom = this.nativeScale ? this.zoom : 1;
     const enhance = this.enhanceLevel;
     // 在主窗口里的是第几路；每一路占的那一块（设备像素，相对整个画面的左上角）、整个画面的大小，以及要不要对齐到设备像素
-    const main = this.mainStreams;
     let tiles: Rect[] = [];
     let box = { w: 0, h: 0 };
     // 好几路时每一块都在整数设备像素上：整个画面对齐了，1:1 显示的那几路就不会发虚

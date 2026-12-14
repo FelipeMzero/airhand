@@ -7,7 +7,7 @@ import { ConnectionAttempt } from "../src/lib/connection-attempt.ts";
 import { renderPlan } from "../src/lib/enhance.ts";
 import { fitSize, stricter, viewMaxShort } from "../src/lib/fit.ts";
 import * as media from "../src/lib/media.ts";
-import { hitTest, layoutTiles, placeDisplays } from "../src/lib/screens.ts";
+import { autoScaleForLargeScreen, hitTest, layoutTiles, placeDisplays } from "../src/lib/screens.ts";
 import { RemoteInput } from "../src/lib/input.ts";
 
 /** 沙箱里建的对象原型不同，按 JSON 比较 */
@@ -52,7 +52,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any) => Prom
   const timers: (() => void)[] = [];
   const storeState: any = { enhance: "off", decoders: ["h264"] };
   const sandbox: any = { console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt,
-    fitSize, stricter, viewMaxShort, renderPlan, media, hitTest, layoutTiles, placeDisplays, RemoteInput, devicePixelRatio: 1,
+    fitSize, stricter, viewMaxShort, renderPlan, media, autoScaleForLargeScreen, hitTest, layoutTiles, placeDisplays, RemoteInput, devicePixelRatio: 1,
     codecUsable: () => true, bestCodec: () => "h264",
     store: { get: () => storeState },
     // 手柄：记下交给了哪个会话、震动、要重发
@@ -396,10 +396,61 @@ test("本地放大的倍率夹在 1 和最大一档之间，不是数的当 1，
   assert.deepEqual(state(), ["native", 1]);
   s.setScaleMode("native", 2);
   s.setScaleMode("native", 0.2);
-  assert.deepEqual(state(), ["native", 1]);
+  assert.deepEqual(state(), ["native", 0.5]);
   s.setScaleMode("native", 3);
   s.setScaleMode("fit", 3);
   assert.deepEqual(state(), ["fit", 1]);
+});
+
+test("telas muito grandes ou totens ajustam zoom automaticamente e permitem voltar para fit", () => {
+  const h = sessionHarness();
+  const s = h.session;
+  const host = {
+    scrollLeft: 0,
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }),
+    classList: { toggle() {} },
+  };
+  // Totem vertical 1080x1920 em janela 1280x720 -> entra em native 100% para rolar verticalmente com o mouse
+  Object.assign(s, {
+    sid: 7,
+    scaleMode: "fit",
+    zoom: 1,
+    interactive: true,
+    hostEl: host,
+    displays: [{ index: 0, name: "Totem", x: 0, y: 0, width: 1080, height: 1920, primary: true }],
+    shown: [0],
+    frames: [{ w: 1080, h: 1920 }],
+    emit() {},
+    applyCursor() {},
+  });
+  s.layout();
+  assert.equal(s.scaleMode, "native");
+  assert.equal(s.zoom, 1);
+
+  // Usuário pode voltar para fit manualmente sem ser sobrescrito
+  s.setScaleMode("fit");
+  s.layout();
+  assert.equal(s.scaleMode, "fit");
+
+  // Monitor 4K 3840x2160 em janela 1280x720 -> entra em native com zoom delimitado em 75%
+  const h2 = sessionHarness();
+  const s2 = h2.session;
+  Object.assign(s2, {
+    sid: 8,
+    scaleMode: "fit",
+    zoom: 1,
+    interactive: true,
+    hostEl: host,
+    displays: [{ index: 0, name: "4K", x: 0, y: 0, width: 3840, height: 2160, primary: true }],
+    shown: [0],
+    frames: [{ w: 3840, h: 2160 }],
+    emit() {},
+    applyCursor() {},
+  });
+  s2.layout();
+  assert.equal(s2.scaleMode, "native");
+  assert.equal(s2.zoom, 0.75);
 });
 
 const granted = { sid: 7, resume: [9], hostName: "host", hostOs: "Windows", hostKey: "ab".repeat(32), safety: "123-456" };
