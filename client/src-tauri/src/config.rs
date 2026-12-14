@@ -226,7 +226,7 @@ impl Default for Settings {
             language: None,
             theme: crate::theme::Theme::System,
             privacy_mode: true,
-            lock_on_end: true,
+            lock_on_end: false,
             remote_terminal: true,
             unattended_access: true,
             allow_interactive_consent: true,
@@ -2433,7 +2433,7 @@ mod tests {
     fn lock_on_end_is_saved() {
         let tpl = template();
         assert!(!tpl.contains("lock_on_end"));
-        assert!(parse(&tpl).unwrap().lock_on_end);
+        assert!(!parse(&tpl).unwrap().lock_on_end);
 
         let mut doc: DocumentMut = tpl.parse().unwrap();
         put_lock_on_end(&mut doc, false);
