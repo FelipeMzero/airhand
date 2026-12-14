@@ -49,6 +49,13 @@
     <string name="connect_no_code_in_clipboard">剪贴板里没有控制码</string>
     <string name="my_devices">我的设备</string>
     <string name="my_devices_empty">连接成功的设备会保存在这里，下次点一下就能连</string>
+    <string name="directory_title">在线电脑</string>
+    <string name="directory_search_placeholder">按名称、IP、用户或控制码筛选…</string>
+    <string name="directory_empty">未找到在线电脑</string>
+    <string name="directory_refresh">刷新列表</string>
+    <plurals name="directory_sessions">
+        <item quantity="other">%1$d 个会话</item>
+    </plurals>
     <string name="device_waiting">对方不在线 · 上线后自动连接</string>
     <string name="device_waiting_tv">对方不在线 · 上线后自动连接（再按一次取消）</string>
     <string name="device_rename">重命名</string>

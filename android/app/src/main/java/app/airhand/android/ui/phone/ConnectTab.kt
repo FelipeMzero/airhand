@@ -28,6 +28,8 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DevicesOther
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -40,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -69,6 +72,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.airhand.android.AirhandApp
 import app.airhand.android.R
+import app.airhand.android.controller.ControllerClient
 import app.airhand.android.controller.RemoteSession
 import app.airhand.android.core.Code
 import app.airhand.android.core.Problem
@@ -117,6 +121,26 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     // 端到端握手要用户决定的失败（要配对码 / 对方的身份变了）：哪个控制码、什么问题、是不是在开终端
     var askUser by remember { mutableStateOf<Triple<String, Problem, Boolean>?>(null) }
     var deleting by remember { mutableStateOf<SavedDevice?>(null) }
+    var onlineHosts by remember { mutableStateOf<List<ControllerClient.OnlineHost>>(emptyList()) }
+    var directoryLoading by remember { mutableStateOf(false) }
+    var directoryQuery by rememberSaveable { mutableStateOf("") }
+
+    fun refreshDirectory() {
+        if (server !is ServerState.Connected || directoryLoading) return
+        directoryLoading = true
+        scope.launch {
+            app.controller.searchHosts("").onSuccess { onlineHosts = it }
+            directoryLoading = false
+        }
+    }
+
+    LaunchedEffect(server) {
+        if (server is ServerState.Connected) {
+            refreshDirectory()
+        } else {
+            onlineHosts = emptyList()
+        }
+    }
     // 开着一个终端又要在别的电脑上开：先问一下（同一时间一个，原来的里面的程序会结束）
     var replacing by remember { mutableStateOf<String?>(null) }
     var closingTerminal by remember { mutableStateOf(false) }
@@ -353,6 +377,82 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
         if (server is ServerState.Disconnected) {
             item {
                 ServerProblemCard((server as ServerState.Disconnected).let { Messages.problem(ctx, it.reason) }, onOpenSettings)
+            }
+        }
+
+        if (server is ServerState.Connected) {
+            val q = directoryQuery.trim().lowercase()
+            val filteredHosts = if (q.isEmpty()) {
+                onlineHosts
+            } else {
+                onlineHosts.filter { h ->
+                    h.name.lowercase().contains(q) ||
+                        h.code.contains(q) ||
+                        h.username.lowercase().contains(q) ||
+                        h.displayName.lowercase().contains(q) ||
+                        h.station.lowercase().contains(q) ||
+                        h.localIps.any { it.lowercase().contains(q) }
+                }
+            }
+            item {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${stringResource(R.string.directory_title)} (${filteredHosts.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (directoryLoading) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        IconButton(onClick = { refreshDirectory() }) {
+                            Icon(Icons.Outlined.Refresh, stringResource(R.string.directory_refresh))
+                        }
+                    }
+                }
+            }
+            if (onlineHosts.size > 4 || directoryQuery.isNotEmpty()) {
+                item {
+                    OutlinedTextField(
+                        value = directoryQuery,
+                        onValueChange = { directoryQuery = it },
+                        placeholder = { Text(stringResource(R.string.directory_search_placeholder), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            if (filteredHosts.isEmpty() && !directoryLoading) {
+                item {
+                    Text(
+                        stringResource(R.string.directory_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            items(filteredHosts, key = { "dir-${it.code}-${it.station}-${it.name}" }) { h ->
+                OnlineHostRow(
+                    host = h,
+                    connecting = busyCode == h.code || termBusyCode == h.code,
+                    onClick = {
+                        if (busyCode == h.code) return@OnlineHostRow
+                        connect(h.code)
+                    },
+                    onTerminal = {
+                        if (termBusyCode == h.code) return@OnlineHostRow
+                        openTerminal(h.code)
+                    },
+                )
             }
         }
 
@@ -694,4 +794,50 @@ private fun rememberClipHasText(): Boolean {
         }
     }
     return has
+}
+
+@Composable
+private fun OnlineHostRow(
+    host: ControllerClient.OnlineHost,
+    connecting: Boolean,
+    onClick: () -> Unit,
+    onTerminal: () -> Unit,
+) {
+    val label = host.name.ifBlank { Code.format(host.code) }
+    val userLabel = host.displayName.ifBlank { host.username }
+    val ipLabel = host.localIps.firstOrNull().orEmpty()
+    val meta = listOfNotNull(
+        Code.format(host.code),
+        userLabel.takeIf { it.isNotBlank() },
+        host.station.takeIf { it.isNotBlank() },
+        ipLabel.takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+    Card(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Row(
+            Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OsAvatar(host.os)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (connecting) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            } else {
+                IconButton(onClick = onTerminal) {
+                    Icon(Icons.Outlined.Terminal, stringResource(R.string.terminal_open))
+                }
+            }
+        }
+    }
 }

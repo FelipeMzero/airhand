@@ -124,6 +124,13 @@ pub enum Cmd {
         #[serde(flatten)]
         opts: ConnectOptions,
     },
+    /// Busca computadores online no diretório do servidor
+    SearchHosts {
+        #[serde(default)]
+        query: String,
+        #[serde(default)]
+        unattended_password: Option<String>,
+    },
     /// 被控端复制的文件（会话事件 `clipboardFiles` 的 `clip`）：回复给 Kotlin 用的 `key`（见 crate::files）
     RemoteFiles { sid: u32, clip: u32 },
     /// 手机上分享给 Airhand 的文件（打开着的文件描述符）：公告给被控端，它粘贴时才来取（见 crate::files）
@@ -197,6 +204,15 @@ impl Ctl {
         };
         let r = match cmd {
             Cmd::Connect { code, opts } => return self.connect(&code, opts),
+            Cmd::SearchHosts {
+                query,
+                unattended_password,
+            } => {
+                return match rt().block_on(self.svc.search_hosts(&query, unattended_password)) {
+                    Ok(hosts) => json!({ "ok": hosts }).to_string(),
+                    Err(p) => err(p),
+                };
+            }
             Cmd::RemoteFiles { sid, clip } => {
                 return match self.svc.remote_files(sid, clip) {
                     Ok(o) => json!({ "ok": crate::files::register(o) }).to_string(),

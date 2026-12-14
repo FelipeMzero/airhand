@@ -8,12 +8,14 @@ import app.airhand.android.core.Native
 import app.airhand.android.core.Problem
 import app.airhand.android.core.ServerState
 import app.airhand.android.data.SettingsStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
@@ -123,6 +125,62 @@ class ControllerClient(private val settings: SettingsStore) {
 
     /** 当前的句柄，没有连接（例如设置不对）时为 0。会话的命令见 [Commands] */
     fun handle(): Long = handle
+
+    data class OnlineHost(
+        val code: String,
+        val name: String,
+        val os: String,
+        val username: String,
+        val station: String,
+        val displayName: String,
+        val localIps: List<String>,
+        val sessions: Int,
+    )
+
+    suspend fun searchHosts(query: String = ""): Result<List<OnlineHost>> = withContext(Dispatchers.IO) {
+        val h = handle
+        if (h == 0L) return@withContext Result.failure(IllegalStateException("not connected"))
+        val req = JSONObject()
+            .put("cmd", "searchHosts")
+            .put("query", query)
+        val raw = Native.ctlCall(h, req.toString())
+        val obj = runCatching { JSONObject(raw) }.getOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("invalid response"))
+        val arr = obj.optJSONArray("ok")
+        if (arr == null) {
+            val msg = obj.optJSONObject("err")?.optString("detail").orEmpty().ifBlank { "search failed" }
+            return@withContext Result.failure(IllegalStateException(msg))
+        }
+        val list = buildList {
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val codeNum = item.optInt("code", 0)
+                if (codeNum <= 0) continue
+                val ipsArr = item.optJSONArray("localIps")
+                val ips = buildList {
+                    if (ipsArr != null) {
+                        for (j in 0 until ipsArr.length()) {
+                            val ip = ipsArr.optString(j).trim()
+                            if (ip.isNotEmpty()) add(ip)
+                        }
+                    }
+                }
+                add(
+                    OnlineHost(
+                        code = codeNum.toString().padStart(6, '0'),
+                        name = item.optString("name"),
+                        os = item.optString("os"),
+                        username = item.optString("username"),
+                        station = item.optString("station"),
+                        displayName = item.optString("displayName"),
+                        localIps = ips,
+                        sessions = item.optInt("sessions", 0),
+                    ),
+                )
+            }
+        }
+        Result.success(list)
+    }
 
     companion object {
         private const val TAG = "airhand"
