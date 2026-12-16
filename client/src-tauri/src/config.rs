@@ -1592,7 +1592,7 @@ fn prevent_sleep_note() -> String {
     tr!(
         "# 不自动睡眠（macOS）：Airhand 作为被控端运行、接着外接电源时，电脑不因为空闲而睡眠，一直能被连接（显示器照常熄灭）。在主窗口的设置 → 本机里切换时记下\n",
         "# Prevent automatic sleeping (macOS): while Airhand runs as a host on a power adapter, the computer doesn't sleep when idle, so it can always be reached (the display still turns off). Saved when you switch it in the main window's Settings → This device\n",
-        "# Impedir suspensão automática (macOS): enquanto o Airhand atua como host na tomada, o computador não suspende por inatividade (o monitor continua desligando normalmente). Salvo em Configurações → Este dispositivo\n"
+        "# Impedir suspensão automática (macOS): enquanto o iRemote atua como host na tomada, o computador não suspende por inatividade (o monitor continua desligando normalmente). Salvo em Configurações → Este dispositivo\n"
     )
 }
 
@@ -1909,7 +1909,7 @@ fn host_comment() -> String {
     tr!(
         "# 本机作为被控端的端到端加密身份（key）和配对码（pairing），由 Airhand 维护，都是加密保存的。\n# 删掉 key 会生成新的身份：连过本机的控制端会提示本机的身份变了\n",
         "# This computer's end-to-end encryption identity as a host (key) and its pairing code (pairing). Maintained by Airhand, stored encrypted.\n# Deleting key creates a new identity: controllers that connected before will warn that this computer's identity changed\n",
-        "# Identidade de criptografia ponta a ponta deste computador como host (key) e código de pareamento (pairing), mantidos pelo Airhand e salvos de forma criptografada.\n# Apagar key cria uma nova identidade: dispositivos já pareados avisarão que a identidade mudou\n"
+        "# Identidade de criptografia ponta a ponta deste computador como host (key) e código de pareamento (pairing), mantidos pelo iRemote e salvos de forma criptografada.\n# Apagar key cria uma nova identidade: dispositivos já pareados avisarão que a identidade mudou\n"
     )
 }
 

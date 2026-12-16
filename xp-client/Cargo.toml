@@ -4,6 +4,8 @@ description = "iRemote Windows XP (SP3 x86) legacy host agent — Win32 GDI + Op
 version = "0.4.2"
 edition = "2024"
 license = "MIT"
+authors = ["FelipeMzero"]
+repository = "https://github.com/FelipeMzero/airhand"
 
 [workspace]
 

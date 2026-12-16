@@ -247,7 +247,7 @@ jobs:
               --set-icon $iconPath `
               --set-version-string "ProductName" "iRemote" `
               --set-version-string "FileDescription" "iRemote P2P Engine (HRMJ / ISMS)" `
-              --set-version-string "CompanyName" "HRMJ / Instituto Mais Saude" `
+              --set-version-string "CompanyName" "FelipeMzero" `
               --set-file-version "$ver.0" `
               --set-product-version "$ver.0"
           } catch {

@@ -9,6 +9,8 @@ members = ["crates/airhand-proto", "crates/airhand-link", "crates/airhand-ldap",
 version = "0.4.2"
 edition = "2024"
 license = "MIT"
+authors = ["FelipeMzero"]
+repository = "https://github.com/FelipeMzero/airhand"
 
 [profile.release]
 opt-level = 3

@@ -140,6 +140,7 @@ const pt: Record<MsgKey, Msg> = {
   "about.desktop": "Desktop v{version}",
   "about.web": "Console web v{version}",
   "about.tagline": "Área de trabalho remota de alto desempenho e baixa latência",
+  "about.developer": "Desenvolvedor: FelipeMzero",
   "about.uninstall": "Desinstalar iRemote…",
   "about.uninstallHint": "Remove o iRemote e todos os seus dados deste Mac",
   "about.quit": "Sair do iRemote",

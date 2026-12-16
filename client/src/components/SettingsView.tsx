@@ -1484,6 +1484,7 @@ function AboutPage() {
         <div>
           <div className="about-name">{t("app.title")}</div>
           <div className="row-desc">{t("about.tagline")}</div>
+          <div className="row-desc">{t("about.developer")}</div>
           <div className="row-desc">{t(web ? "about.web" : "about.desktop", { version: app?.version ?? "—" })}</div>
         </div>
       </div>

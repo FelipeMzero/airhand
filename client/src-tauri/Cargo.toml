@@ -1,9 +1,11 @@
 [package]
 name = "airhand"
-description = "Airhand remote desktop client (controller and host in one program)"
+description = "iRemote remote desktop client (controller and host in one program)"
 version = "0.4.2"
 edition = "2024"
 license = "MIT"
+authors = ["FelipeMzero"]
+repository = "https://github.com/FelipeMzero/airhand"
 default-run = "airhand"
 
 # 客户端是独立工作区，与服务端工作区互不影响
