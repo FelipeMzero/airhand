@@ -15,13 +15,12 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use tracing::{error, info, warn};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_CALL_NOT_IMPLEMENTED, HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, NO_ERROR,
-    SetHandleInformation, WAIT_OBJECT_0,
+    CloseHandle, ERROR_CALL_NOT_IMPLEMENTED, HANDLE, NO_ERROR, WAIT_OBJECT_0,
 };
 use windows::Win32::Security::{
-    DuplicateTokenEx, SECURITY_ATTRIBUTES, SecurityImpersonation, SetTokenInformation,
-    TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY,
-    TOKEN_DUPLICATE, TOKEN_QUERY, TokenPrimary, TokenSessionId,
+    DuplicateTokenEx, SecurityImpersonation, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
+    TOKEN_ADJUST_SESSIONID, TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY,
+    TokenPrimary, TokenSessionId,
 };
 use windows::Win32::System::Services::{
     RegisterServiceCtrlHandlerExW, SERVICE_ACCEPT_SESSIONCHANGE, SERVICE_ACCEPT_SHUTDOWN,
@@ -38,22 +37,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
-use super::SERVICE_NAME;
-
-/// 句柄，Drop 时关闭
-struct Owned(HANDLE);
-
-impl Drop for Owned {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
-
-// 内核对象句柄可以在线程之间使用
-unsafe impl Send for Owned {}
-unsafe impl Sync for Owned {}
+use super::{Owned, SERVICE_NAME};
 
 struct Globals {
     status: SendHandle,
@@ -376,22 +360,16 @@ fn spawn_agent(session: u32) -> Result<Agent> {
         )
         .context("SetTokenInformation(TokenSessionId)")?;
 
-        // 被控端继承这个事件的句柄，服务用它通知被控端退出
-        let sa = SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: std::ptr::null_mut(),
-            bInheritHandle: true.into(),
-        };
-        let stop =
-            Owned(CreateEventW(Some(&sa), true, false, PCWSTR::null()).context("CreateEvent")?);
+        // CreateProcessAsUserW cannot inherit handles across Terminal Services sessions.
+        let stop_id = rand::random::<u128>();
+        let stop = super::agent_stop::create(stop_id)?;
 
         let exe = std::env::current_exe()?;
         let dir = exe.parent().context("no parent directory")?.to_path_buf();
         let mut cmd: Vec<u16> = format!(
-            "\"{}\" --agent --session {} --stop-event {} --parent {}",
+            "\"{}\" --agent --session {} --stop-event {stop_id:032x} --parent {}",
             exe.display(),
             session,
-            stop.0.0 as usize,
             GetCurrentProcessId()
         )
         .encode_utf16()
@@ -404,22 +382,20 @@ fn spawn_agent(session: u32) -> Result<Agent> {
             ..Default::default()
         };
         let mut pi = PROCESS_INFORMATION::default();
-        let created = CreateProcessAsUserW(
+        CreateProcessAsUserW(
             Some(primary.0),
             &HSTRING::from(exe.as_os_str()),
             Some(PWSTR(cmd.as_mut_ptr())),
             None,
             None,
-            true,
+            false,
             CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
             None,
             &HSTRING::from(dir.as_os_str()),
             &si,
             &mut pi,
-        );
-        // Clear HANDLE_FLAG_INHERIT immediately so subsequent agents never inherit earlier agents' stop events.
-        let _ = SetHandleInformation(stop.0, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
-        created.context("CreateProcessAsUser")?;
+        )
+        .context("CreateProcessAsUser")?;
         let _ = CloseHandle(pi.hThread);
         Ok(Agent {
             process: Owned(pi.hProcess),

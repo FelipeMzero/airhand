@@ -35,6 +35,7 @@
 //! （勾选 Capture Global Win32）查看；日志级别同样由 `AIRHAND_LOG` 控制。
 
 mod agent;
+mod agent_stop;
 pub mod clip;
 pub mod ipc;
 mod service;
@@ -50,14 +51,17 @@ pub fn is_agent() -> bool {
 }
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use tracing::{info, warn};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SERVICE_ALREADY_RUNNING,
-    ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SERVICE_NOT_ACTIVE,
-    HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0,
+    ERROR_SERVICE_CANNOT_ACCEPT_CTRL, ERROR_SERVICE_DOES_NOT_EXIST,
+    ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SERVICE_NOT_ACTIVE, HANDLE, HLOCAL, LocalFree,
+    WAIT_OBJECT_0,
 };
 use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -88,6 +92,21 @@ use windows::Win32::System::Threading::{
     SetEvent, WaitForSingleObject,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
+
+/// Owned kernel object, not a pseudo-handle or a window handle.
+struct Owned(HANDLE);
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+// Process, token and event handles are valid across threads in this process.
+unsafe impl Send for Owned {}
+unsafe impl Sync for Owned {}
 
 /// 系统服务的名称
 pub const SERVICE_NAME: &str = "Airhand";
@@ -257,6 +276,8 @@ fn open_service(access: u32) -> Result<Option<Sc>> {
 pub enum State {
     /// 没有安装（或者已经被卸载）
     Missing,
+    /// 查询失败不能当作服务已停止，让托盘自行退出
+    Unknown,
     Stopped,
     Starting,
     Running,
@@ -264,12 +285,14 @@ pub enum State {
 }
 
 pub fn state() -> State {
-    let Ok(Some(svc)) = open_service(SERVICE_QUERY_STATUS) else {
-        return State::Missing;
+    let svc = match open_service(SERVICE_QUERY_STATUS) {
+        Ok(Some(svc)) => svc,
+        Ok(None) => return State::Missing,
+        Err(_) => return State::Unknown,
     };
     let mut st = SERVICE_STATUS::default();
     if unsafe { QueryServiceStatus(svc.0, &mut st) }.is_err() {
-        return State::Missing;
+        return State::Unknown;
     }
     match st.dwCurrentState {
         SERVICE_RUNNING => State::Running,
@@ -356,9 +379,27 @@ fn service_is_mine() -> Result<bool> {
     Ok(!exe.exists() || same_file(&exe, &std::env::current_exe()?))
 }
 
+// 托盘在后台线程上启停服务。刚打开就退出时，要等正在进行的启动完成，再停；
+// 还没轮到的启动请求也不能在退出之后把服务重新打开。
+static SERVICE_OP: Mutex<()> = Mutex::new(());
+pub(super) static QUITTING: AtomicBool = AtomicBool::new(false);
+
 /// 启动服务（已经在运行时什么也不做）
 pub fn start() -> Result<()> {
-    let svc = open_service(SERVICE_START)?.context("the Airhand service isn't installed")?;
+    let _op = SERVICE_OP.lock().unwrap();
+    if QUITTING.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let svc = open_service(SERVICE_START | SERVICE_QUERY_STATUS)?
+        .context("the Airhand service isn't installed")?;
+    let mut st = SERVICE_STATUS::default();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while unsafe { QueryServiceStatus(svc.0, &mut st) }.is_ok()
+        && st.dwCurrentState == SERVICE_STOP_PENDING
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(200));
+    }
     match unsafe { StartServiceW(svc.0, None) } {
         Err(e) if e.code() == ERROR_SERVICE_ALREADY_RUNNING.to_hresult() => Ok(()),
         r => r.context("StartService"),
@@ -367,6 +408,8 @@ pub fn start() -> Result<()> {
 
 /// 请求停止服务（不等它停下来）
 pub fn stop() -> Result<()> {
+    QUITTING.store(true, Ordering::Release);
+    let _op = SERVICE_OP.lock().unwrap();
     let Some(svc) = open_service(SERVICE_STOP)? else {
         return Ok(());
     };
@@ -377,18 +420,26 @@ pub fn stop() -> Result<()> {
     }
 }
 
-/// 停止服务并等它停下来
+/// 停止服务并等它停下来。启动中还不能接受 STOP；已经在停止时只等，不重复发。
 fn stop_and_wait(svc: &Sc, timeout: Duration) -> Result<()> {
     let mut st = SERVICE_STATUS::default();
-    match unsafe { ControlService(svc.0, SERVICE_CONTROL_STOP, &mut st) } {
-        Err(e) if e.code() == ERROR_SERVICE_NOT_ACTIVE.to_hresult() => return Ok(()),
-        r => r.context("ControlService(STOP)")?,
-    }
+    let mut requested = false;
     let deadline = Instant::now() + timeout;
     loop {
         unsafe { QueryServiceStatus(svc.0, &mut st) }.context("QueryServiceStatus")?;
-        if st.dwCurrentState == SERVICE_STOPPED {
-            return Ok(());
+        match st.dwCurrentState {
+            SERVICE_STOPPED => return Ok(()),
+            SERVICE_START_PENDING | SERVICE_STOP_PENDING => {}
+            _ if !requested => {
+                match unsafe { ControlService(svc.0, SERVICE_CONTROL_STOP, &mut st) } {
+                    Ok(()) => requested = true,
+                    Err(e)
+                        if e.code() == ERROR_SERVICE_NOT_ACTIVE.to_hresult()
+                            || e.code() == ERROR_SERVICE_CANNOT_ACCEPT_CTRL.to_hresult() => {}
+                    Err(e) => return Err(e).context("ControlService(STOP)"),
+                }
+            }
+            _ => {}
         }
         anyhow::ensure!(Instant::now() < deadline, "the service didn't stop in time");
         std::thread::sleep(Duration::from_millis(200));

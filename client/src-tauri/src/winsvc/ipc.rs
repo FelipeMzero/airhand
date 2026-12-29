@@ -535,7 +535,10 @@ async fn run(
         let state = tokio::task::spawn_blocking(super::state)
             .await
             .unwrap_or(super::State::Running);
-        if seen_running && matches!(state, super::State::Missing | super::State::Stopped) {
+        if seen_running
+            && matches!(state, super::State::Missing | super::State::Stopped)
+            && !super::QUITTING.load(std::sync::atomic::Ordering::Acquire)
+        {
             info!(?state, "the Airhand service stopped");
             on_stopped();
             return;
@@ -546,7 +549,9 @@ async fn run(
                 return false;
             };
             let before = *svc;
-            svc.running = running;
+            if state != super::State::Unknown {
+                svc.running = running;
+            }
             // O serviço agora executa um agente por sessão ativa (Console + estações RDS).
             svc.elsewhere = false;
             *svc != before
